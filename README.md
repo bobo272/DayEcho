@@ -118,6 +118,12 @@ Choose **导入 M4A** (Import M4A) from the plus menu. Confirm the date and time
 
 Local imports use a streaming copy and are limited by available storage and codec support. If you have enabled cloud transcription, the API option is available for AAC audio up to 15 minutes and 24 MB. Recordings lasting at least a minute remember the playback position when you leave the detail screen or pause away from either end. Choose **回到开头** (Start over) to clear it.
 
+### Interrupted transfers and upload permission
+
+- **Audio.** When iPhone restarts DayEcho, it checks for recordings interrupted after the file was copied. It verifies the playable duration and saves the journal before confirming receipt to the Watch. A partial transfer can be retried from the Watch.
+- **Cloud transcription.** Plan A keeps recordings on your devices. With the optional API service, a Watch clip qualifies for automatic upload only if recording began and delivery completed during the same opt-in. Turning uploads off and back on leaves older and unverified transfers local. Check the clip before explicitly retrying cloud transcription.
+- **Battery history.** Once a compatible phone advertises receipt support, the Watch keeps up to 60 pending reports until confirmed. A missing receipt can trigger another attempt on a later wake after 15 minutes. Choose **重试同步统计** on the Watch to retry sooner. Older phones use the system transfer result.
+
 ### Read the latest Watch report
 
 The timeline shows today's last report if the Watch was recording or awaiting receipts. Tap the report or go to **设置 → 录音与耗电** to see the time recorded, audio retained and clips awaiting confirmation. Pending clips may have reached the phone while their receipts are still in transit. To retry, keep the devices nearby, open DayEcho on both and choose **记录与同步 → 重试同步** on the Watch.
