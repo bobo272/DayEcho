@@ -24,7 +24,7 @@ jobs:
             echo "Private files detected"
             exit 1
           fi
-          plutil -lint Config/Phone-Info.plist Config/Watch-Info.plist
+          plutil -lint Config/Phone-Info.plist Config/Watch-Info.plist Phone/PrivacyInfo.xcprivacy Watch/PrivacyInfo.xcprivacy
           xcodebuild -version
       - name: Unit tests
         run: |
@@ -39,4 +39,14 @@ jobs:
             -configuration Release -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/DayEchoBuild" \
             CODE_SIGNING_ALLOWED=NO build
-          test -d "$RUNNER_TEMP/DayEchoBuild/Build/Products/Release-iphoneos/DayEcho.app/Watch/DayEchoWatch.app"
+          phone="$RUNNER_TEMP/DayEchoBuild/Build/Products/Release-iphoneos/DayEcho.app"
+          watch="$phone/Watch/DayEchoWatch.app"
+          test -d "$watch"
+          plutil -lint "$phone/PrivacyInfo.xcprivacy" "$watch/PrivacyInfo.xcprivacy"
+          python3 - "$phone" "$watch" <<'PYTHON'
+          import pathlib, plistlib, sys
+          for folder, bundle in zip(("Phone", "Watch"), sys.argv[1:]):
+              source = pathlib.Path(folder, "PrivacyInfo.xcprivacy")
+              packaged = pathlib.Path(bundle, "PrivacyInfo.xcprivacy")
+              assert plistlib.loads(source.read_bytes()) == plistlib.loads(packaged.read_bytes())
+          PYTHON
