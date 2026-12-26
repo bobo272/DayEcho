@@ -139,9 +139,9 @@ struct ClipEditor: View {
             }
             .sheet(isPresented: $showingParts) {
                 if let series, let row = current {
-                    ContinuousPlayback(series: series, selection: row.id, approved: $approved) { id in
+                    ContinuousPlayback(series: series, selection: row.id, approved: $approved) { id, offset in
                         showingParts = false
-                        switchPart(id, autoplay: false)
+                        switchPart(id, autoplay: offset != nil, from: offset)
                     }
                     .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.fraction(0.82), .large])
                     .presentationBackground(.regularMaterial)
@@ -557,7 +557,7 @@ struct ClipEditor: View {
         if series == nil { approved = []; showingParts = false }
     }
 
-    private func switchPart(_ id: String, autoplay: Bool) {
+    private func switchPart(_ id: String, autoplay: Bool, from offset: TimeInterval? = nil) {
         guard !hasChanges, !editing, let live = current,
               let chain = PlaybackSeries(around: live.id, in: book.archive.clips),
               chain.rows.contains(where: { $0.id == id }),
@@ -566,13 +566,13 @@ struct ClipEditor: View {
             return
         }
         let target = book.archive.clips[i]
-        if !autoplay { finishListening() }
+        if !autoplay || offset != nil { finishListening() }
         activePart = target
         selectedIndex = i
         correction = TextCorrection(target.text)
         seeking = false
         resumed = !autoplay && target.resumeAt != nil
-        position = resumed ? Double(target.resumeAt ?? 0) : 0
+        position = resumed ? Double(target.resumeAt ?? 0) : (offset ?? 0)
         series = chain
         if autoplay { play(target) }
     }

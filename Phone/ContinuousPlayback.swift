@@ -18,7 +18,7 @@ struct ContinuousPlayback: View {
     let series: PlaybackSeries
     let selection: String
     @Binding var approved: [String]
-    let open: (String) -> Void
+    let open: (String, TimeInterval?) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -29,7 +29,7 @@ struct ContinuousPlayback: View {
                         ForEach(Array(series.rows.enumerated()), id: \.element.id) { index, row in
                             Button {
                                 if row.id == selection { dismiss() }
-                                else { open(row.id) }
+                                else { open(row.id, nil) }
                             } label: {
                                 part(row, index: index)
                             }
@@ -52,6 +52,15 @@ struct ContinuousPlayback: View {
             .navigationTitle("连续片段")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if series.rows.contains(where: \.ready) {
+                    ToolbarItem(placement: .topBarLeading) {
+                        NavigationLink {
+                            SeriesReader(selection: selection, original: series.ids) { id, time in open(id, time) }
+                        } label: {
+                            Text("全文")
+                        }.accessibilityIdentifier("readSeries")
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }.accessibilityIdentifier("closeParts")
                 }
