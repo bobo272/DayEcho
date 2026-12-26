@@ -1,0 +1,185 @@
+"""Opt-in iPhone UI checks. Use only a new simulator and a disposable Xcode project."""
+
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import subprocess
+import tempfile
+import uuid
+from xml.etree import ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = "local.dayecho.verification"
+TESTS = "DayEchoUI"
+
+
+def require(condition, reason):
+    if not condition:
+        raise RuntimeError(reason)
+
+
+def sim(*args, timeout=90):
+    return subprocess.check_output(["xcrun", "simctl", *args], timeout=timeout, text=True).strip()
+
+
+@contextmanager
+def temporary_phone():
+    # Borrow a supported model/runtime combination, never a device or its contents.
+    existing = json.loads(sim("list", "devices", "available", "--json"))["devices"]
+    candidates = []
+    for runtime, devices in existing.items():
+        match = re.search(r"\.iOS-(\d+(?:-\d+)*)$", runtime)
+        if not match:
+            continue
+        version = tuple(map(int, match[1].split("-")))
+        for device in devices:
+            model = device.get("deviceTypeIdentifier", "")
+            if version >= (26,) and ".iPhone-" in model:
+                candidates.append((version, runtime, model))
+    require(candidates, "Create an iOS 26 or newer iPhone simulator in Xcode first.")
+    _, runtime, model = max(candidates)
+    name = "DayEcho-Check-" + uuid.uuid4().hex[:12]
+    device = str(uuid.UUID(sim("create", name, model, runtime))).upper()
+    require(not any(d["udid"].upper() == device for devices in existing.values() for d in devices),
+            "Expected a newly created simulator.")
+    try:
+        sim("bootstatus", device, "-b", timeout=240)
+        yield device
+    finally:
+        # Only delete the device this invocation created, even if tests fail.
+        current = json.loads(sim("list", "devices", "--json"))["devices"].get(runtime, [])
+        require(any(d["udid"].upper() == device and d["name"] == name for d in current),
+                "The temporary simulator changed. Skipping cleanup.")
+        subprocess.run(["xcrun", "simctl", "shutdown", device], capture_output=True, timeout=60)
+        sim("delete", device)
+        print("Removed temporary simulator.", flush=True)
+
+
+def project(folder):
+    """Replace the Watch target in the scratch project with an iOS-only XCTest bundle."""
+    for part in ("Shared", "Phone", "Vendor"):
+        shutil.copytree(ROOT / part, folder / part, ignore=shutil.ignore_patterns(".*"))
+    (folder / "Config").mkdir()
+    for name in ("Phone-Info.plist", "DayEcho.xcconfig"):
+        shutil.copyfile(ROOT / "Config" / name, folder / "Config" / name)
+    (folder / "UITests").mkdir()
+    shutil.copyfile(Path(__file__).with_name("JournalFlow.swift"), folder / "UITests/JournalFlow.swift")
+
+    def ref(n):
+        return "DA%022d" % n
+
+    def item(n):
+        return objects[ref(n)]
+
+    original = ROOT / "DayEcho.xcodeproj"
+    scratch = folder / original.name
+    scheme = Path("xcshareddata/xcschemes/DayEcho.xcscheme")
+    (scratch / scheme.parent).mkdir(parents=True)
+    data = json.loads(subprocess.check_output(["plutil", "-convert", "json", "-o", "-",
+                                               original / "project.pbxproj"]))
+    objects = data["objects"]
+    require(item(41)["name"] == "DayEcho" and item(42)["name"] == "DayEchoWatch",
+            "Update the UI fixture for the new Xcode project.")
+    for n in (1, 3, 25):
+        del objects[ref(n)]
+    item(12)["children"].remove(ref(25))
+    item(41)["buildPhases"].remove(ref(3))
+    item(41)["dependencies"] = []
+    item(42).update(name=TESTS, productName=TESTS, productType="com.apple.product-type.bundle.ui-testing",
+                    dependencies=[ref(4)], fileSystemSynchronizedGroups=[ref(32)])
+    item(2).update(remoteGlobalIDString=ref(41), remoteInfo="DayEcho")
+    item(4)["target"] = ref(41)
+    item(10)["attributes"]["TargetAttributes"][ref(42)]["TestTargetID"] = ref(41)
+    item(22).update(explicitFileType="wrapper.cfbundle", path=TESTS + ".xctest")
+    item(32)["path"] = "UITests"
+    for n in (62, 63):
+        item(n)["buildSettings"].update(SUPPORTED_PLATFORMS="iphonesimulator")
+    for n in (64, 65):
+        item(n)["buildSettings"] = dict(
+            SDKROOT="iphoneos", SUPPORTED_PLATFORMS="iphonesimulator", TARGETED_DEVICE_FAMILY="1",
+            IPHONEOS_DEPLOYMENT_TARGET="26.0", TEST_TARGET_NAME="DayEcho", SKIP_INSTALL="YES",
+            PRODUCT_BUNDLE_IDENTIFIER="$(DAYECHO_ID).flow", ASSETCATALOG_COMPILER_APPICON_NAME="",
+            LD_RUNPATH_SEARCH_PATHS="$(inherited) @loader_path/Frameworks")
+    (scratch / "project.pbxproj").write_bytes(plistlib.dumps(data, sort_keys=False))
+    tree = ET.parse(original / scheme)
+    entry = ET.SubElement(tree.find("./BuildAction/BuildActionEntries"), "BuildActionEntry",
+                         buildForTesting="YES", buildForRunning="NO", buildForProfiling="NO",
+                         buildForArchiving="NO", buildForAnalyzing="NO")
+    test = ET.SubElement(tree.find("./TestAction/Testables"), "TestableReference",
+                         skipped="NO", parallelizable="NO")
+    for node in (entry, test):
+        ET.SubElement(node, "BuildableReference", BuildableIdentifier="primary", BlueprintIdentifier=ref(42),
+                      BuildableName=TESTS + ".xctest", BlueprintName=TESTS,
+                      ReferencedContainer="container:DayEcho.xcodeproj")
+    tree.write(scratch / scheme, encoding="UTF-8", xml_declaration=True)
+    return scratch
+
+
+def journal(device):
+    home = Path(sim("get_app_container", device, APP, "data")).resolve()
+    require(device in home.parts and "CoreSimulator" in home.parts, "Unexpected simulator container.")
+    return home / "Library/Application Support/DayEcho"
+
+
+def check(folder, fixture, device):
+    options = ["xcodebuild", "-quiet", "-project", fixture, "-scheme", "DayEcho",
+               "-configuration", "Debug", "-destination", "platform=iOS Simulator,id=" + device,
+               "-derivedDataPath", folder / "Build", "-collect-test-diagnostics", "never",
+               "-parallel-testing-enabled", "NO", "-maximum-concurrent-test-simulator-destinations", "1",
+               "DAYECHO_ID=" + APP]
+
+    def run(name):
+        bundle = folder / (name + ".xcresult")
+        subprocess.run(options + ["test-without-building", "-resultBundlePath", bundle,
+                                  "-only-testing:" + TESTS + "/JournalFlow/" + name],
+                       cwd=folder, check=True, timeout=240)
+        # An empty test selection may exit successfully. Verify the individual XCTest result.
+        nodes = json.loads(subprocess.check_output(
+            ["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", bundle],
+            timeout=30))["testNodes"]
+        cases = []
+        while nodes:
+            node = nodes.pop()
+            if node.get("nodeType") == "Test Case":
+                cases.append((node["name"], node["result"]))
+            nodes.extend(node.get("children", []))
+        require(cases == [(name + "()", "Passed")], "Expected a passing test named " + name)
+
+    subprocess.run(options + ["build-for-testing"], cwd=folder, check=True, timeout=600)
+    run("testPrivateDraft")
+    root = journal(device)
+    record = json.loads((root / "timeline.json").read_bytes())
+    require(len(record["clips"]) == 1 and not record["entries"] and not record.get("queuedSummaries"),
+            "Expected one local note and no journal or queued summary.")
+    row = record["clips"][0]
+    require(row["excludedFromSummary"] is True and row["text"] == "Solar eclipse 4712"
+            and not (root / "note-draft.json").exists(), "Draft content or sharing choice changed.")
+    print("PASS setup, relaunch, private draft and local save", flush=True)
+
+    # A contradictory index must never allow startup cleanup to remove the original.
+    ident = str(uuid.UUID(row["id"])).upper()
+    row.update(hasAudio=True, duration=1, origin="Apple Watch")
+    record["deleted"] = [ident]
+    damaged = json.dumps(record).encode()
+    (root / "timeline.json").write_bytes(damaged)
+    filename = ident + ".m4a"
+    marker = b"synthetic marker for deletion test"
+    (root / filename).write_bytes(marker)
+    run("testConflictingIndex")
+    root = journal(device)
+    require((root / "timeline.json").read_bytes() == damaged and (root / filename).read_bytes() == marker,
+            "Recovery changed a file.")
+    print("PASS index conflict, protected file and safe retry", flush=True)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(prefix="DayEcho-UI-") as temp:
+        folder = Path(temp)
+        fixture = project(folder)
+        with temporary_phone() as phone:
+            check(folder, fixture, phone)
