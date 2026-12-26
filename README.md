@@ -119,7 +119,7 @@ Suppose you recorded a class and wrote a personal note at lunch. Open **日志 �
 
 - You can also change inclusion from the timeline context menu, in a record, when writing a note or when importing audio. Including a record still requires separate permission for text processing. Bulk changes affect only the listed records. Future arrivals keep their defaults.
 - Excluded text stays out of new summaries, queued requests, automatic summaries and bulk transcript exports. A change to the pending text cancels that one-time request. The app cannot recall a submitted request. It keeps earlier journals locally and hides the share button if they used a now-excluded record.
-- Audio transcription has its own setting. To keep processing on your iPhone, turn off **使用 OpenAI 转写** and **允许 AI 整理文字** and review anything you share separately. Excluded records remain searchable and available for individual sharing and encrypted backups.
+- Audio transcription has its own setting. To keep processing on your iPhone, turn off **使用 OpenAI 转写** and **允许 AI 整理文字** and avoid one-time submissions and manual sharing. Excluded records remain searchable and available for individual sharing and encrypted backups.
 
 ### See tasks and plans across journals
 
@@ -244,8 +244,18 @@ Recording, on-device transcription, editing, and export work without a Mac servi
 
 2. Exit the demo and go to **拾声 → 设置 → 配对 Mac 服务** (Settings → Pair Mac Service) on your iPhone. Allow local network access. Tap **扫描 Mac 配对码** (Scan Mac Code) and allow camera access. If you prefer to paste the details, run `./Server/Pair.command` on the Mac and use Universal Clipboard in **粘贴配对信息**. Copy ordinary text afterward to replace the clipboard contents.
 3. Compare the certificate fingerprint shown on both screens. If it matches, tap **验证并保存** (Verify and Save). Choose **仅保存配对** (Save pairing only) to keep sharing off. If you have permission to share the day’s text with OpenAI, you can choose **允许用 Codex 整理文字** instead. Both options leave audio uploads and automatic summaries off.
-4. Check for **已连接** (Connected) and **汇总方式 → Codex 订阅** (Codex subscription) in Settings. You can change text sharing later under **允许 AI 整理文字**. First try a day containing only a fictional note. Open **日志** and tap **生成日记和计划** (Generate Journal and Plan). Review suggested events before adding them to your calendar.
+4. Check for **已连接** (Connected) and **汇总方式 → Codex 订阅** (Codex subscription) in Settings. You can change text sharing later under **允许 AI 整理文字**. First try a day containing only a fictional note. In **日志**, choose **只整理这一次** for one-time access or **生成日记和计划** if you enabled ongoing sharing. Review suggested events before adding them to your calendar.
 5. Optionally enable **每日自动汇总** (Daily summaries). Set your time and date range first. The Mac can sleep while you record. It must be awake, signed in, online, and reachable for summaries.
+
+### Summarize once without ongoing access
+
+Choose a date in **日志** (Journal) and review **整理范围** (Included records). For a first connection, tap **配对 Mac**, verify the Mac and choose **仅保存配对** (Save pairing only).
+
+1. With the paired Mac online and using Codex, tap **只整理这一次**. Check the date and number of selected transcripts and notes. **仅本次发送** sends that selection through the Mac to OpenAI. Long days may use several Codex calls. An existing journal is replaced only on success.
+2. This action leaves text sharing off. It does not enable audio uploads, daily scheduling, paid API calls or offline retries. If the Mac goes offline, edit the selection or reconnect and confirm again. Text already sent cannot be recalled.
+3. To use daily summaries or request a summary when the Mac reconnects, enable ongoing text permission in Settings.
+
+[Journal actions](Screenshots/SingleJournal.png) · [Review before sending](Screenshots/SingleReview.png) · Sample data.
 
 ### Choose a daily time and date range
 
