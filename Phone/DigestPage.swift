@@ -93,29 +93,10 @@ struct DigestPage: View {
                     }
                 }
                 if !entry.digest.plan.isEmpty {
-                    section("日程草案") {
-                        ForEach(entry.digest.plan.indices, id: \.self) { i in
-                            let plan = entry.digest.plan[i]
-                            if i > 0 { Divider().padding(.vertical, 15) }
-                            HStack(spacing: 12) {
-                                RoundedRectangle(cornerRadius: 2).fill(.tint).frame(width: 3)
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(plan.title).font(.headline)
-                                    Text("\(plan.start) · \(plan.minutes) 分钟").font(.footnote).foregroundStyle(Palette.detail)
-                                }
-                                Spacer(minLength: 1)
-                                if entry.scheduled.contains(i) {
-                                    Label("已保存", systemImage: "checkmark.circle.fill").labelStyle(.iconOnly).foregroundStyle(.green)
-                                } else if let date = Clock.parse(plan.start) {
-                                    Button("加入日历", systemImage: "calendar.badge.plus") {
-                                        appointment = .init(id: i, day: day, plan: plan, start: date)
-                                    }.labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
-                                        .disabled(book.demo || book.busy || privateSources)
-                                }
-                            }.fixedSize(horizontal: false, vertical: true)
-                        }
+                    TimelineView(.everyMinute) { context in
+                        plans(entry, day: day, privateSources: privateSources, now: context.date)
                     }
-                    Text("请在系统日历中确认时间。拾声不会读取已有日程。")
+                    Text("这里显示原草案时间。实际安排以系统日历为准，拾声不会读取日历。")
                         .font(.footnote).foregroundStyle(Palette.detail).padding(.horizontal, 6)
                 }
             }
@@ -143,6 +124,35 @@ struct DigestPage: View {
             Button("取消", role: .cancel) {}
         } message: { input in
             Text("将在 24 小时内，拾声打开且连上 Mac 时，把 \(input.date) 的 \(input.clips.count) 条文字经 Mac 提交给 Codex。使用订阅额度，不发送录音。文字或授权改变后自动取消。")
+        }
+    }
+
+    private func plans(_ entry: JournalEntry, day: String, privateSources: Bool, now: Date) -> some View {
+        section("日程草案") {
+            ForEach(entry.digest.plan.indices, id: \.self) { i in
+                let plan = entry.digest.plan[i]
+                let start = Clock.parse(plan.start)
+                let state = CalendarDraft(plan, start: start, saved: entry.scheduled.contains(i),
+                                          outdated: privateSources || entry.outdated == true, now: now)
+                if i > 0 { Divider().padding(.vertical, 15) }
+                HStack(spacing: 12) {
+                    RoundedRectangle(cornerRadius: 2).fill(.tint).frame(width: 3)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(plan.title).font(.headline)
+                        Text("\(plan.start) · \(plan.minutes) 分钟").font(.footnote).foregroundStyle(Palette.detail)
+                        if state != .upcoming {
+                            Text(state.label).font(.caption).foregroundStyle(Palette.detail)
+                        }
+                    }
+                    Spacer(minLength: 1)
+                    if state == .saved {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityHidden(true)
+                    } else if let start {
+                        CalendarAction(item: .init(id: i, day: day, plan: plan, start: start),
+                                       state: state, identifier: "journalCalendar", selection: $appointment)
+                    }
+                }.fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 

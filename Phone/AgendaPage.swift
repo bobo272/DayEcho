@@ -95,15 +95,10 @@ struct AgendaPage: View {
                 if let start = item.time {
                     Image(systemName: "calendar").font(.title3).foregroundStyle(Palette.ink)
                         .frame(width: 44, height: 44).accessibilityHidden(true)
-                    let status = item.done ? "已加入日历" : start < now ? "已过开始时间" : "日程草案"
-                    link(item, title: plan.title, caption: "\(stamp(start, group)) · \(plan.minutes) 分钟 · \(status)")
-                    if !item.done, start >= now, !item.outdated {
-                        Button("加入日历", systemImage: "calendar.badge.plus") {
-                            appointment = .init(id: item.index, day: item.day, plan: plan, start: start)
-                        }.labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
-                            .frame(minWidth: 44, minHeight: 44).disabled(book.busy)
-                            .accessibilityValue(plan.title).accessibilityIdentifier("agendaCalendar")
-                    }
+                    let state = CalendarDraft(plan, start: start, saved: item.done, outdated: item.outdated, now: now)
+                    link(item, title: plan.title, caption: "\(stamp(start, group)) · \(plan.minutes) 分钟 · \(state.label)")
+                    CalendarAction(item: .init(id: item.index, day: item.day, plan: plan, start: start),
+                                   state: state, identifier: "agendaCalendar", selection: $appointment)
                 }
             }
         }

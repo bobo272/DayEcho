@@ -40,21 +40,102 @@ struct CalendarEditor: UIViewControllerRepresentable {
     }
 }
 
-/// Preserve the originating journal while the system editor is on screen.
-struct Appointment: Identifiable {
-    let id: Int
-    let day: String
-    let plan: Digest.Plan
-    let start: Date
+struct CalendarAction: View {
+    @EnvironmentObject private var book: JournalStore
+    let item: Appointment
+    let state: CalendarDraft
+    let identifier: String
+    @Binding var selection: Appointment?
+    @State private var changed = false
+
+    var body: some View {
+        if state == .expired || state == .upcoming {
+            let expired = state == .expired
+            Button {
+                let now = Date.now
+                let candidate = item.start > now ? item.start : Appointment.suggestion(after: now)
+                guard !book.demo, !book.busy, item.canPresent(in: book.archive, at: candidate, now: now)
+                else { changed = true; return }
+                selection = item
+            } label: {
+                if expired { Text("改期").font(.subheadline.weight(.medium)) }
+                else { Label("加入日历", systemImage: "calendar.badge.plus").labelStyle(.iconOnly) }
+            }
+            .buttonStyle(.glass).buttonBorderShape(.capsule)
+            .fixedSize().frame(minWidth: 44, minHeight: 44)
+            .disabled(book.demo || book.busy)
+            .accessibilityValue(item.plan.title).accessibilityIdentifier(identifier)
+            .alert("草案已变化，请重新核对日志。", isPresented: $changed) { Button("好") {} }
+        }
+    }
+}
+
+private struct PlanPresentation: View {
+    @EnvironmentObject private var book: JournalStore
+    let item: Appointment
+    let close: () -> Void
+    @State private var opened = Date.now
+    @State private var proposed = Appointment.suggestion(after: .now)
+    @State private var reviewing = false
+    @State private var changed = false
+
+    var body: some View {
+        if item.start > opened {
+            editor(at: item.start)
+        } else {
+            NavigationStack {
+                Form {
+                    Section {
+                        Text(item.plan.title).font(.headline)
+                        Text("原草案 \(item.plan.start) · \(item.plan.minutes) 分钟")
+                            .foregroundStyle(.secondary).font(.subheadline)
+                    }
+                    Section {
+                        DatePicker("新时间", selection: $proposed, in: opened...)
+                    } footer: {
+                        Text("请在系统日历中确认后保存。原日志保留草案时间，实际时间以日历为准。")
+                    }
+                    Section {
+                        Button("在日历中确认", systemImage: "calendar.badge.plus") {
+                            guard !book.demo, !book.busy,
+                                  item.canPresent(in: book.archive, at: proposed, now: .now)
+                            else { changed = true; return }
+                            reviewing = true
+                        }
+                        .disabled(book.busy || book.demo)
+                        .accessibilityIdentifier("reviewNewTime")
+                    }
+                }
+                .navigationTitle("改期").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消", systemImage: "xmark", action: close).accessibilityIdentifier("cancelNewTime")
+                    }
+                }
+            }
+            .sheet(isPresented: $reviewing) { editor(at: proposed) }
+            .alert("请检查草案和新时间", isPresented: $changed) {
+                Button("好") {}
+            } message: {
+                Text("新时间需要晚于现在。如果原文或草案有变化，请返回日志核对。")
+            }
+        }
+    }
+
+    private func editor(at start: Date) -> some View {
+        CalendarEditor(title: item.plan.title, start: start, minutes: item.plan.minutes) { saved in
+            if saved { book.markScheduled(item.plan, at: item.day) }
+            if reviewing { reviewing = false }
+            if saved || item.start > opened { close() }
+        }
+    }
 }
 
 extension View {
     @MainActor func planEditor(_ selected: Binding<Appointment?>, in book: JournalStore) -> some View {
         sheet(item: selected) { item in
-            CalendarEditor(title: item.plan.title, start: item.start, minutes: item.plan.minutes) { saved in
-                if saved { book.markScheduled(item.plan, at: item.day) }
-                selected.wrappedValue = nil
-            }
+            PlanPresentation(item: item) { selected.wrappedValue = nil }
+                .environmentObject(book)
         }
     }
 }
