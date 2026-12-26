@@ -20,6 +20,11 @@ final class JournalStore: ObservableObject {
     private let draftStore = NoteDraftStore(file: Files.root.appending(path: "note-draft.json"))
     private(set) var canStoreDraft = false
     @Published var watch = "等待配对"
+    @Published private var lastReport: WatchStatus?
+    var watchReport: WatchStatus? {
+        guard !demo, let lastReport, lastReport.valid(now: .now) else { return nil }
+        return lastReport
+    }
     @Published var activeID: String?
     @Published var writingDay: String?
     @Published var service = Connection.read()
@@ -98,6 +103,12 @@ final class JournalStore: ObservableObject {
             do { try commit(next) } catch { self.message = "本次耗电数据保存失败。" }
         }
         inbox.status = { [weak self] in self?.watch = $0 }
+        inbox.watchReport = { [weak self] item in
+            guard let self else { return }
+            if let item {
+                if item.supersedes(lastReport) { lastReport = item }
+            } else { lastReport = nil }
+        }
 
         #if DEBUG && targetEnvironment(simulator)
         demo = ProcessInfo.processInfo.arguments.contains("-example")

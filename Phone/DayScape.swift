@@ -63,7 +63,10 @@ struct DayHeading: View {
                     .contentTransition(.numericText(value: Double(rows.count))).padding(.vertical, -5)
                 Text("最近一篇  \(Clock.time(last.start))").font(.subheadline).monospacedDigit()
             } else {
-                Label(today ? "今日录音" : "录音时长", systemImage: "waveform")
+                let waiting = today && rows.isEmpty && book.watchReport.map {
+                    Calendar.current.isDateInToday($0.date) && ($0.active || $0.pending > 0)
+                } == true
+                Label(waiting ? "今日手机已收到" : (today ? "今日录音" : "录音时长"), systemImage: "waveform")
                     .font(.subheadline.weight(.semibold))
                     .symbolEffect(.bounce, options: .nonRepeating, value: reduceMotion ? "" : book.key)
                 Text(duration >= 3600 ? String(format: "%d:%02d:%02d", duration/3600, duration/60%60, duration%60)

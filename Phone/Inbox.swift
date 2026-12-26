@@ -53,6 +53,12 @@ final class Inbox: NSObject, WCSessionDelegate {
         Task { @MainActor in self.sessionInfo?(record) }
     }
     var status: (@MainActor (String) -> Void)?
+    var watchReport: (@MainActor (WatchStatus?) -> Void)?
+    func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
+        guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled,
+              let item = WatchStatus.read(applicationContext[WatchStatus.contextKey] as? Data) else { return }
+        Task { @MainActor in self.watchReport?(item) }
+    }
     func activate() {
         if WCSession.isSupported() {
             WCSession.default.delegate = self
@@ -65,10 +71,18 @@ final class Inbox: NSObject, WCSessionDelegate {
     private func update(_ session: WCSession) {
         let message = session.activationState != .activated ? "连接准备中" :
             !session.isPaired ? "尚未配对手表" : !session.isWatchAppInstalled ? "等待手表安装" : "手表已配对"
-        Task { @MainActor in self.status?(message); self.received?() }
+        let installed = session.activationState == .activated && session.isPaired && session.isWatchAppInstalled
+        let latest = installed ? WatchStatus.read(session.receivedApplicationContext[WatchStatus.contextKey] as? Data) : nil
+        Task { @MainActor in
+            self.status?(message)
+            if latest != nil || !installed { self.watchReport?(latest) }
+            self.received?()
+        }
     }
     func sessionWatchStateDidChange(_ session: WCSession) { update(session) }
-    func sessionDidBecomeInactive(_ session: WCSession) {}
+    func sessionDidBecomeInactive(_ session: WCSession) {
+        Task { @MainActor in self.watchReport?(nil); self.status?("正在切换手表") }
+    }
     func sessionDidDeactivate(_ session: WCSession) { session.activate() }
     // The OS removes fileURL when this delegate method returns. Stage both files synchronously.
     func session(_ session: WCSession, didReceive file: WCSessionFile) {

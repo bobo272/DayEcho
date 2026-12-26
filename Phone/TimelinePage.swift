@@ -9,10 +9,36 @@ struct TimelinePage: View {
     @State private var showingSessions = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    private var watchActivity: WatchStatus? {
+        guard let report = book.watchReport, Calendar.current.isDateInToday(book.day),
+              Calendar.current.isDateInToday(report.date), report.active || report.pending > 0 else { return nil }
+        return report
+    }
+
     var body: some View {
         let rows = book.rows
         let sessions = (book.archive.sessions ?? []).filter { $0.day == book.key }
         LazyVStack(alignment: .leading, spacing: 18) {
+            if let report = watchActivity {
+                NavigationLink {
+                    RecordingHistory()
+                } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: "applewatch").font(.title2.weight(.medium)).foregroundStyle(Palette.ink)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("手表上次报告 · \(Clock.time(report.date))")
+                                .font(.subheadline.weight(.medium)).foregroundStyle(Palette.detail)
+                            Text(report.active
+                                 ? "\(report.label) · 待确认 \(report.pending) 段"
+                                 : "等待手机确认 \(report.pending) 段")
+                                .font(.headline).foregroundStyle(.primary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                    }.paperPanel(16)
+                }.buttonStyle(RowPress()).accessibilityIdentifier("recentWatchReport")
+            }
             if !book.demo && book.waitingForMac {
                 VStack(alignment: .leading, spacing: 9) {
                     Label("暂时连不上 Mac", systemImage: "wifi.slash").font(.headline)
@@ -97,8 +123,12 @@ struct TimelinePage: View {
                 Image(systemName: "applewatch.radiowaves.left.and.right")
                     .symbolRenderingMode(.hierarchical).font(.system(size: 45, weight: .medium)).foregroundStyle(.tint)
                     .padding(.bottom, 5).accessibilityHidden(true)
-                Text(Calendar.current.isDateInToday(book.day) ? "今天还没有记录" : "这一天还没有记录").font(.title3.weight(.semibold))
-                Text("在 Apple Watch 上打开「拾声」并开始记录。\n保存的片段会自动同步到这里。")
+                Text(watchActivity != nil ? "等待手表片段" :
+                        (Calendar.current.isDateInToday(book.day) ? "今天还没有记录" : "这一天还没有记录"))
+                    .font(.title3.weight(.semibold))
+                Text(watchActivity == nil
+                     ? "在 Apple Watch 上打开「拾声」并开始记录。\n保存的片段会自动同步到这里。"
+                     : "收到手表保存的片段后会显示在这里。\n轻点上次报告，查看同步说明。")
                     .font(.subheadline).lineSpacing(4).foregroundStyle(.primary.opacity(0.68))
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }

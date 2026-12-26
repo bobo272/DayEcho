@@ -8,11 +8,31 @@ struct RecordingHistory: View {
     var body: some View {
         let records = sessions
         List {
-            if records.isEmpty {
+            if let item = book.watchReport {
+                Section {
+                    LabeledContent("报告时间", value: Clock.format(item.date, "M月d日 HH:mm"))
+                    LabeledContent("当时状态", value: item.label)
+                    if item.active {
+                        LabeledContent("录音已开启", value: Clock.duration(Double(item.elapsed)))
+                        LabeledContent("已保留音频", value: Clock.duration(Double(item.saved)))
+                    }
+                    LabeledContent("待手机确认", value: "\(item.pending) 段")
+                } header: {
+                    Label("手表上次报告", systemImage: "applewatch")
+                } footer: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("报告可能延迟，当前是否在录音请看手表。待确认数包括已发出但未收到回执的片段。")
+                        if item.pending > 0 {
+                            Text("将两台设备放在附近，打开拾声。在手表的「记录与同步」中可重试。")
+                        }
+                    }.foregroundStyle(Palette.detail)
+                }
+            }
+            if records.isEmpty && book.watchReport == nil {
                 ContentUnavailableView("还没有录音统计", systemImage: "applewatch",
                     description: Text("在 Apple Watch 结束一次录音并同步后，这里会显示录音时长和手表电量变化。"))
                     .listRowBackground(Color.clear)
-            } else {
+            } else if !records.isEmpty {
                 let speech = RecordingOverview(records, continuous: false)
                 let continuous = RecordingOverview(records, continuous: true)
                 if speech.count + continuous.count > 0 {
