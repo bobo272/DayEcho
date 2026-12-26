@@ -263,6 +263,11 @@ The timeline shows today's last report if the Watch was recording or awaiting re
 
 <p align="center">Simulated Watch data in the iPhone simulator</p>
 
+### Fewer updates while the Watch display rests
+
+- The recorder measures the waveform only when it is visible. When the screen dims or the app leaves the foreground, it updates the progress display about once every four seconds. Raising your wrist brings back the live display on the next audio packet.
+- The input stream, speech classifier, markers, duration limit and final file save keep working independently. Detecting speech still uses the microphone in quiet moments. Fewer display updates alone cannot predict battery life.
+
 ### Battery readings
 
 **设置 → 录音与耗电** (Settings → Recording and Battery) shows the latest 60 sessions and a seven-day breakdown by mode. The average is weighted by session length and includes sessions of 30 minutes or more with valid readings and no observed charging. These figures cover the entire watch. Skipped audio duration does not measure battery savings. At local midnight the watch starts a separate clip for the next day.
