@@ -37,7 +37,7 @@ struct AudioStorage {
             return .available
         }
 
-        fileprivate init?(_ clip: Clip, root: URL) {
+        init?(_ clip: Clip, root: URL) {
             guard clip.hasAudio, UUID(uuidString: clip.id)?.uuidString == clip.id else { return nil }
             let path = root.appending(path: clip.id + ".m4a").path
             guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),

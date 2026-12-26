@@ -101,3 +101,40 @@ final class AudioImportTests: XCTestCase {
         XCTAssertFalse(row.canUpload(enabled: true))
     }
 }
+
+extension AudioImportTests {
+    func testAudioExportRequiresTheSelectedPlayableCopyAndNoTranscriptInName() throws {
+        let source = try recording()
+        let folder = source.deletingLastPathComponent()
+        let date = try XCTUnwrap(Clock.parse("2026-09-07 10:32"))
+        var row = Clip(id: UUID().uuidString, start: date, duration: 1, origin: "Apple Watch", text: "私密内容")
+        let file = folder.appending(path: row.id + ".m4a")
+        XCTAssertThrowsError(try RecordingExport(row, root: folder))
+        try FileManager.default.copyItem(at: source, to: file)
+        let export = try RecordingExport(row, root: folder)
+        XCTAssertEqual(export.name, "拾声-20260907-103200")
+        XCTAssertEqual(try export.document().regularFileContents, try Data(contentsOf: source))
+        try Data(contentsOf: source).write(to: file, options: .atomic)
+        XCTAssertThrowsError(try export.document())
+        row.duration = 120
+        XCTAssertThrowsError(try RecordingExport(row, root: folder))
+        row.duration = 1
+        row.hasAudio = false
+        XCTAssertThrowsError(try RecordingExport(row, root: folder))
+    }
+
+    func testExportRejectsUntrustedNamesLinksAndDamagedRecordings() throws {
+        let source = try recording()
+        let folder = source.deletingLastPathComponent()
+        var row = Clip(id: "class", start: .now, duration: 1, origin: "文件导入")
+        XCTAssertThrowsError(try RecordingExport(row, root: folder))
+        row.id = UUID().uuidString
+        let file = folder.appending(path: row.id + ".m4a")
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: source)
+        XCTAssertThrowsError(try RecordingExport(row, root: folder))
+        try FileManager.default.removeItem(at: file)
+        try Data([1,2,3]).write(to: file)
+        XCTAssertThrowsError(try RecordingExport(row, root: folder))
+        XCTAssertTrue(AudioCopies.playable(source, duration: 1))
+    }
+}
