@@ -194,6 +194,14 @@ Recordings lasting at least a minute remember the playback position when you lea
 - **Cloud transcription.** Plan A keeps recordings on your devices. With the optional API service, a Watch clip qualifies for automatic upload only if recording began and delivery completed during the same opt-in. Turning uploads off and back on leaves older and unverified transfers local. Check the clip before explicitly retrying cloud transcription.
 - **Battery history.** Once a compatible phone advertises receipt support, the Watch keeps up to 60 pending reports until confirmed. A missing receipt can trigger another attempt on a later wake after 15 minutes. Choose **重试同步统计** on the Watch to retry sooner. Older phones use the system transfer result.
 
+### Resume a transfer after a disconnection
+
+Open **记录与同步** (Recordings & Sync) on Apple Watch. A temporary connection failure appears here so it won't cover a microphone warning. During startup, the Watch distinguishes files being checked from recordings that could not be reopened. It keeps unreadable originals.
+
+- DayEcho sends up to eight audio files and four battery reports at a time. A failed item frees its slot. Repeated failures on the same item increase the retry delay from 2 to 30 minutes. Each queue pauses after two consecutive failed batches.
+- The Watch keeps audio until the phone confirms it was saved. If a receipt is missing, the Watch can retry after 15 minutes. The actual time depends on watchOS. Reopening the app checks pending transfers.
+- To try sooner, bring the devices together and tap **重试同步**. DayEcho skips items still in the system transfer queue.
+
 ### Read the latest Watch report
 
 The timeline shows today's last report if the Watch was recording or awaiting receipts. Tap the report or go to **设置 → 录音与耗电** to see the time recorded, audio retained and clips awaiting confirmation. Pending clips may have reached the phone while their receipts are still in transit. To retry, keep the devices nearby, open DayEcho on both and choose **记录与同步 → 重试同步** on the Watch.
