@@ -15,7 +15,10 @@ struct ClipEditor: View {
     @EnvironmentObject var book: JournalStore
     @Environment(\.dismiss) var dismiss
     @Environment(\.scenePhase) private var phase
-    @State private var text = ""
+    @State private var correction = TextCorrection()
+    private var text: String { correction.text }
+    private var changedText: Bool { TextCorrection.differs(text, current?.text ?? "") }
+    private var needsReview: Bool { current.map { correction.needsReview($0.text) } ?? false }
     @State private var date = Date()
     @State private var draftID = UUID()
     @State private var includeText = true
@@ -33,17 +36,25 @@ struct ClipEditor: View {
     @State private var discard = false
     @State private var error = ""
     @FocusState private var editing: Bool
-    private var current: Clip? { book.archive.clips.first { $0.id == clip?.id } ?? clip }
+    @State private var selectedIndex: Int?
+    private var current: Clip? {
+        guard let clip else { return nil }
+        let rows = book.archive.clips
+        if let selectedIndex, rows.indices.contains(selectedIndex), rows[selectedIndex].id == clip.id {
+            return rows[selectedIndex]
+        }
+        return rows.first { $0.id == clip.id } ?? clip
+    }
     private var transcribing: Bool { clip != nil && book.activeID == clip?.id }
     private var draft: NoteDraft? {
         guard clip == nil, !book.demo, book.canStoreDraft, initialized, !closing else { return nil }
         return NoteDraft(id: draftID, date: date, text: text, excludedFromSummary: includeText ? nil : true)
     }
     private var hasChanges: Bool {
-        !book.demo && (text != (current?.text ?? "") || (clip == nil && book.draft?.id == draftID))
+        !book.demo && (changedText || (clip == nil && book.draft?.id == draftID))
     }
     private var canSave: Bool {
-        !book.demo && !transcribing && current?.text != text &&
+        !book.demo && !transcribing && changedText && !needsReview &&
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -122,7 +133,7 @@ struct ClipEditor: View {
             }
             .sheet(isPresented: $showingMarks) {
                 if let row = current {
-                    PlaybackMarks(id: row.id, showText: text == row.text) { point in
+                    PlaybackMarks(id: row.id, showText: !changedText) { point in
                         showingMarks = false
                         guard let fresh = current, fresh.markedSeconds.contains(point) else { return }
                         seek(by: AudioMarks.playbackStart(point) - position, in: fresh)
@@ -136,7 +147,7 @@ struct ClipEditor: View {
             .sheet(item: $sections) { data in
                 PlaybackSections(rows: data.rows, position: position, query: data.initial) { passage in
                     sections = nil
-                    guard let row = current, row.hasAudio, row.id == data.id, row.text == text else { return }
+                    guard let row = current, row.hasAudio, row.id == data.id, !changedText else { return }
                     seek(by: passage.start - position, in: row)
                     if !playing { play(row) }
                 }
@@ -150,13 +161,14 @@ struct ClipEditor: View {
         }
         .onAppear {
             guard !initialized else { return }
+            if let clip { selectedIndex = book.archive.clips.firstIndex { $0.id == clip.id } }
             if clip == nil, !book.demo, let note = book.draft {
                 draftID = note.id
-                text = note.text
+                correction.text = note.text
                 date = note.date
                 includeText = note.excludedFromSummary != true
             } else {
-                text = current?.text ?? ""
+                correction = TextCorrection(current?.text ?? "")
                 if let seconds = current?.resumeAt {
                     position = Double(seconds)
                     resumed = true
@@ -181,7 +193,9 @@ struct ClipEditor: View {
             do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
             editing = true
         }
-        .onChange(of: current?.text) { old, updated in if text == old { text = updated ?? "" } }
+        .onChange(of: current?.text) { _, updated in
+            if let updated { correction.receive(updated) }
+        }
         .task(id: playing) {
             while playing, !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
@@ -314,7 +328,7 @@ struct ClipEditor: View {
                 }.buttonStyle(RowPress()).accessibilityIdentifier("openMarks")
             }
             if let cues = row.cues, cues.count >= 2 {
-                if text == row.text {
+                if !changedText {
                     Button {
                         let rows = row.passages()
                         guard !rows.isEmpty else { error = "未能读取分段位置。仍可使用波形或进度条回听。"; return }
@@ -334,6 +348,11 @@ struct ClipEditor: View {
                     Text("保存校对后，原文的分段定位将移除。仍可使用波形回听。")
                         .font(.footnote).foregroundStyle(Palette.detail)
                 }
+            }
+            if !book.demo {
+                SaveRecording(clip: row)
+                    .font(.subheadline.weight(.medium)).buttonStyle(.glass)
+                    .controlSize(.regular).frame(minHeight: 44)
             }
             if let issue = row.problem {
                 Label(issue, systemImage: "exclamationmark.triangle.fill")
@@ -398,7 +417,19 @@ struct ClipEditor: View {
                 }
             }
             .frame(minHeight: 42)
-            TextEditor(text: $text)
+            if let row = current, needsReview {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("转写有更新，请先核对", systemImage: "text.badge.checkmark")
+                        .font(.headline)
+                    Text(row.text).textSelection(.enabled)
+                    Text("下面保留了你正在编辑的内容。保存校对会替换这份新原文。")
+                        .font(.footnote).foregroundStyle(Palette.detail)
+                    Button("已核对，继续编辑") { correction.reviewed(row.text) }
+                        .buttonStyle(.glass).accessibilityIdentifier("reviewNewTranscript")
+                }
+                .padding().background(.thinMaterial, in: .rect(cornerRadius: 18))
+            }
+            TextEditor(text: $correction.text)
                 .focused($editing)
                 .font(.body).lineSpacing(6)
                 .scrollContentBackground(.hidden)
@@ -455,12 +486,13 @@ struct ClipEditor: View {
     }
 
     private func save() {
+        guard canSave else { return }
         do {
             try book.saveText(text, for: current, date: date, draftID: clip == nil ? draftID : nil, includeText: includeText)
             closing = true
             dismiss()
         }
-        catch { self.error = "保存失败，草稿仍在。\(error.localizedDescription)" }
+        catch { self.error = "保存未完成。\(error.localizedDescription)" }
     }
 
     private func finishListening() {
