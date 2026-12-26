@@ -1,0 +1,101 @@
+# Journals, tasks and plans
+
+[Project home](../README.md) · [简体中文](Journal.zh-CN.md)
+
+To try a summary, [connect a Mac](Mac.md) and use a date with just one fictional note. Review the proposed schedule before saving anything to Calendar.
+
+## Choose which text to summarize
+
+Suppose you recorded a class and wrote a personal note at lunch. Open **日志 → 整理范围** (Journal → Included records), search by keyword or time and deselect the lunch note. **导出所选原文** exports the selected text offline so you can review it before requesting a summary.
+
+- You can also change inclusion from the timeline context menu, in a record, when writing a note or when importing audio. Including a record still requires separate permission for text processing. Bulk changes affect only the listed records. Future arrivals keep their defaults.
+- Excluded text stays out of new summaries, queued requests, automatic summaries and bulk transcript exports. A change to the pending text cancels that one-time request. The app cannot recall a submitted request. It keeps earlier journals locally and hides the share button if they used a now-excluded record.
+- Audio transcription has its own setting. To keep processing on your iPhone, turn off **使用 OpenAI 转写** and **允许 AI 整理文字** and avoid one-time submissions and manual sharing. Excluded records remain searchable and available for individual sharing and encrypted backups.
+
+## Summarize once without ongoing access
+
+Choose a date in **日志** (Journal) and review **整理范围** (Included records). For a first connection, tap **配对 Mac**, verify the Mac and choose **仅保存配对** (Save pairing only).
+
+1. With the paired Mac online and using Codex, tap **只整理这一次**. Check the date and number of selected transcripts and notes. **仅本次发送** sends that selection through the Mac to OpenAI. Long days may use several Codex calls. An existing journal is replaced only on success.
+2. This action leaves text sharing off. It does not enable audio uploads, daily scheduling, paid API calls or offline retries. If the Mac goes offline, edit the selection or reconnect and confirm again. Text already sent cannot be recalled.
+3. To use daily summaries or request a summary when the Mac reconnects, enable ongoing text permission in Settings.
+
+[Journal actions](../Screenshots/SingleJournal.png) · [Review before sending](../Screenshots/SingleReview.png) · Sample data.
+
+## Choose a daily time and date range
+
+In **Settings → 云端处理**, allow text summaries, then open **汇总时间** to set a local time. The default is 9:30 PM. Saving a time does not turn on sharing or enable automatic summaries.
+
+- **仅当天** runs only after that time on the current day. After midnight, use the journal to request a missed day manually.
+- **最近三天** covers the three most recent dates whose start times have passed. At 8 AM with a 9:30 PM schedule, these are the previous three dates. After 9:30 PM the window shifts to today and the two preceding dates. Empty dates still count. Reopening DayEcho never expands the window.
+- The newest eligible day goes first. An open app can check when the time arrives. iOS may delay background work. If the Mac was unavailable, reopen DayEcho when both devices are online. Check the date and use manual generation for older records.
+
+<p align="center">
+  <img src="../Screenshots/Schedule.png" width="240" alt="Choose a local time and an automatic date range">
+  &nbsp;
+  <img src="../Screenshots/Daily.png" width="240" alt="Confirm the time, scope and summary provider">
+</p>
+
+## Summarize when the Mac is back
+
+If your paired Mac is offline and you have enabled Codex summaries, choose **连接后整理** in **日志**. Review the date and number of text entries, then confirm. DayEcho can send that text once within 24 hours when the app is open and the Mac is reachable. The request contains no audio. You can cancel it from the journal or **设置 → 等待 Mac 整理**. A change to the text or the sharing permission invalidates the request. If the request was sent and the response was lost, check the journal before retrying manually. Daily summaries have a separate setting.
+
+DayEcho orders suggested events by start time and keeps non-overlapping slots within the next day. It cannot check your existing appointments. Review each time in the system calendar editor before saving.
+
+Open a [queued day](../Screenshots/Reconnect.png) and choose **重连并继续** to check again now. Reconnecting continues only previously approved work. If a connection check fails, pending uploads stay on the phone as a batch and local transcription can continue. A request interrupted after submission is never silently repeated.
+
+## Share one class note
+
+Tap the share icon beside a title in **课程与对话** (Classes and conversations). The preview starts with just that note. The **分享** button below the journal starts with just the journal text.
+
+- Expand **分享内容** to choose individual notes, tasks and calendar drafts. Select **全选** for the full entry. Check the exact text in **文字预览**. Choose plain text for a message or Markdown for headings and checkboxes, then tap **分享所选文字** to open the system share sheet.
+- The app adds no recordings, raw transcripts or source IDs. A generated note may itself mention private details. If its sources change during review, reopen the preview. Journals using excluded text cannot be shared through this menu until regenerated with the new scope.
+
+[A single note](../Screenshots/NoteOnly.png) · [Choose what to include](../Screenshots/SelectNotes.png) · Sample data.
+
+## Search summaries and manage tasks
+
+In **查找记录** (Search), choose **全部** (All) to include journal entries and tasks. Open **日志与纪要** to find a phrase from a class summary or a proposed plan. **待办事项** shows unfinished tasks in order of due date, followed by undated and completed items. Tap the circle to change a task's status or the title to open its source journal.
+
+## See tasks and plans across journals
+
+In **日志** (Journal), tap the checklist in the top bar. **待办与日程** combines tasks from all journals with draft plans starting today. A plan written last night for this morning appears under **今天**, even when today's journal is still empty.
+
+- Groups follow deadlines and planned start times in your local time zone. Tasks without a deadline stay under **未定时间**. Tap a circle to check off a task. Expand **已完成** to undo it. Tap a title to open the source journal.
+- Use the calendar button on a future draft, review the event, and confirm in the system editor. Cancelling leaves the draft untouched. DayEcho remembers that you saved it and shows the original draft time. It cannot see later edits or deletions in Calendar.
+- If you excluded a source after summarizing it, that journal stays out of this view until you regenerate it with the new selection. The checklist works offline and sends no requests.
+
+<p align="center">
+  <img src="../Screenshots/Agenda.png" width="240" alt="Upcoming tasks and draft events">
+  &nbsp;
+  <img src="../Screenshots/Agenda-Dark.png" width="240" alt="Dark appearance with larger text">
+</p>
+
+## Reschedule a draft
+
+Use **改期** in the journal or agenda when a draft's start time has passed. Pick a new date and time, then select **在日历中确认** to review it in the system editor. You can cancel at either step. The suggested time is the next quarter hour. DayEcho does not check your availability or read existing events.
+
+- Future drafts still open the system editor directly. If a source was corrected or excluded, regenerate the journal before adding the draft.
+- After a confirmed save, DayEcho keeps the original draft time and marks it **已加入日历**. Check Calendar for the actual time.
+
+[Choose a new time](../Screenshots/ChangeTime.png) · [Draft states](../Screenshots/PlanStatus.png) · Sample data.
+
+## What counts as one call?
+
+On your iPhone, [Mac service settings](../Screenshots/Budget.png) show how many summary calls DayEcho recorded on that Mac today. You can also run [CheckMac.command](../Server/CheckMac.command). The counter resets at midnight on the Mac. It cannot tell you how much of a Codex subscription or API credit balance remains.
+
+- A short journal usually takes one call. A long lecture may take several calls plus a final merge. Before each round, the service checks for cached results and estimates how many new calls it needs. It stops early if that estimate exceeds the remaining allowance. Further rounds depend on the length of the intermediate summaries.
+- The default limit is 24 model calls per day. Failed calls count. At the [daily limit](../Screenshots/BudgetLimit.png), you can still try to retrieve a cached result, narrow the selection or export the selected text. Requests are limited to 5,000 records and 3 MB of encoded JSON.
+- With automatic summaries enabled, the phone makes at most one automatic submission per source date each day. A queued submission on that day also prevents a duplicate automatic submission. A failed connection check does not count. Manual retries remain available.
+
+## Fewer model calls for short clips
+
+The Mac replaces each clip identifier with a short label for that model request and maps citations back before returning the journal. A day with many short recordings can now fit into fewer batches. This does not redact the transcript. Always check the selected text before sharing it.
+
+- Previously completed batches can still be read from the local cache until they expire. A complete older journal can be reused even when the new batch boundaries differ.
+- If a task has an invalid deadline, it stays undated. Unknown citations are rejected. The Mac does not automatically retry a failed provider request or switch to a paid API.
+- Update the Mac service to get this change. For Plan A, run **PlanA.command** again from the updated source. No new iPhone or Watch permissions are needed.
+
+---
+
+[Record and sync with Apple Watch](Recording.md) · [Replay, transcribe and back up](Review.md) · [Connect a Mac](Mac.md)

@@ -1,0 +1,78 @@
+# Record and sync with Apple Watch
+
+[Project home](../README.md) · [简体中文](Recording.zh-CN.md)
+
+The Watch starts recording only after you confirm. Test a short clip with your own voice first. Speech detection keeps the microphone active, including during quiet periods.
+
+## Stop after one class
+
+On the Watch, open **录音设置 → 本次时长** (Recording settings → Duration). Choose 30, 45, 60, 90 or 120 minutes. Start the recording yourself after getting everyone's permission. The next recording returns to manual stop after this one starts.
+
+- The countdown measures captured microphone audio, including silence in both modes. It starts when capture begins. The app stops accepting new samples at the limit and finishes the current file. You can still stop early.
+- An interruption or battery protection can end a session sooner. This is not a wall-clock alarm. Starting a new session always needs confirmation.
+
+[Time left](../Screenshots/WatchTimed.png) · [Last second](../Screenshots/WatchEnding.png) · Layout previews rendered with sample data.
+
+## Mark a passage during class
+
+Tap the orange bookmark on the Watch while audio is being saved. The Watch marks the most recent audio in that clip. A tap during silence in speech mode leaves the microphone mode and the saved audio unchanged. If no audio is being saved yet, wait until you see **正在保存人声**.
+
+- On the iPhone waveform, orange lines show the marked points. Tap the bookmark during playback to add another one.
+- Open **录音重点** and select a time. Playback starts five seconds before the mark, or at the start of the clip. Swipe left on a mark to remove it. Use the **重点** filter in search to find marked recordings across dates.
+- Each file holds up to 60 marks, one per second. Marks survive text corrections, disappear with the audio, and stay out of text backups and summaries.
+
+<p align="center">
+  <img src="../Screenshots/MarksWave.png" width="240" alt="Orange bookmarks on the waveform">
+  &nbsp;
+  <img src="../Screenshots/MarksList.png" width="240" alt="A lecture bookmark list with text and time">
+  &nbsp;
+  <img src="../Screenshots/Watch-Recording-Layout.png" width="165" alt="Watch layout with the bookmark button on the left">
+</p>
+<p align="center">Synthetic lecture and waveform on iPhone Simulator. Watch layout rendered on Mac.</p>
+
+## When you stop after a short word
+
+In speech mode, the last word can end before the classifier has enough input for a decision. DayEcho now gives the classifier one final window when samples are still waiting. The encoder receives only the recorded audio. Recordings under one second are labeled **<1 秒** on the timeline header. Speech detection can still miss a word, particularly in noise. Choose continuous recording when every word matters.
+
+## Interrupted transfers and upload permission
+
+- **Audio.** When iPhone restarts DayEcho, it checks for recordings interrupted after the file was copied. It verifies the playable duration and saves the journal before confirming receipt to the Watch. A partial transfer can be retried from the Watch.
+- **Cloud transcription.** Plan A keeps recordings on your devices. With the optional API service, a Watch clip qualifies for automatic upload only if recording began and delivery completed during the same opt-in. Turning uploads off and back on leaves older and unverified transfers local. Check the clip before explicitly retrying cloud transcription.
+- **Battery history.** Once a compatible phone advertises receipt support, the Watch keeps up to 60 pending reports until confirmed. A missing receipt can trigger another attempt on a later wake after 15 minutes. Choose **重试同步统计** on the Watch to retry sooner. Older phones use the system transfer result.
+
+## Resume a transfer after a disconnection
+
+Open **记录与同步** (Recordings & Sync) on Apple Watch. A temporary connection failure appears here so it won't cover a microphone warning. During startup, the Watch distinguishes files being checked from recordings that could not be reopened. It keeps unreadable originals.
+
+- DayEcho sends up to eight audio files and four battery reports at a time. A failed item frees its slot. Repeated failures on the same item increase the retry delay from 2 to 30 minutes. Each queue pauses after two consecutive failed batches.
+- The Watch keeps audio until the phone confirms it was saved. If a receipt is missing, the Watch can retry after 15 minutes. The actual time depends on watchOS. Reopening the app checks pending transfers.
+- To try sooner, bring the devices together and tap **重试同步**. DayEcho skips items still in the system transfer queue.
+
+## Read the latest Watch report
+
+The timeline shows today's last report if the Watch was recording or awaiting receipts. Tap the report or go to **设置 → 录音与耗电** to see the time recorded, audio retained and clips awaiting confirmation. Pending clips may have reached the phone while their receipts are still in transit. To retry, keep the devices nearby, open DayEcho on both and choose **记录与同步 → 重试同步** on the Watch.
+
+- [WatchConnectivity](https://developer.apple.com/documentation/watchconnectivity/wcsession/updateapplicationcontext%28_%3A%29/) can delay delivery. The Watch tries to update the report on start and stop and about every ten minutes while recording, using existing checks. Reports expire after one day. Check the Watch itself for the current state. The phone cannot start the microphone remotely.
+- DayEcho requires 24 MB of available storage to start. It checks about once a minute and attempts to finalize the current clip if space falls below 16 MB. These are app thresholds. If the estimate is unavailable, the recorder still handles write failures. It retains unacknowledged clips.
+- Storage checks stay on the Watch. If low space ends a session, that session's battery report is omitted. Both app bundles include privacy manifests for [Apple's required reason APIs](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitypereasons). Review privacy disclosures for your deployment before distribution.
+
+<p align="center">
+  <img src="../Screenshots/Status.png" width="29%" alt="Waiting for clips on iPhone">
+  &nbsp;&nbsp;
+  <img src="../Screenshots/WatchReport.png" width="29%" alt="Latest Apple Watch report">
+</p>
+
+<p align="center">Simulated Watch data in the iPhone simulator</p>
+
+## Fewer updates while the Watch display rests
+
+- The recorder measures the waveform only when it is visible. When the screen dims or the app leaves the foreground, it updates the progress display about once every four seconds. Raising your wrist brings back the live display on the next audio packet.
+- The input stream, speech classifier, markers, duration limit and final file save keep working independently. Detecting speech still uses the microphone in quiet moments. Fewer display updates alone cannot predict battery life.
+
+## Battery readings
+
+**设置 → 录音与耗电** (Settings → Recording and Battery) shows the latest 60 sessions and a seven-day breakdown by mode. The average is weighted by session length and includes sessions of 30 minutes or more with valid readings and no observed charging. These figures cover the entire watch. Skipped audio duration does not measure battery savings. At local midnight the watch starts a separate clip for the next day.
+
+---
+
+[Replay, transcribe and back up](Review.md) · [Journals, tasks and plans](Journal.md) · [Connect a Mac](Mac.md)
