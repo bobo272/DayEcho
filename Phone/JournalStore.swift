@@ -650,11 +650,35 @@ final class JournalStore: ObservableObject {
         }
     }
 
+    func reviewOnce(_ input: DigestRequest) -> OneTimeSummary? {
+        guard !demo, connected, !cloudText, writingDay == nil, key == input.date else { return nil }
+        return OneTimeSummary(input, route: routeRevision, consent: textRevision, health: health)
+    }
+
+    func summarizeOnce(_ choice: OneTimeSummary) async {
+        guard choice.claim(day: key, route: routeRevision, consent: textRevision, health: health),
+              !cloudText, !demo, connected, writingDay == nil else {
+            message = "日期、连接或授权已改变，请重新核对。"
+            return
+        }
+        await generateDigest(choice.input.date, trigger: .manual, reviewed: choice.input, once: true)
+    }
+
     enum SummaryTrigger: Equatable { case manual, automatic, queued(UUID) }
 
     func makeDigest(_ forDay: String, trigger: SummaryTrigger = .manual, reviewed: DigestRequest? = nil) async {
+        await generateDigest(forDay, trigger: trigger, reviewed: reviewed, once: false)
+    }
+
+    private func generateDigest(_ forDay: String, trigger: SummaryTrigger, reviewed: DigestRequest?, once: Bool) async {
         let automatic = trigger == .automatic
-        guard !demo, cloudText, connected, writingDay == nil, !automatic || autoJournal else { return }
+        let provider = once ? "codex" : approvedSummary
+        // A one-time request never switches the persistent grant on, even during the POST.
+        func permitted() -> Bool {
+            if once { return !cloudText && trigger == .manual && reviewed != nil }
+            return cloudText && approvedSummary == provider
+        }
+        guard !demo, permitted(), connected, writingDay == nil, !automatic || autoJournal else { return }
         if automatic && (!digestSchedule.allows(forDay) || archive.attemptedToday(forDay) ||
             archive.clips(on: forDay).contains(where: { $0.restored != nil })) { return }
         if case let .queued(id) = trigger {
@@ -663,7 +687,7 @@ final class JournalStore: ObservableObject {
         let route = routeRevision, consent = textRevision, evening = eveningRevision
         let planned = scheduleRevision
         func authorized() -> Bool {
-            !Task.isCancelled && !demo && cloudText && connected &&
+            !Task.isCancelled && !demo && permitted() && connected &&
             route == routeRevision && consent == textRevision &&
             (!automatic || (autoJournal && evening == eveningRevision))
         }
@@ -686,7 +710,7 @@ final class JournalStore: ObservableObject {
             guard status.mode == "live" else {
                 throw Notice("演示服务不接收个人资料，请开启正式模式。")
             }
-            guard status.summary == approvedSummary else {
+            guard status.summary == provider else {
                 throw Notice("Mac 汇总方式已改变，请在设置中重新确认。")
             }
             guard input.matches(archive.clips) else { throw Notice("记录已修改，本次没有发送文字。请重新整理。") }
@@ -711,7 +735,7 @@ final class JournalStore: ObservableObject {
                 try commit(next)
             }
             refreshBudget = status.digestBudget != nil
-            let value = try await client.digest(input, using: approvedSummary)
+            let value = try await client.digest(input, using: provider)
             guard authorized() else { return }
             guard input.matches(archive.clips) else { throw Notice("整理期间记录有变动，请重新整理。") }
             var next = archive
