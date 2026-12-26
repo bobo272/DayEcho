@@ -271,6 +271,17 @@ struct Archive: Codable {
         let sources = Set(entry.ids)
         return clips.contains { !$0.participates && sources.contains($0.id) }
     }
+    /// A health check failed before any upload. Never retry an ambiguous POST here.
+    mutating func deferOnlineTranscripts() -> Bool {
+        var changed = false
+        for i in clips.indices where clips[i].pendingNetwork != true &&
+            clips[i].awaitingTranscript && clips[i].canUpload(enabled: true) {
+            clips[i].pendingNetwork = true
+            changed = true
+        }
+        return changed
+    }
+
     func nextTranscription(uploading: Bool, waitingForMac: Bool, waitingForModel: Bool = false) -> Clip? {
         clips.first { row in
             guard row.awaitingTranscript else { return false }
