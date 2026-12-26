@@ -89,6 +89,21 @@ struct Root: View {
     }
 
     private func screen(_ journal: Bool) -> some View {
+        ScrollViewReader { proxy in
+            dailyNavigation(journal)
+                .onChange(of: book.lastManualInsert) { _, id in
+                    guard !journal, book.tab == 0, let id else { return }
+                    // Allow the timeline to clear a filter that hid the new row.
+                    Task { @MainActor in
+                        await Task.yield()
+                        guard book.lastManualInsert == id, book.tab == 0 else { return }
+                        proxy.scrollTo(id, anchor: .center)
+                    }
+                }
+        }
+    }
+
+    private func dailyNavigation(_ journal: Bool) -> some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 0) {
@@ -255,6 +270,9 @@ private struct RecordSearch: View {
                         } else if filter == .marked {
                             ContentUnavailableView("还没有录音重点", systemImage: "bookmark",
                                                    description: Text("手表录音或手机回听时，点书签标记此刻。"))
+                        } else if filter == .resume {
+                            ContentUnavailableView("没有听到一半的录音", systemImage: "play.circle",
+                                                   description: Text("时长至少一分钟的录音，暂停或退出后可以继续听。"))
                         } else if filter == .pending {
                             ContentUnavailableView("没有待转写的录音", systemImage: "checkmark.circle")
                         } else { ContentUnavailableView("还没有记录", systemImage: "waveform") }
@@ -318,6 +336,10 @@ private struct RecordSearch: View {
                         Image(systemName: "star.fill").foregroundStyle(.orange).accessibilityLabel("已收藏")
                     }
                 }.font(.caption.monospacedDigit()).foregroundStyle(Palette.detail)
+                if let second = row.resumeAt {
+                    Label("续听 " + AudioMarks.time(second), systemImage: "play.circle")
+                        .font(.footnote.weight(.medium)).monospacedDigit().foregroundStyle(Palette.ink)
+                }
                 Text(row.ready ? row.preview(matching: search) : (row.problem ?? row.origin)).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
             }.padding(.vertical, 5).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
         }.buttonStyle(.plain)

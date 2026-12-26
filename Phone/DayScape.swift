@@ -33,6 +33,7 @@ extension View {
 }
 
 struct DayHeading: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject var book: JournalStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var journal: Bool
@@ -89,7 +90,7 @@ struct DayHeading: View {
         .foregroundStyle(Palette.title)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 25).padding(.top, 21)
-        .padding(.bottom, journal ? 91 : 111)
+        .padding(.bottom, (journal ? 91 : 111) + (typeSize.isAccessibilitySize ? 64 : 0))
         .background {
             DayScape(evening: journal).padding(.top, -146)
         }
