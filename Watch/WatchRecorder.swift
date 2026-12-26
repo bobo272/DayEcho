@@ -19,6 +19,9 @@ final class WatchRecorder: NSObject, ObservableObject {
 
     private var currentSession: RecordingSession?
     private var starting = false
+    private var restoringOutbox = false
+    private var lastStatus: WatchStatus?
+    private var failedStatus: WatchStatus?
     private var protectBattery = true
     private var lastPercent: Int? {
         let value = WKInterfaceDevice.current().batteryLevel
@@ -55,6 +58,7 @@ final class WatchRecorder: NSObject, ObservableObject {
             let files = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
                 .filter { $0.pathExtension == "m4a" }
             if !files.isEmpty {
+                restoringOutbox = true
                 Task {
                     let clips = await Task.detached(priority: .utility) {
                         files.compactMap { try? WatchClip.recover($0) }
@@ -62,6 +66,7 @@ final class WatchRecorder: NSObject, ObservableObject {
                     for clip in clips where fm.fileExists(atPath: clip.file.path) {
                         outbox[clip.id] = clip
                     }
+                    restoringOutbox = false
                     if clips.count != files.count { errorMessage = "有未完整保存的片段，已保留在手表。" }
                     flush()
                 }
@@ -83,6 +88,11 @@ final class WatchRecorder: NSObject, ObservableObject {
             guard await AVAudioApplication.requestRecordPermission() else {
                 status = "未授权"
                 errorMessage = "请在隐私设置中允许访问麦克风。"
+                return
+            }
+            guard !(await RecordingSpace.shouldPause(at: WatchClip.directory, recording: false)) else {
+                status = "空间不足"
+                errorMessage = "请先同步录音或清理其他文件，手表至少需要 24 MB 可用空间。"
                 return
             }
             self.protectBattery = protect
@@ -117,6 +127,7 @@ final class WatchRecorder: NSObject, ObservableObject {
                 status = continuous ? "连续录音" : "检测人声"
                 observeInterruptions(source)
                 watchInput()
+                publishStatus()
             } catch {
                 WKInterfaceDevice.current().isBatteryMonitoringEnabled = false
                 detachInput()
@@ -175,7 +186,18 @@ final class WatchRecorder: NSObject, ObservableObject {
                 previous = self.elapsed
                 if previous >= nextRetry {
                     nextRetry = previous + 60
+                    let needsSpace = await RecordingSpace.shouldPause(at: WatchClip.directory, recording: true)
+                    guard !Task.isCancelled, self.recording else { return }
+                    if needsSpace {
+                        // Do not encode capacity or its derived warning into a session report.
+                        self.currentSession = nil
+                        self.stop()
+                        self.errorMessage = "手表空间不足，已停止录音。请打开 iPhone 上的拾声接收已保存的片段。"
+                        WKInterfaceDevice.current().play(.notification)
+                        return
+                    }
                     if !self.outbox.isEmpty { self.flush() }
+                    else { self.publishStatus() }
                 }
             }
         }
@@ -263,6 +285,8 @@ final class WatchRecorder: NSObject, ObservableObject {
         guard let session else { return }
         if session.activationState == .notActivated { session.activate() }
         retryAfter.removeAll()
+        lastStatus = nil
+        failedStatus = nil
         syncReports()
         flush()
     }
@@ -280,11 +304,30 @@ final class WatchRecorder: NSObject, ObservableObject {
         flush()
     }
 
+    private func publishStatus() {
+        guard !restoringOutbox, recording || pipeline == nil, let session,
+              session.activationState == .activated else { return }
+        let mode: WatchStatus.Mode = recording ? (continuous ? .continuous : .speech) : .idle
+        let item = WatchStatus(date: .now, mode: mode, elapsed: recording ? Int(elapsed) : 0,
+                               saved: recording ? Int(min(elapsed, saved)) : 0, pending: outbox.count)
+        guard item.valid(now: .now), item.shouldPublish(after: lastStatus, failed: failedStatus),
+              let data = try? JSONEncoder().encode(item) else { return }
+        do {
+            try session.updateApplicationContext([WatchStatus.contextKey: data])
+            lastStatus = item
+            failedStatus = nil
+        } catch {
+            // Retry on an existing callback. Do not keep waking the watch for a status update.
+            failedStatus = item
+        }
+    }
+
     /// Files are retained until the phone confirms its own durable copy, even after didFinish.
     private func flush() {
         retryWake?.cancel()
         retryWake = nil
         pending = outbox.count
+        publishStatus()
         guard !outbox.isEmpty, let session, session.activationState == .activated else { return }
         let busy = Set(session.outstandingFileTransfers.compactMap { $0.file.metadata?["id"] as? String })
         let now = Date()
