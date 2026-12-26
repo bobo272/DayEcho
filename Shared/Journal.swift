@@ -57,6 +57,10 @@ struct Clip: Codable, Identifiable, Equatable {
     // A manual import marked on-device stays local even on a later bulk retry.
     var localOnly: Bool?
     var resumeSeconds: Int?
+    // Text backups never grant permission to send text or audio.
+    enum Restored: String, Codable { case text, awaitingWatchAudio }
+    var restored: Restored?
+    var refusesAudioCopy: Bool { !hasAudio && restored != .awaitingWatchAudio }
     func checkpoint(_ position: Double) -> Int? {
         guard hasAudio, duration.isFinite, duration >= 60, position.isFinite,
               position >= 5, position < duration - 5 else { return nil }
@@ -191,7 +195,7 @@ enum RecordFilter: String, CaseIterable {
     }
 }
 
-private struct SearchTerm {
+struct SearchTerm {
     let word: String
     let date, time: Bool
     let chineseDateFormat: String?
@@ -209,6 +213,10 @@ private struct SearchTerm {
         (time && Clock.time(row.start).contains(word)) ||
         (chineseDateFormat.map { Clock.format(row.start, $0).contains(word) } == true) ||
         row.text.localizedStandardContains(word) || row.origin.localizedStandardContains(word)
+    }
+    func matches(day: String, date stamp: Date) -> Bool {
+        (date && day.contains(word)) ||
+        (chineseDateFormat.map { Clock.format(stamp, $0).contains(word) } == true)
     }
 }
 
@@ -274,6 +282,7 @@ struct Archive: Codable {
         for clip in clips {
             let day = clip.day
             guard day < today || (includeToday && day == today) else { continue }
+            if clip.restored != nil { blocked.insert(day); continue }
             if clip.ready { ready[day, default: []].insert(clip.id) }
             else if clip.problem == nil && clip.pendingNetwork != true { blocked.insert(day) }
         }

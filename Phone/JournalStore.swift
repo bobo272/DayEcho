@@ -106,7 +106,7 @@ final class JournalStore: ObservableObject {
         #endif
         if ready {
             if !uploading { revokeAudioUploads() }
-            let removed = archive.deleted.union(archive.clips.lazy.filter { !$0.hasAudio && $0.duration > 0 }.map(\.id))
+            let removed = archive.deleted.union(archive.clips.lazy.filter { $0.refusesAudioCopy && $0.duration > 0 }.map(\.id))
             do { try AudioCopies.remove(removed, root: Files.root, incoming: Files.incoming) }
             catch { message = "有已删除的录音副本未能清理，请重新打开应用。" }
             do {
@@ -184,13 +184,14 @@ final class JournalStore: ObservableObject {
         }.value
         var next = archive
         var receipts = [String: [URL]]()
+        var attached = false
         for value in checked {
             do {
                 guard let file = try value.get() else { continue }
                 var clip = file.row
                 let previous = next.clips.first { $0.id == clip.id }
                 // Deletions and disabled uploads during inspection take precedence.
-                if next.deleted.contains(clip.id) || previous?.hasAudio == false {
+                if next.deleted.contains(clip.id) || previous?.refusesAudioCopy == true {
                     try AudioCopies.removeIfPresent(file.part)
                 } else {
                     if file.copyNeeded {
@@ -201,12 +202,17 @@ final class JournalStore: ObservableObject {
                     if previous == nil {
                         clip.cloudAllowed = uploading && consent == audioRevision
                         next.clips.append(clip)
+                    } else if previous?.restored == .awaitingWatchAudio,
+                              let i = next.clips.firstIndex(where: { $0.id == clip.id }) {
+                        next.clips[i].hasAudio = true
+                        next.clips[i].restored = .text
+                        attached = true
                     }
                 }
                 receipts[clip.id, default: []].append(file.index)
             } catch { message = "有录音未能接收，原件仍保留在手表上。" }
         }
-        if next.clips.count != archive.clips.count {
+        if next.clips.count != archive.clips.count || attached {
             do { try commit(next) }
             catch {
                 message = "未能保存本批录音，原件仍保留在手表上。请检查储存空间。"
@@ -249,6 +255,13 @@ final class JournalStore: ObservableObject {
             try? AudioCopies.removeIfPresent(destination)
             throw error
         }
+    }
+
+    func restoreBackup(_ preview: TextBackup.Preview) throws {
+        guard ready, !demo, !busy, !preview.empty else { throw TextBackup.Failure.changed }
+        var next = archive
+        try next.restore(preview, revision: archiveRevision)
+        try commit(next)
     }
 
     func saveDraft(_ value: NoteDraft) throws {
@@ -448,6 +461,7 @@ final class JournalStore: ObservableObject {
     func makeDigest(_ forDay: String, trigger: SummaryTrigger = .manual) async {
         let automatic = trigger == .automatic
         guard !demo, cloudText, connected, writingDay == nil, !automatic || autoJournal else { return }
+        if automatic && archive.clips(on: forDay).contains(where: { $0.restored != nil }) { return }
         if case let .queued(id) = trigger {
             guard archive.queuedSummaries?[forDay]?.id == id else { return }
         } else if archive.queuedSummaries?[forDay] != nil { return }

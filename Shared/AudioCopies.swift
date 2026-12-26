@@ -32,7 +32,7 @@ enum AudioCopies {
         let previous = archive.clips.first { $0.id == row.id }
         let file = root.appending(path: row.id + ".m4a")
         let duration = previous?.duration ?? row.duration
-        let skip = archive.deleted.contains(row.id) || previous?.hasAudio == false
+        let skip = archive.deleted.contains(row.id) || previous?.refusesAudioCopy == true
         let copy = !skip && (previous == nil || !playable(file, duration: duration))
         let result = Candidate(index: index, row: row, copyNeeded: copy)
         guard !copy || playable(result.part, duration: duration) else { return nil }

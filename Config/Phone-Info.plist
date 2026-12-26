@@ -4,6 +4,22 @@
 <dict>
     <key>CFBundleDisplayName</key>
     <string>拾声</string>
+    <key>UTExportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>org.dayecho.text-backup</string>
+            <key>UTTypeDescription</key>
+            <string>拾声加密文字备份</string>
+            <key>UTTypeConformsTo</key>
+            <array><string>public.data</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array><string>dayecho</string></array>
+            </dict>
+        </dict>
+    </array>
     <key>NSCameraUsageDescription</key>
     <string>仅在你选择扫码配对时读取自己 Mac 上的拾声二维码，不保存照片。</string>
     <key>NSAppTransportSecurity</key>

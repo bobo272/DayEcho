@@ -23,6 +23,7 @@ pair.json
 *.sqlite*
 *.db
 *.m4a
+*.dayecho
 *.mp3
 *.wav
 *.aac
