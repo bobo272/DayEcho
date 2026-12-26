@@ -165,9 +165,18 @@ Before reinstalling or changing phones, open **设置 → 文字备份与恢复*
 
 Tap the date above the timeline. Dots mark days with entries. Choose **有记录** (Recorded days) to jump to an earlier day and see which journals need an update. Demo mode hides your personal dates.
 
-Choose **导入 M4A** (Import M4A) from the plus menu. Confirm the date and time before saving. The file's modification time is an optional suggestion and can differ from the recording time. Manual imports default to on-device transcription. That choice also applies to retries. Audio and text sharing have separate settings.
+Choose **导入录音** (Import Recording) from the plus menu or the empty timeline. Pick a file, check the date and time, and choose whether the transcript can be used in a journal. The file's modification time can differ from the recording time.
 
-Local imports use a streaming copy and are limited by available storage and codec support. If you have enabled cloud transcription, the API option is available for AAC audio up to 15 minutes and 24 MB. Recordings lasting at least a minute remember the playback position when you leave the detail screen or pause away from either end. Choose **回到开头** (Start over) to clear it.
+| Input | Saved on iPhone | Transcription |
+| --- | --- | --- |
+| M4A | A copy of the original file | On-device by default. The separate API option requires prior authorization, AAC audio, at most 15 minutes and at most 24 MB. |
+| MP3, WAV, CAF | An AAC-encoded M4A copy | On-device only, including retries. Text summaries have a separate setting. |
+
+Conversion supports mono and stereo recordings at common rates from 8 to 48 kHz. Keep the source if you need the original format. You can cancel a long conversion before it finishes. A recording appears only after the whole copy is ready. Renaming a video or another format to M4A does not convert it.
+
+[Import preview](Screenshots/Convert.png) · [Conversion progress](Screenshots/ConversionProgress.png) · Sample recordings.
+
+Recordings lasting at least a minute remember the playback position when you leave the detail screen or pause away from either end. Choose **回到开头** (Start over) to clear it.
 
 ### Interrupted transfers and upload permission
 
