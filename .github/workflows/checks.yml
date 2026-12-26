@@ -2,6 +2,7 @@ name: DayEcho checks
 
 on:
   push:
+    branches: ['**']
   pull_request:
   workflow_dispatch:
 
@@ -19,7 +20,7 @@ jobs:
       - name: Check tracked files and Info.plists
         run: |
           set -eu
-          if git ls-files | grep -Ei '(^|/)(pair\.json|\.env[^/]*|Local\.xcconfig|Team\.xcconfig|timeline\.json|note-draft\.json|.*\.(pem|key|p8|p12|mobileprovision|provisionprofile|ipa|m4a|sqlite.*))$'; then
+          if git ls-files | grep -Ei '(^|/)(pair\.json|\.env[^/]*|Local\.xcconfig|Team\.xcconfig|timeline\.json|note-draft\.json|sessions\.json|.*\.(pem|key|p8|p12|mobileprovision|provisionprofile|ipa|m4a|sqlite.*))$'; then
             echo "Private files detected"
             exit 1
           fi

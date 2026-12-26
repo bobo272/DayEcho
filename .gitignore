@@ -29,6 +29,7 @@ pair.json
 *.caf
 timeline.json
 note-draft.json
+sessions.json
 *.pyc
 __pycache__/
 .venv/

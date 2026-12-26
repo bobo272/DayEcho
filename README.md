@@ -62,6 +62,18 @@ DayEcho saves a single unfinished note on your iPhone. After **草稿已存到�
 
 In **日志**, tap **导出当天原文** to share the available text for the selected day. This works offline, with or without an AI summary.
 
+### Dates and long recordings
+
+Tap the date above the timeline. Dots mark days with entries. Choose **有记录** (Recorded days) to jump to an earlier day and see which journals need an update. Demo mode hides your personal dates.
+
+Choose **导入 M4A** (Import M4A) from the plus menu. Confirm the date and time before saving. The file's modification time is an optional suggestion and can differ from the recording time. Manual imports default to on-device transcription. That choice also applies to retries. Audio and text sharing have separate settings.
+
+Local imports use a streaming copy and are limited by available storage and codec support. If you have enabled cloud transcription, the API option is available for AAC audio up to 15 minutes and 24 MB. Recordings lasting at least a minute remember the playback position when you leave the detail screen or pause away from either end. Choose **回到开头** (Start over) to clear it.
+
+### Battery readings
+
+**设置 → 录音与耗电** (Settings → Recording and Battery) shows the latest 60 sessions and a seven-day breakdown by mode. The average is weighted by session length and includes sessions of 30 minutes or more with valid readings and no observed charging. These figures cover the entire watch. Skipped audio duration does not measure battery savings. At local midnight the watch starts a separate clip for the next day.
+
 ## Summarize your day with Codex
 
 Recording, on-device transcription, editing, and export work without a Mac service. For summaries, install the Codex CLI on your Mac and sign in with your ChatGPT account. Plan A uses that account's Codex allowance. It requires no OpenAI API key and never switches to paid API calls when you reach your limit.
