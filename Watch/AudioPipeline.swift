@@ -59,6 +59,7 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
         case closed(WatchClip)
         case mark(String?)
         case failure(String)
+        case limitReached
         case finished
     }
     private let queue = DispatchQueue(label: "DayEcho.Audio")
@@ -67,6 +68,7 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
     private let analyzer: SNAudioStreamAnalyzer?
     private let report: @Sendable (Event) -> Void
     private var gate: SpeechGate<AVAudioPCMBuffer>
+    private let window: RecordingWindow
     private var frame: AVAudioFramePosition = 0
     private var writtenFrames: AVAudioFramePosition = 0
     private var start: Date?
@@ -76,11 +78,13 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
     private var finishing = false
     private var finished = false
 
-    init(input: AVAudioFormat, continuous: Bool, report: @escaping @Sendable (Event) -> Void) throws {
-        guard input.sampleRate > 0, input.channelCount > 0, !input.isInterleaved,
+    init(input: AVAudioFormat, continuous: Bool, limit: RecordingLimit = .manual, report: @escaping @Sendable (Event) -> Void) throws {
+        guard let window = RecordingWindow(limit, rate: input.sampleRate),
+              input.channelCount > 0, !input.isInterleaved,
               input.commonFormat == .pcmFormatFloat32,
               let mono = AVAudioFormat(standardFormatWithSampleRate: input.sampleRate, channels: 1)
         else { throw CocoaError(.featureUnsupported) }
+        self.window = window
         self.format = mono
         self.report = report
         gate = SpeechGate(continuous: continuous)
@@ -135,22 +139,26 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
         queue.async {
             defer { self.slots.signal() }
             guard !self.finishing, !self.finished else { return }
-            let duration = Double(count) / self.format.sampleRate
+            let accepted = self.window.packet(after: self.frame, available: count)
+            guard accepted > 0 else { return }
+            mono.frameLength = accepted
+            let duration = Double(accepted) / self.format.sampleRate
             if self.start == nil { self.start = receivedAt.addingTimeInterval(-duration) }
             self.process(self.gate.push(mono, duration: duration))
             guard !self.finished else { return }
             self.analyzer?.analyze(mono, atAudioFramePosition: self.frame)
-            self.frame += Int64(count)
+            self.frame += Int64(accepted)
             if self.gate.elapsed - self.lastMeterTime >= 0.5 {
                 self.lastMeterTime = self.gate.elapsed
                 var peak: Float = 0
                 if let samples = mono.floatChannelData?[0] {
-                    for index in stride(from: 0, to: Int(count), by: 8) {
+                    for index in stride(from: 0, to: Int(accepted), by: 8) {
                         peak = max(peak, abs(samples[index]))
                     }
                 }
                 self.progress(level: min(1, sqrt(Double(peak) * 2)))
             }
+            if self.frame == self.window.end { self.report(.limitReached) }
         }
     }
 
@@ -204,7 +212,8 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
     }
 
     private func progress(level: Double) {
-        report(.progress(elapsed: gate.elapsed, saved: Double(writtenFrames) / format.sampleRate,
+        let elapsed = frame == window.end ? Double(frame) / format.sampleRate : gate.elapsed
+        report(.progress(elapsed: elapsed, saved: Double(writtenFrames) / format.sampleRate,
                          writing: gate.writing, level: level))
     }
 

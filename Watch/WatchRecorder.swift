@@ -6,6 +6,7 @@ import WatchKit
 @MainActor
 final class WatchRecorder: NSObject, ObservableObject {
     @Published private(set) var recording = false
+    private(set) var limit: RecordingLimit = .manual
     @Published private(set) var detectingSpeech = false
     @Published private(set) var elapsed: TimeInterval = 0
     @Published private(set) var saved: TimeInterval = 0
@@ -95,7 +96,7 @@ final class WatchRecorder: NSObject, ObservableObject {
         }
     }
 
-    func start(continuous: Bool = false, protect: Bool = true) {
+    func start(continuous: Bool = false, protect: Bool = true, limit: RecordingLimit = .manual) {
         guard !starting, pipeline == nil else { return }
         starting = true
         errorMessage = nil
@@ -126,7 +127,7 @@ final class WatchRecorder: NSObject, ObservableObject {
                 try audio.setActive(true)
                 let source = AVAudioEngine()
                 let input = source.inputNode
-                let capture = try AudioPipeline(input: input.outputFormat(forBus: 0), continuous: continuous) { [weak self] event in
+                let capture = try AudioPipeline(input: input.outputFormat(forBus: 0), continuous: continuous, limit: limit) { [weak self] event in
                     DispatchQueue.main.async { [weak self] in self?.handle(event) }
                 }
                 try capture.install(on: input)
@@ -134,6 +135,7 @@ final class WatchRecorder: NSObject, ObservableObject {
                 pipeline = capture
                 try source.start()
                 self.continuous = continuous
+                self.limit = limit
                 elapsed = 0
                 saved = 0
                 markCount = 0
@@ -277,6 +279,10 @@ final class WatchRecorder: NSObject, ObservableObject {
             detachInput()
             errorMessage = reason
             WKInterfaceDevice.current().play(.failure)
+        case .limitReached:
+            guard recording else { return }
+            stop("到时停止")
+            WKInterfaceDevice.current().play(.stop)
         case .finished:
             // The encoder may still be draining after the microphone stops.
             UserDefaults.standard.removeObject(forKey: activeKey)
@@ -289,10 +295,11 @@ final class WatchRecorder: NSObject, ObservableObject {
                 catch { errorMessage = "未能暂存本次耗电统计，已保存的录音不受影响。" }
             }
             WKInterfaceDevice.current().isBatteryMonitoringEnabled = false
-            let noSpeech = currentSession?.reason == "手动结束" && !continuous && elapsed > 0 && saved == 0
+            let timed = currentSession?.reason == "到时停止"
+            let noSpeech = (timed || currentSession?.reason == "手动结束") && !continuous && elapsed > 0 && saved == 0
             currentSession = nil
             pipeline = nil
-            status = noSpeech ? "未检测到人声" : "录音已停止"
+            status = noSpeech ? "未检测到人声" : (timed ? "已到设定时长" : "录音已停止")
             flush()
         }
     }
