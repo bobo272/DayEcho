@@ -39,3 +39,22 @@ struct CalendarEditor: UIViewControllerRepresentable {
         }
     }
 }
+
+/// Preserve the originating journal while the system editor is on screen.
+struct Appointment: Identifiable {
+    let id: Int
+    let day: String
+    let plan: Digest.Plan
+    let start: Date
+}
+
+extension View {
+    @MainActor func planEditor(_ selected: Binding<Appointment?>, in book: JournalStore) -> some View {
+        sheet(item: selected) { item in
+            CalendarEditor(title: item.plan.title, start: item.start, minutes: item.plan.minutes) { saved in
+                if saved { book.markScheduled(item.plan, at: item.day) }
+                selected.wrappedValue = nil
+            }
+        }
+    }
+}

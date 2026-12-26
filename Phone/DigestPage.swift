@@ -4,12 +4,6 @@ struct DigestPage: View {
     @EnvironmentObject var book: JournalStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var detail: Clip?
-    struct Appointment: Identifiable {
-        let id: Int
-        let day: String
-        let plan: Digest.Plan
-        let start: Date
-    }
     @State private var appointment: Appointment?
     @State private var deferredRequest: DigestRequest?
     @State private var choosingScope = false
@@ -98,7 +92,7 @@ struct DigestPage: View {
                                     Button("加入日历", systemImage: "calendar.badge.plus") {
                                         appointment = .init(id: i, day: day, plan: plan, start: date)
                                     }.labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
-                                        .disabled(book.demo || book.busy)
+                                        .disabled(book.demo || book.busy || privateSources)
                                 }
                             }.fixedSize(horizontal: false, vertical: true)
                         }
@@ -122,12 +116,7 @@ struct DigestPage: View {
             }
         }
         .sheet(isPresented: $choosingScope) { SummaryScope(day: day) }
-        .sheet(item: $appointment) { item in
-            CalendarEditor(title: item.plan.title, start: item.start, minutes: item.plan.minutes) { saved in
-                if saved { book.markScheduled(item.plan, at: item.day) }
-                appointment = nil
-            }
-        }
+        .planEditor($appointment, in: book)
         .alert("连接 Mac 后整理一次？", isPresented: Binding(
             get: { deferredRequest != nil }, set: { if !$0 { deferredRequest = nil } }
         ), presenting: deferredRequest) { input in

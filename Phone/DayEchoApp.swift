@@ -55,6 +55,7 @@ struct Root: View {
     @State private var selection: AudioSelection?
     @State private var picker = false
     @State private var results = false
+    @State private var agenda = false
     @State private var draftDay = Date()
     @Namespace private var clips
 
@@ -74,6 +75,7 @@ struct Root: View {
         }
         .sheet(isPresented: $adding) { ClipEditor(clip: nil) }
         .sheet(isPresented: $results) { RecordSearch() }
+        .sheet(isPresented: $agenda) { AgendaPage() }
         .sheet(isPresented: $picker) { DayBrowser(day: $draftDay) }
         .fileImporter(isPresented: $files, allowedContentTypes: [.mpeg4Audio]) {
             do { selection = AudioSelection(source: try $0.get(), day: book.day) }
@@ -129,6 +131,10 @@ struct Root: View {
                     }
                 } else {
                     ToolbarItemGroup(placement: .topBarTrailing) {
+                        if journal {
+                            Button("待办与日程", systemImage: "checklist") { agenda = true }
+                                .tint(Palette.title).accessibilityIdentifier("openAgenda")
+                        }
                         Button("查找记录", systemImage: "magnifyingglass") { results = true }.tint(Palette.title)
                         Menu {
                             Button(book.draft == nil ? "添加手记" : "继续写手记", systemImage: "square.and.pencil") { adding = true }
