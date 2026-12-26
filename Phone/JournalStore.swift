@@ -270,7 +270,8 @@ final class JournalStore: ObservableObject {
         return true
     }
 
-    func importAudio(_ file: AudioImport, at start: Date, cloud: Bool, includeText: Bool = true) async throws {
+    func importAudio(_ file: AudioImport, at start: Date, cloud: Bool, includeText: Bool = true,
+                     progress: @escaping @MainActor @Sendable (Double) -> Void = { _ in }) async throws {
         let route = routeRevision, consent = audioRevision
         func allowed() -> Bool {
             ready && !demo && (!cloud || (uploading && file.supportsCloud &&
@@ -281,7 +282,11 @@ final class JournalStore: ObservableObject {
                        cloudAllowed: cloud, localOnly: !cloud, excludedFromSummary: includeText ? nil : true)
         let destination = Files.audio(row.id)
         try Task.checkCancellation()
-        let copy = Task.detached(priority: .userInitiated) { try file.copy(to: destination) }
+        let copy = Task.detached(priority: .userInitiated) {
+            try file.copy(to: destination, report: { value in
+                Task { @MainActor in progress(value) }
+            })
+        }
         try await withTaskCancellationHandler { try await copy.value } onCancel: { copy.cancel() }
         do {
             try Task.checkCancellation()
@@ -551,11 +556,15 @@ final class JournalStore: ObservableObject {
                         guard mode.mode == "live", mode.audioEnabled == true, !demo, self.service?.token == service.token else {
                             throw Notice("未开启正式转写服务，录音留在手机。")
                         }
-                        let bytes = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                        guard Clip.fitsUpload(duration: clip.duration, bytes: bytes) else {
-                            throw Notice("录音超出云端上限，请改用本机转写。")
+                        let payload = Task.detached(priority: .userInitiated) {
+                            try AudioImport.uploadData(file, duration: clip.duration)
                         }
-                        result.text = try await Gateway(pairing: endpoint, verified: mode).transcribe(Data(contentsOf: file), id: clip.id)
+                        let data = try await withTaskCancellationHandler { try await payload.value } onCancel: { payload.cancel() }
+                        try Task.checkCancellation()
+                        guard !demo, uploading, consent == audioRevision, self.service?.token == service.token,
+                              archive.clips.contains(where: { $0.id == clip.id && $0.canUpload(enabled: true) })
+                        else { continue }
+                        result.text = try await Gateway(pairing: endpoint, verified: mode).transcribe(data, id: clip.id)
                     } else {
                         let value = try await LocalTranscriber.transcribe(file) { [weak self] fraction in
                             guard self?.activeID == clip.id else { return }
