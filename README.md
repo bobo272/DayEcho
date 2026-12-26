@@ -54,7 +54,7 @@ Provisioning profiles for a free Personal Team expire after seven days. Keep the
 
 Exit the demo and open a recording in **时间线**. Tap the waveform or drag the slider to seek, skip 10 seconds in either direction, or choose a playback speed from 0.75× to 2×. Tap the star to save the recording to **收藏** (Favorites).
 
-Use the magnifying glass to search across dates. Separate keywords with spaces to match all of them, for example `天文学 14:30`. Narrow the results to favorites, recordings, written notes, or recordings awaiting transcription. Tap a result to open it directly.
+Use the magnifying glass to search across dates. Separate keywords with spaces to match all of them, for example `天文学 14:30`. Narrow the results to favorites, marked recordings, all recordings, written notes, or recordings awaiting transcription. Tap a result to open it directly.
 
 Chinese keyboards can also use full-width times such as `１４：３０` and dates such as `2026年12月26日`.
 
@@ -62,13 +62,30 @@ DayEcho saves a single unfinished note on your iPhone. After **草稿已存到�
 
 In **日志**, tap **导出当天原文** to share the selected text for that day. This works offline, with or without an AI summary.
 
+### Mark a passage during class
+
+Tap the orange bookmark on the Watch while audio is being saved. The Watch marks the most recent audio in that clip. A tap during silence in speech mode leaves the microphone mode and the saved audio unchanged. If no audio is being saved yet, wait until you see **正在保存人声**.
+
+- On the iPhone waveform, orange lines show the marked points. Tap the bookmark during playback to add another one.
+- Open **录音重点** and select a time. Playback starts five seconds before the mark, or at the start of the clip. Swipe left on a mark to remove it. Use the **重点** filter in search to find marked recordings across dates.
+- Each file holds up to 60 marks, one per second. Marks survive text corrections, disappear with the audio, and stay out of text backups and summaries.
+
+<p align="center">
+  <img src="Screenshots/MarksWave.png" width="240" alt="Orange bookmarks on the waveform">
+  &nbsp;
+  <img src="Screenshots/MarksList.png" width="240" alt="A lecture bookmark list with text and time">
+  &nbsp;
+  <img src="Screenshots/Watch-Recording-Layout.png" width="165" alt="Watch layout with the bookmark button on the left">
+</p>
+<p align="center">Synthetic lecture and waveform on iPhone Simulator. Watch layout rendered on Mac.</p>
+
 ### On-device transcription and replay
 
 DayEcho checks for locally available Mandarin speech models. It prefers the long-form model when both are installed. It can use Apple's [on-device dictation module](https://developer.apple.com/documentation/speech/dictationtranscriber) when the long-form model is unavailable. Support varies by device and locale.
 
 - **Waiting for a model.** In Settings, tap **准备本地中文模型** to [start the download](Screenshots/Model.png). You can cancel it without deleting recordings. When the model is ready, the queue resumes on iPhone. The app never switches to the paid transcription service on its own.
 - **Find the right moment.** For a newly transcribed recording with timing data, open **按段回听**. Search for a phrase or time, then tap a passage to play from its start. A matching word from a timeline search carries over to **定位搜索结果** in the recording.
-- **After an edit.** Saving corrected text or removing the audio clears the old time markers. Older recordings and transcripts without usable timing still have the waveform and playback slider while audio is present. Time markers stay on the device and are excluded from summaries and text backups.
+- **After an edit.** Saving corrected text clears transcript timing but keeps your bookmarks. Removing the audio clears both. Older recordings and transcripts without usable timing still have the waveform and playback slider while audio is present. Time markers stay on the device and are excluded from summaries and text backups.
 
 <p align="center">
   <img src="Screenshots/Sections.png" width="245" alt="A list of six timed passages on an iPhone">
