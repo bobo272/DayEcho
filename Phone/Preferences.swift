@@ -14,7 +14,7 @@ struct Preferences: View {
         var id: String { rawValue }
         var info: String {
             switch self {
-            case .audio: "新录音和主动重试的片段将经配对的 Mac 发给 OpenAI 转写，使用 API 额度，额度不足可能使用付费余额。请确认已获相关人员许可。"
+            case .audio: "本次开启后开始录制并收到的手表片段，以及你主动重试的片段，将经 Mac 发给 OpenAI 转写。之前积压的录音不会自动上传。使用 API 额度，额度不足可能使用付费余额。请确认已获相关人员许可。"
             case .text: "生成日志时，纳入整理范围的文字将经配对的 Mac 发给 OpenAI。由 Mac 所选的 Codex 或 API 计费。请确认有权分享这些文字。"
             case .evening: "每天 21:30 后尝试发送整理范围内的文字。设备休眠或离线时，系统会延后执行。再次打开可补做最近三个未完成的日期，包括历史记录。每个日期每天最多自动汇总一次，可随时手动重试。"
             case .forget: "会移除手机上的配对信息并关闭上传。已保存的本机记录不受影响。"
