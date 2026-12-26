@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct SaveRecording: View {
     let clip: Clip
+    var onBegin: () -> Void = {}
     @State private var preparing = false
     @State private var recording: RecordingExport?
     @State private var saving = false
@@ -11,6 +12,7 @@ struct SaveRecording: View {
 
     var body: some View {
         Button {
+            onBegin()
             saved = false
             preparing = true
         } label: {

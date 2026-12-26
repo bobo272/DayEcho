@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import SwiftUI
 
 struct ClipEditor: View {
@@ -11,6 +12,11 @@ struct ClipEditor: View {
     }
     @State private var sections: Sections?
     @State private var showingMarks = false
+    @State private var showingParts = false
+    @State private var activePart: Clip?
+    @State private var series: PlaybackSeries?
+    @State private var approved = [String]()
+    @State private var completion = PlaybackCompletion()
     @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject var book: JournalStore
     @Environment(\.dismiss) var dismiss
@@ -38,14 +44,14 @@ struct ClipEditor: View {
     @FocusState private var editing: Bool
     @State private var selectedIndex: Int?
     private var current: Clip? {
-        guard let clip else { return nil }
+        guard let clip = activePart ?? clip else { return nil }
         let rows = book.archive.clips
         if let selectedIndex, rows.indices.contains(selectedIndex), rows[selectedIndex].id == clip.id {
             return rows[selectedIndex]
         }
         return rows.first { $0.id == clip.id } ?? clip
     }
-    private var transcribing: Bool { clip != nil && book.activeID == clip?.id }
+    private var transcribing: Bool { clip != nil && book.activeID == (activePart ?? clip)?.id }
     private var draft: NoteDraft? {
         guard clip == nil, !book.demo, book.canStoreDraft, initialized, !closing else { return nil }
         return NoteDraft(id: draftID, date: date, text: text, excludedFromSummary: includeText ? nil : true)
@@ -64,7 +70,7 @@ struct ClipEditor: View {
                 VStack(alignment: .leading, spacing: 20) {
                     if let row = current {
                         metadata(row)
-                        if row.hasAudio { playback(row) }
+                        if row.hasAudio { playback(row).id(row.id) }
                     } else {
                         DatePicker(selection: $date) {
                             Label("记录时间", systemImage: "calendar")
@@ -131,6 +137,17 @@ struct ClipEditor: View {
                     }
                 }
             }
+            .sheet(isPresented: $showingParts) {
+                if let series, let row = current {
+                    ContinuousPlayback(series: series, selection: row.id, approved: $approved) { id in
+                        showingParts = false
+                        switchPart(id, autoplay: false)
+                    }
+                    .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.fraction(0.82), .large])
+                    .presentationBackground(.regularMaterial)
+                    .presentationDragIndicator(.visible)
+                }
+            }
             .sheet(isPresented: $showingMarks) {
                 if let row = current {
                     PlaybackMarks(id: row.id, showText: !changedText) { point in
@@ -185,6 +202,7 @@ struct ClipEditor: View {
         }
         .onChange(of: phase) { _, next in
             if next != .active, let draft, !draft.isEmpty { persistDraft(draft) }
+            if next != .active { approved = [] }
             if next == .background { finishListening() }
         }
         .task {
@@ -196,19 +214,35 @@ struct ClipEditor: View {
         .onChange(of: current?.text) { _, updated in
             if let updated { correction.receive(updated) }
         }
+        .onChange(of: book.archiveRevision, initial: true) { _, _ in refreshSeries() }
+        .onChange(of: editing) { _, focused in if focused { approved = [] } }
+        .onChange(of: hasChanges) { _, changed in if changed { approved = [] } }
+        .onReceive(completion.events) { completed($0) }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification).receive(on: RunLoop.main)) { note in
+            if note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue {
+                suspendPlayback()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: RunLoop.main)) { note in
+            if note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+                suspendPlayback()
+            }
+        }
         .task(id: playing) {
             while playing, !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
                 guard let player, playing, !Task.isCancelled else { return }
                 if seeking { continue }
-                position = player.currentTime
-                if !player.isPlaying {
-                    if position >= player.duration - 0.5 { position = 0 }
-                    finishListening()
+                if player.isPlaying {
+                    position = player.currentTime
+                } else {
+                    // Leave a natural ending to the delegate. A stopped player is never permission to advance.
+                    do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+                    if self.player === player && playing && !player.isPlaying { suspendPlayback() }
                 }
             }
         }
-        .onDisappear { finishListening() }
+        .onDisappear { suspendPlayback() }
     }
 
     private func metadata(_ row: Clip) -> some View {
@@ -317,6 +351,25 @@ struct ClipEditor: View {
                     }
                 }.font(.subheadline)
             }
+            if let series, let index = series.rows.firstIndex(where: { $0.id == row.id }) {
+                Button {
+                    if playing { finishListening() }
+                    showingParts = true
+                } label: {
+                    HStack {
+                        Label(approved.isEmpty ? "连续片段" : "已开连播", systemImage: "list.bullet")
+                        Spacer()
+                        Text("\(index + 1) / \(series.rows.count)").monospacedDigit().foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right").font(.footnote.weight(.medium))
+                    }.frame(minHeight: 44).contentShape(.rect)
+                }
+                .buttonStyle(RowPress()).disabled(hasChanges || seeking)
+                .accessibilityIdentifier("openParts")
+                .accessibilityValue("第 \(index + 1) 段，共 \(series.rows.count) 段")
+                if hasChanges {
+                    Text("校对尚未保存，已暂停切换片段。").font(.footnote).foregroundStyle(Palette.detail)
+                }
+            }
             if !points.isEmpty {
                 Button { showingMarks = true } label: {
                     HStack {
@@ -350,7 +403,7 @@ struct ClipEditor: View {
                 }
             }
             if !book.demo {
-                SaveRecording(clip: row)
+                SaveRecording(clip: row, onBegin: suspendPlayback)
                     .font(.subheadline.weight(.medium)).buttonStyle(.glass)
                     .controlSize(.regular).frame(minHeight: 44)
             }
@@ -495,6 +548,59 @@ struct ClipEditor: View {
         catch { self.error = "保存未完成。\(error.localizedDescription)" }
     }
 
+    private func refreshSeries() {
+        guard let row = current, !book.demo, row.hasAudio, row.origin == "Apple Watch" else {
+            series = nil
+            return
+        }
+        series = PlaybackSeries(around: row.id, in: book.archive.clips)
+        if series == nil { approved = []; showingParts = false }
+    }
+
+    private func switchPart(_ id: String, autoplay: Bool) {
+        guard !hasChanges, !editing, let live = current,
+              let chain = PlaybackSeries(around: live.id, in: book.archive.clips),
+              chain.rows.contains(where: { $0.id == id }),
+              let i = book.archive.clips.firstIndex(where: { $0.id == id && $0.hasAudio }) else {
+            approved = []
+            return
+        }
+        let target = book.archive.clips[i]
+        if !autoplay { finishListening() }
+        activePart = target
+        selectedIndex = i
+        correction = TextCorrection(target.text)
+        seeking = false
+        resumed = !autoplay && target.resumeAt != nil
+        position = resumed ? Double(target.resumeAt ?? 0) : 0
+        series = chain
+        if autoplay { play(target) }
+    }
+
+    private func completed(_ event: PlaybackCompletion.End) {
+        guard player === event.player, playing, let row = current else { return }
+        guard event.success else {
+            suspendPlayback()
+            error = "播放中断，请检查这段录音。"
+            return
+        }
+        stop()
+        position = 0
+        book.rememberPlayback(row.id, at: 0)
+        guard !approved.isEmpty, !editing, !seeking, !hasChanges, !deletion, !discard,
+              !showingParts, !showingMarks, sections == nil, error.isEmpty, phase == .active,
+              let next = series?.next(after: row.id, approved: approved) else {
+            approved = []
+            return
+        }
+        switchPart(next.id, autoplay: true)
+    }
+
+    private func suspendPlayback() {
+        approved = []
+        finishListening()
+    }
+
     private func finishListening() {
         if playing, !seeking, let player, player.isPlaying { position = player.currentTime }
         stop()
@@ -519,12 +625,21 @@ struct ClipEditor: View {
             if player == nil { player = try AVAudioPlayer(contentsOf: Files.audio(row.id)) }
             resumed = false
             if position >= row.duration { position = 0 }
+            player?.delegate = completion
             player?.enableRate = true
             player?.rate = Float(rates.contains(speed) ? speed : 1)
             player?.currentTime = position
             playing = player?.play() == true
-            if !playing { error = "无法播放该录音。" }
-        } catch { self.error = error.localizedDescription }
+            if !playing { approved = []; error = "无法播放该录音。" }
+        } catch {
+            approved = []
+            self.error = "无法打开这段录音，请检查文件是否完整。"
+        }
     }
-    private func stop() { player?.stop(); player = nil; playing = false }
+    private func stop() {
+        player?.delegate = nil
+        player?.stop()
+        player = nil
+        playing = false
+    }
 }
