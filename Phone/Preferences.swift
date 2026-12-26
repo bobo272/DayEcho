@@ -5,6 +5,7 @@ struct Preferences: View {
     @Environment(\.openURL) private var openURL
     @State private var pairing = false
     @State private var checkingSetup = false
+    @AppStorage(AppPreviewPrivacy.preference) private var hidePreview = true
     @State private var editingSchedule = false
     @State private var request: Permission?
     @State private var proposedSummary: String?
@@ -119,7 +120,11 @@ struct Preferences: View {
                     }
                     .accessibilityIdentifier("backupCenter")
                     .disabled(book.demo)
+                    Toggle(isOn: $hidePreview) {
+                        setting("隐藏多任务预览", "eye.slash.fill", .gray)
+                    }.accessibilityIdentifier("hidePreview").disabled(book.demo)
                 } header: { Text("数据与隐私") } footer: {
+                    Text("切换 App 时遮住手记和日志。返回拾声无需解锁。")
                     Text("录音和日志保存在本机，不纳入 iCloud 云备份。删除本机记录不会清除已导出的副本。")
                 }
             }
