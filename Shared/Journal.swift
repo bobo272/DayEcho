@@ -58,6 +58,8 @@ struct Clip: Codable, Identifiable, Equatable {
     var localOnly: Bool?
     var resumeSeconds: Int?
     var cues: [TranscriptCue]?
+    var marks: [Int]?
+    var markedSeconds: [Int] { hasAudio ? AudioMarks.valid(marks, duration: duration) : [] }
     // Text backups never grant permission to send text or audio.
     enum Restored: String, Codable { case text, awaitingWatchAudio }
     var restored: Restored?
@@ -196,11 +198,12 @@ private extension Array where Element == Clip {
 }
 
 enum RecordFilter: String, CaseIterable {
-    case all = "全部", favorites = "收藏", audio = "录音", notes = "手记", pending = "待转写"
+    case all = "全部", favorites = "收藏", marked = "重点", audio = "录音", notes = "手记", pending = "待转写"
     func contains(_ row: Clip) -> Bool {
         switch self {
         case .all: return true
         case .favorites: return row.favorite == true
+        case .marked: return !row.markedSeconds.isEmpty
         case .audio: return row.hasAudio
         case .notes: return row.origin == "手记"
         case .pending: return row.hasAudio && !row.ready
