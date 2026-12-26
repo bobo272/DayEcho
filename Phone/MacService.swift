@@ -7,6 +7,8 @@ extension JournalStore {
         routeCheck?.cancel()
         routeCheck = nil
         checkingMac = false
+        lastMacContact = nil
+        localNetworkDenied = false
         connectionIssue = nil
     }
 
@@ -26,6 +28,8 @@ extension JournalStore {
                 self.service = endpoint
             }
             self.health = status
+            self.lastMacContact = .now
+            self.localNetworkDenied = false
             self.connectionIssue = nil
             if status.audioEnabled == false && self.uploading { self.uploading = false }
             if self.cloudText && status.summary != self.approvedSummary {
@@ -43,9 +47,25 @@ extension JournalStore {
         } catch {
             if revision == routeRevision && !demo {
                 health = nil
+                localNetworkDenied = error is LocalNetworkDenied
                 connectionIssue = Gateway.diagnostic(error)
             }
             throw error
+        }
+    }
+
+    /// Reconnect only work the user already approved, after verifying the original Mac.
+    func checkMacAndResume() async {
+        guard connected, !demo, !Task.isCancelled else { return }
+        let revision = routeRevision
+        refreshSummaryQueue()
+        let retry = health == nil || waitingForMac
+        guard (try? await verifiedMac()) != nil, !Task.isCancelled, revision == routeRevision, !demo else { return }
+        if waitingForMac { reconnect() }
+        let hadQueued = archive.queuedSummaries != nil
+        await resumeSummaries()
+        if retry && !hadQueued && autoJournal && !busy && revision == routeRevision && !Task.isCancelled {
+            await catchUp()
         }
     }
 
@@ -72,14 +92,7 @@ extension JournalStore {
             }
             guard !Task.isCancelled, connected, !demo else { break }
             lastCheck = .now
-            refreshSummaryQueue()
-            let retry = health == nil || waitingForMac
-            if (try? await verifiedMac()) != nil, !Task.isCancelled {
-                if waitingForMac { reconnect() }
-                let hadQueued = archive.queuedSummaries != nil
-                await resumeSummaries()
-                if retry && !hadQueued && autoJournal && !busy { await catchUp() }
-            }
+            await checkMacAndResume()
             let delay = health == nil ? 20 : 120
             timer = Task {
                 do { try await Task.sleep(for: .seconds(delay)) } catch { return }

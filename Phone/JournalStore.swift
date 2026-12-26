@@ -46,6 +46,8 @@ final class JournalStore: ObservableObject {
     @Published var tab = 0
     @Published var health: Gateway.Health?
     @Published var connectionIssue: String?
+    @Published var localNetworkDenied = false
+    @Published var lastMacContact: Date?
     @Published var checkingMac = false
     var routeCheck: Task<(Pairing, Gateway.Health), Error>?
     var routeRevision = UUID()
@@ -510,18 +512,18 @@ final class JournalStore: ObservableObject {
                         let mode: Gateway.Health
                         let endpoint: Pairing
                         do { (endpoint, mode) = try await verifiedMac() }
-                        catch let issue as URLError where [.notConnectedToInternet,.timedOut,.cannotConnectToHost,
-                            .cannotFindHost,.networkConnectionLost,.dnsLookupFailed].contains(issue.code) {
+                        catch {
                             guard !Task.isCancelled else { break }
                             guard uploading, consent == audioRevision else { continue }
+                            // Permission, pairing and transport failures apply to the whole batch.
+                            // The POST below is deliberately outside this retry path.
                             lastFailure = .now
                             waitingForMac = true
                             var deferred = archive
-                            for i in deferred.clips.indices where deferred.clips[i].canUpload(enabled: true) {
-                                deferred.clips[i].pendingNetwork = true
+                            if deferred.deferOnlineTranscripts() {
+                                do { try commit(deferred) }
+                                catch { message = "未能保存等待状态，请检查储存空间。录音仍在手机上。" }
                             }
-                            try commit(deferred)
-                            // A queued on-device clip does not need a connection to the Mac.
                             continue
                         }
                         try Task.checkCancellation()
@@ -596,7 +598,7 @@ final class JournalStore: ObservableObject {
         do { try commit(next) } catch { message = "取消失败，请关闭文字整理或检查存储空间。" }
     }
 
-    /// Called only by the foreground monitor. Nightly processing is a separate opt-in.
+    /// An approved one-shot request is independent of daily scheduling.
     func resumeSummaries() async {
         guard let items = archive.queuedSummaries else { return }
         for (day, item) in items.sorted(by: { $0.value.created < $1.value.created }) {
@@ -632,8 +634,10 @@ final class JournalStore: ObservableObject {
         writingDay = forDay
         defer { writingDay = nil }
         var refreshBudget = false
+        var checkingConnection = true
         do {
             let (endpoint, status) = try await verifiedMac()
+            checkingConnection = false
             let client = Gateway(pairing: endpoint, verified: status)
             try Task.checkCancellation()
             guard authorized() else { return }
@@ -675,7 +679,12 @@ final class JournalStore: ObservableObject {
             next.entries[forDay] = entry
             try commit(next)
         } catch {
-            if authorized() { message = "汇总未完成，已保留原文。\n\(error.localizedDescription)" }
+            // Automatic requests remain eligible after a failed preflight. Show the cause
+            // inline in Settings and let the foreground monitor retry on reconnection.
+            if authorized(), trigger == .manual || !checkingConnection {
+                let detail = checkingConnection ? Gateway.diagnostic(error) : error.localizedDescription
+                message = "汇总未完成，已保留原文。\n\(detail)"
+            }
         }
         if refreshBudget && authorized() {
             // Update counts after successes and failures without delaying the journal or retrying a POST.
@@ -709,6 +718,7 @@ final class JournalStore: ObservableObject {
         resetRoute()
         uploading = false; cloudText = false
         service = verified; health = status
+        lastMacContact = .now
     }
     func forget() {
         do {
@@ -773,9 +783,10 @@ final class JournalStore: ObservableObject {
         guard autoJournal && cloudText && !demo && !Task.isCancelled else { return }
         let planned = scheduleRevision
         let todo = archive.pendingDigests(now: .now, schedule: digestSchedule)
-        for date in todo.reversed() {
+        for date in todo.reversed() where !archive.attemptedToday(date) {
             guard !demo && !Task.isCancelled && autoJournal && planned == scheduleRevision && !waitingForMac else { break }
             await makeDigest(date, trigger: .automatic)
+            if health == nil { break }
         }
     }
 }
