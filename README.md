@@ -130,6 +130,15 @@ Suppose you recorded a class and wrote a personal note at lunch. Open **日志 �
 - Excluded text stays out of new summaries, queued requests, automatic summaries and bulk transcript exports. A change to the pending text cancels that one-time request. The app cannot recall a submitted request. It keeps earlier journals locally and hides the share button if they used a now-excluded record.
 - Audio transcription has its own setting. To keep processing on your iPhone, turn off **使用 OpenAI 转写** and **允许 AI 整理文字** and avoid one-time submissions and manual sharing. Excluded records remain searchable and available for individual sharing and encrypted backups.
 
+### Share one class note
+
+Tap the share icon beside a title in **课程与对话** (Classes and conversations). The preview starts with just that note. The **分享** button below the journal starts with just the journal text.
+
+- Expand **分享内容** to choose individual notes, tasks and calendar drafts. Select **全选** for the full entry. Check the exact text in **文字预览**. Choose plain text for a message or Markdown for headings and checkboxes, then tap **分享所选文字** to open the system share sheet.
+- The app adds no recordings, raw transcripts or source IDs. A generated note may itself mention private details. If its sources change during review, reopen the preview. Journals using excluded text cannot be shared through this menu until regenerated with the new scope.
+
+[A single note](Screenshots/NoteOnly.png) · [Choose what to include](Screenshots/SelectNotes.png) · Sample data.
+
 ### See tasks and plans across journals
 
 In **日志** (Journal), tap the checklist in the top bar. **待办与日程** combines tasks from all journals with draft plans starting today. A plan written last night for this morning appears under **今天**, even when today's journal is still empty.
