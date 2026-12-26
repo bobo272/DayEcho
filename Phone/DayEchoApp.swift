@@ -256,7 +256,7 @@ private struct RecordSearch: View {
                 Button("完成", systemImage: "xmark") { dismiss() }
                     .accessibilityIdentifier("recordSearchClose")
             }
-            .sheet(item: $detail) { row in ClipEditor(clip: row) }
+            .sheet(item: $detail) { row in ClipEditor(clip: row, search: search) }
             .task(id: query) {
                 if !query.text.isEmpty {
                     do { try await Task.sleep(for: .milliseconds(120)) } catch { return }

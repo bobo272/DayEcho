@@ -3,6 +3,13 @@ import SwiftUI
 
 struct ClipEditor: View {
     let clip: Clip?
+    var search = ""
+    private struct Sections: Identifiable {
+        let id: String
+        let rows: [TranscriptPassage]
+        let initial: String
+    }
+    @State private var sections: Sections?
     @EnvironmentObject var book: JournalStore
     @Environment(\.dismiss) var dismiss
     @Environment(\.scenePhase) private var phase
@@ -110,6 +117,17 @@ struct ClipEditor: View {
                             .disabled(!canSave)
                     }
                 }
+            }
+            .sheet(item: $sections) { data in
+                PlaybackSections(rows: data.rows, position: position, query: data.initial) { passage in
+                    sections = nil
+                    guard let row = current, row.hasAudio, row.id == data.id, row.text == text else { return }
+                    seek(by: passage.start - position, in: row)
+                    if !playing { play(row) }
+                }
+                .presentationDetents([.fraction(0.72), .large])
+                .presentationBackground(.regularMaterial)
+                .presentationDragIndicator(.visible)
             }
             .alert("拾声", isPresented: Binding(get: { !error.isEmpty }, set: { if !$0 { error = "" } })) {
                 Button("好", role: .cancel) {}
@@ -241,16 +259,49 @@ struct ClipEditor: View {
                     }
                 }.font(.subheadline)
             }
+            if let cues = row.cues, cues.count >= 2 {
+                if text == row.text {
+                    Button {
+                        let rows = row.passages()
+                        guard !rows.isEmpty else { error = "未能读取分段位置。仍可使用波形或进度条回听。"; return }
+                        let term = search.split(whereSeparator: \.isWhitespace).map(String.init).first {
+                            row.text.localizedStandardContains($0)
+                        } ?? ""
+                        sections = Sections(id: row.id, rows: rows, initial: term)
+                    } label: {
+                        HStack {
+                            Label(search.isEmpty ? "按段回听" : "定位搜索结果", systemImage: "text.magnifyingglass")
+                            Spacer()
+                            Text("\(cues.count) 段").monospacedDigit().foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right").font(.footnote.weight(.medium))
+                        }.frame(minHeight: 44).contentShape(.rect)
+                    }.buttonStyle(RowPress()).accessibilityIdentifier("playbackSections")
+                } else if initialized {
+                    Text("保存校对后，原文的分段定位将移除。仍可使用波形回听。")
+                        .font(.footnote).foregroundStyle(Palette.detail)
+                }
+            }
             if let issue = row.problem {
                 Label(issue, systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote).foregroundStyle(.orange)
             }
             if !row.ready {
                 if transcribing {
-                    HStack {
-                        ProgressView().controlSize(.small)
-                        Text("正在转写…")
-                    }.font(.subheadline).foregroundStyle(.secondary)
+                    if let progress = book.transcriptProgress {
+                        ProgressView(value: progress) {
+                            Text("正在本机转写")
+                        } currentValueLabel: {
+                            Text(progress, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+                        }
+                    } else {
+                        HStack {
+                            ProgressView().controlSize(.small)
+                            Text("正在转写…")
+                        }.font(.subheadline).foregroundStyle(.secondary)
+                    }
+                } else if book.waitingForModel && row.waitingLocally(uploading: book.uploading) {
+                    Text(book.model).font(.footnote).foregroundStyle(.secondary)
+                    LocalModelControls()
                 } else {
                     Button("重试转写", systemImage: "arrow.clockwise") { book.retry(row.id) }
                         .disabled(book.activeID != nil || book.demo)
