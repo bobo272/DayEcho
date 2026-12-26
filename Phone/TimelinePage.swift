@@ -20,6 +20,16 @@ struct TimelinePage: View {
                     Button("现在重连") { book.reconnect() }.buttonStyle(.glass).disabled(book.busy)
                 }.paperPanel()
             }
+            if let draft = book.draft, !book.demo, !rows.isEmpty {
+                Button { adding = true } label: {
+                    HStack {
+                        Label("继续写手记", systemImage: "square.and.pencil")
+                        Spacer()
+                        Text(Clock.format(draft.date, "M月d日 HH:mm")).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 8)
+                }.buttonStyle(.glass).controlSize(.large)
+            }
             if rows.isEmpty {
                 welcome
             } else {
@@ -89,7 +99,7 @@ struct TimelinePage: View {
             }
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
             layout {
-                Button("写手记", systemImage: "square.and.pencil") { adding = true }
+                Button(book.draft == nil ? "写手记" : "继续写手记", systemImage: "square.and.pencil") { adding = true }
                     .buttonStyle(.glassProminent)
                 Button("导入录音", systemImage: "square.and.arrow.down") { files = true }
                     .buttonStyle(.glass).accessibilityHint("选择 M4A 文件")

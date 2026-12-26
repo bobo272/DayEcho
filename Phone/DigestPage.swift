@@ -11,6 +11,7 @@ struct DigestPage: View {
         let start: Date
     }
     @State private var appointment: Appointment?
+    @State private var deferredRequest: DigestRequest?
 
     var body: some View {
         let rows = book.rows
@@ -52,7 +53,7 @@ struct DigestPage: View {
                             let todo = entry.digest.tasks[i]
                             let done = entry.completed.contains(i)
                             if i > 0 { Divider().padding(.vertical, 14) }
-                            Button { book.toggle(i, plan: false, at: day) } label: {
+                            Button { book.toggleTask(i, matching: todo, at: day) } label: {
                                 HStack(alignment: .top, spacing: 11) {
                                     Image(systemName: done ? "checkmark.circle.fill" : "circle")
                                         .font(.title2).foregroundStyle(done ? Palette.ink : .secondary)
@@ -102,9 +103,17 @@ struct DigestPage: View {
         }
         .sheet(item: $appointment) { item in
             CalendarEditor(title: item.plan.title, start: item.start, minutes: item.plan.minutes) { saved in
-                if saved { book.toggle(item.id, plan: true, at: item.day) }
+                if saved { book.markScheduled(item.plan, at: item.day) }
                 appointment = nil
             }
+        }
+        .alert("连接 Mac 后整理一次？", isPresented: Binding(
+            get: { deferredRequest != nil }, set: { if !$0 { deferredRequest = nil } }
+        ), presenting: deferredRequest) { input in
+            Button("连接后整理") { book.queueSummary(input) }
+            Button("取消", role: .cancel) {}
+        } message: { input in
+            Text("将在 24 小时内，拾声打开且连上 Mac 时，把 \(input.date) 的 \(input.clips.count) 条文字经 Mac 提交给 Codex。使用订阅额度，不发送录音。文字或授权改变后自动取消。")
         }
     }
 
@@ -131,8 +140,32 @@ struct DigestPage: View {
                 Text("还有 \(rows.count-ready.count) 条未转写，本次只整理已有文字。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            if let writing = book.writingDay {
+            if let pending = book.archive.queuedSummaries?[day] {
+                VStack(alignment: .leading, spacing: 12) {
+                    Label("等待连接 Mac", systemImage: "clock.arrow.circlepath").font(.headline)
+                    Text("\(pending.count) 条文字 · \(Clock.format(pending.expires, "M月d日 HH:mm")) 前有效。保持拾声打开，连上后自动整理一次。")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    if book.autoJournal {
+                        Text("取消本次请求不影响每晚自动汇总。").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Button("取消等待") { book.cancelSummary(day, id: pending.id) }.buttonStyle(.glass)
+                }.paperPanel()
+            } else if let writing = book.writingDay {
                 ProgressView("正在整理 \(writing) 的记录…").frame(maxWidth: .infinity)
+            } else if book.connected, book.health == nil, book.approvedSummary == "codex" {
+                VStack(alignment: .leading, spacing: 12) {
+                    Label(book.checkingMac ? "正在连接 Mac" : "Mac 暂时离线", systemImage: "laptopcomputer")
+                        .font(.headline)
+                    Text("可先导出原文，或约定在 Mac 连上后用 Codex 整理。")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    Button {
+                        deferredRequest = DigestRequest(day: day, clips: rows)
+                    } label: {
+                        Label("连接后整理", systemImage: "clock").frame(maxWidth: .infinity)
+                    }.buttonStyle(.glassProminent).controlSize(.large)
+                    Button("现在重试") { Task { await book.makeDigest(day) } }
+                        .frame(maxWidth: .infinity).disabled(book.checkingMac)
+                }.paperPanel()
             } else {
                 Button { Task { await book.makeDigest(day) } } label: {
                     Label(book.entry == nil ? "生成日记和计划" : "重新整理当天记录", systemImage: "book.pages")

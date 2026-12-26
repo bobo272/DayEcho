@@ -55,6 +55,25 @@ struct Preferences: View {
 
                 serviceSection
                 cloudSection
+                if let queue = book.archive.queuedSummaries, !queue.isEmpty, !book.demo {
+                    Section("等待 Mac 整理") {
+                        ForEach(queue.keys.sorted(), id: \.self) { day in
+                            if let item = queue[day] {
+                                Button {
+                                    if let date = Clock.parse(day + " 12:00") {
+                                        book.day = date
+                                        book.tab = 1
+                                    }
+                                } label: {
+                                    LabeledContent(day, value: "\(item.count) 条文字")
+                                }
+                                .swipeActions {
+                                    Button("取消等待", role: .destructive) { book.cancelSummary(day, id: item.id) }
+                                }
+                            }
+                        }
+                    }
+                }
                 let failed = book.archive.clips.filter { $0.problem != nil }.count
                 if failed > 0 {
                     Section {
@@ -293,6 +312,8 @@ private struct PairPanel: View {
                     }
                     if !issue.isEmpty {
                         Label(issue, systemImage: "exclamationmark.circle").foregroundStyle(.red).font(.footnote)
+                        Text("在 Mac 上打开 Server 文件夹里的 CheckMac.command，可检查服务、局域网和 Codex 登录状态。")
+                            .font(.footnote).foregroundStyle(.secondary)
                         Button("检查系统权限", systemImage: "gear") {
                             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                         }

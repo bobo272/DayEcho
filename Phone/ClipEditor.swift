@@ -5,8 +5,13 @@ struct ClipEditor: View {
     let clip: Clip?
     @EnvironmentObject var book: JournalStore
     @Environment(\.dismiss) var dismiss
+    @Environment(\.scenePhase) private var phase
     @State private var text = ""
     @State private var date = Date()
+    @State private var draftID = UUID()
+    @State private var initialized = false
+    @State private var closing = false
+    @State private var draftFailed = false
     @State private var player: AVAudioPlayer?
     @State private var position = 0.0
     @State private var playing = false
@@ -19,6 +24,13 @@ struct ClipEditor: View {
     @FocusState private var editing: Bool
     private var current: Clip? { book.archive.clips.first { $0.id == clip?.id } ?? clip }
     private var transcribing: Bool { clip != nil && book.activeID == clip?.id }
+    private var draft: NoteDraft? {
+        guard clip == nil, !book.demo, book.canStoreDraft, initialized, !closing else { return nil }
+        return NoteDraft(id: draftID, date: date, text: text)
+    }
+    private var hasChanges: Bool {
+        !book.demo && (text != (current?.text ?? "") || (clip == nil && book.draft?.id == draftID))
+    }
     private var canSave: Bool {
         !book.demo && !transcribing && current?.text != text &&
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -46,18 +58,22 @@ struct ClipEditor: View {
                 .padding(.vertical, 16)
             }
             .scrollDismissesKeyboard(.interactively)
-            .interactiveDismissDisabled(!book.demo && text != (current?.text ?? ""))
+            .interactiveDismissDisabled(hasChanges)
             .navigationTitle(clip == nil ? "写手记" : "记录详情")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭", systemImage: "xmark") {
-                        if !book.demo && text != (current?.text ?? "") { discard = true }
+                        if hasChanges { discard = true }
                         else { dismiss() }
                     }
                         .labelStyle(.iconOnly).accessibilityLabel("关闭")
-                        .alert("要放弃未保存的更改吗？", isPresented: $discard) {
-                            Button("放弃更改", role: .destructive) { dismiss() }
+                        .accessibilityIdentifier("clipEditorClose")
+                        .alert(clip == nil ? "手记还未保存" : "要放弃未保存的更改吗？", isPresented: $discard) {
+                            if let draft, !draft.isEmpty {
+                                Button("存为草稿") { closeNote(keeping: draft) }
+                            }
+                            Button("放弃更改", role: .destructive) { closeNote(keeping: nil) }
                             Button("继续编辑", role: .cancel) {}
                         }
                 }
@@ -85,8 +101,25 @@ struct ClipEditor: View {
             } message: { Text(error) }
         }
         .onAppear {
-            text = current?.text ?? ""
-            date = Calendar.current.isDateInToday(book.day) ? .now : book.day
+            guard !initialized else { return }
+            if clip == nil, !book.demo, let note = book.draft {
+                draftID = note.id
+                text = note.text
+                date = note.date
+            } else {
+                text = current?.text ?? ""
+                date = Calendar.current.isDateInToday(book.day) ? .now : book.day
+            }
+            initialized = true
+        }
+        .task(id: draft) {
+            guard let value = draft, !value.isEmpty, value != book.draft else { return }
+            do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
+            guard !Task.isCancelled, draft == value else { return }
+            persistDraft(value)
+        }
+        .onChange(of: phase) { _, next in
+            if next != .active, let draft, !draft.isEmpty { persistDraft(draft) }
         }
         .task {
             guard clip == nil, !book.demo else { return }
@@ -203,6 +236,10 @@ struct ClipEditor: View {
                 Text(clip == nil || current?.origin == "手记" ? "手记" : "原文").font(.title3.bold())
                 if book.demo {
                     Label("示例只读", systemImage: "lock").font(.caption).foregroundStyle(.secondary)
+                } else if clip == nil && (draftFailed || !book.canStoreDraft) {
+                    Text("未能存稿，请手动保存").font(.caption).foregroundStyle(.orange)
+                } else if let draft, !draft.isEmpty, book.draft == draft {
+                    Text("草稿已存到本机").font(.caption).foregroundStyle(.secondary)
                 } else if current != nil && !transcribing {
                     Text("可校对").font(.caption).foregroundStyle(.secondary)
                 }
@@ -251,8 +288,26 @@ struct ClipEditor: View {
             }
     }
 
+    private func persistDraft(_ value: NoteDraft) {
+        do { try book.saveDraft(value); draftFailed = false }
+        catch { draftFailed = true }
+    }
+
+    private func closeNote(keeping value: NoteDraft?) {
+        do {
+            if let value { try book.saveDraft(value) }
+            else if clip == nil { try book.discardDraft(draftID) }
+            closing = true
+            dismiss()
+        } catch { self.error = "草稿操作未完成，请检查存储空间。" }
+    }
+
     private func save() {
-        do { try book.saveText(text, for: current, date: date); dismiss() }
+        do {
+            try book.saveText(text, for: current, date: date, draftID: clip == nil ? draftID : nil)
+            closing = true
+            dismiss()
+        }
         catch { self.error = "保存失败，草稿仍在。\(error.localizedDescription)" }
     }
 

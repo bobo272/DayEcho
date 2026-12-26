@@ -142,7 +142,7 @@ struct Root: View {
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         Button("查找记录", systemImage: "magnifyingglass") { results = true }.tint(Palette.title)
                         Menu {
-                            Button("添加手记", systemImage: "square.and.pencil") { adding = true }
+                            Button(book.draft == nil ? "添加手记" : "继续写手记", systemImage: "square.and.pencil") { adding = true }
                             Button("导入 M4A", systemImage: "square.and.arrow.down") { files = true }
                         } label: { Image(systemName: "plus") }.tint(Palette.title).accessibilityLabel("添加记录")
                     }
@@ -192,12 +192,21 @@ private struct RecordSearch: View {
     @EnvironmentObject var book: JournalStore
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
+    @FocusState private var searchFocused: Bool
     @State private var filter = RecordFilter.all
     @State private var detail: Clip?
+    @State private var rows = [Clip]()
+    @State private var displayed: Query?
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    private struct Query: Equatable {
+        let text: String
+        let filter: RecordFilter
+        let revision: UInt
+    }
+
     var body: some View {
-        let rows = book.archive.search(search, filter: filter)
+        let query = Query(text: search, filter: filter, revision: book.archiveRevision)
         NavigationStack {
             VStack(spacing: 0) {
                 Picker("记录类型", selection: $filter) {
@@ -205,7 +214,10 @@ private struct RecordSearch: View {
                 }.pickerStyle(.segmented)
                     .padding(.horizontal).padding(.vertical, 10)
                 List(rows) { row in
-                    Button { detail = row } label: {
+                    Button {
+                        searchFocused = false
+                        detail = row
+                    } label: {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
                                 Text(Clock.format(row.start, "yyyy年M月d日  HH:mm"))
@@ -216,6 +228,7 @@ private struct RecordSearch: View {
                             Text(row.ready ? row.text : (row.problem ?? row.origin)).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                         }.padding(.vertical, 5).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
                     }.buttonStyle(.plain)
+                    .accessibilityIdentifier("recordSearchResult")
                     .swipeActions(edge: .leading) {
                         Button(row.favorite == true ? "取消收藏" : "收藏",
                                systemImage: row.favorite == true ? "star.slash" : "star.fill") {
@@ -223,8 +236,11 @@ private struct RecordSearch: View {
                         }.tint(.orange)
                     }
                 }
+                .disabled(displayed != query)
                 .overlay {
-                    if rows.isEmpty {
+                    if displayed != query {
+                        ProgressView().accessibilityLabel("正在查找")
+                    } else if rows.isEmpty {
                         if !search.isEmpty { ContentUnavailableView.search(text: search) }
                         else if filter == .favorites {
                             ContentUnavailableView("还没有收藏", systemImage: "star", description: Text("在记录详情中轻点星标，便于以后回看。"))
@@ -235,9 +251,26 @@ private struct RecordSearch: View {
                 }
             }
             .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "原文、日期、时间或来源")
+            .searchFocused($searchFocused)
             .navigationTitle("查找记录")
-            .toolbar { Button("完成", systemImage: "xmark") { dismiss() } }
+            .toolbar {
+                Button("完成", systemImage: "xmark") { dismiss() }
+                    .accessibilityIdentifier("recordSearchClose")
+            }
             .sheet(item: $detail) { row in ClipEditor(clip: row) }
+            .task(id: query) {
+                if !query.text.isEmpty {
+                    do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+                }
+                let archive = book.archive
+                let work = Task.detached(priority: .userInitiated) {
+                    archive.search(query.text, filter: query.filter)
+                }
+                let found = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+                guard !Task.isCancelled, query.revision == book.archiveRevision else { return }
+                rows = found
+                displayed = query
+            }
         }
     }
 }

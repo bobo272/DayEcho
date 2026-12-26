@@ -73,10 +73,13 @@ extension JournalStore {
             guard !Task.isCancelled, connected, !demo else { break }
             if Date.now.timeIntervalSince(lastCheck) < 1 { continue }
             lastCheck = .now
+            refreshSummaryQueue()
             let retry = health == nil || waitingForMac
             guard (try? await verifiedMac()) != nil, !Task.isCancelled else { continue }
             if waitingForMac { reconnect() }
-            if retry && autoJournal && !busy { await catchUp() }
+            let hadQueued = archive.queuedSummaries != nil
+            await resumeSummaries()
+            if retry && !hadQueued && autoJournal && !busy { await catchUp() }
         }
     }
 }
