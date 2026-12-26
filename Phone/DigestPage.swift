@@ -166,6 +166,11 @@ struct DigestPage: View {
                 Text("选中记录中有 \(included.count-ready.count) 条未转写，本次只整理已有文字。")
                     .font(.footnote).foregroundStyle(Palette.detail)
             }
+            if book.autoJournal, book.archive.attemptedToday(day), book.writingDay == nil,
+               book.entry?.outdated == true || Set(book.entry?.ids ?? []) != Set(ready.map(\.id)) {
+                Label("今天已尝试自动整理。可手动重试，或等明天补做。", systemImage: "clock")
+                    .font(.footnote).foregroundStyle(Palette.detail)
+            }
             if let pending = book.archive.queuedSummaries?[day] {
                 VStack(alignment: .leading, spacing: 12) {
                     Label("等待连接 Mac", systemImage: "clock.arrow.circlepath").font(.headline)
@@ -197,6 +202,12 @@ struct DigestPage: View {
                     Label(book.entry == nil ? "生成日记和计划" : "重新整理当天记录", systemImage: "book.pages")
                         .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
                 }.primaryAction().controlSize(.large)
+                if let budget = book.health?.digestBudget,
+                   budget.remaining <= 3 || input.clips.reduce(0, { $0 + $1.text.utf8.count }) >= 40_000 {
+                    Label(budget.availability, systemImage: "info.circle")
+                        .font(.footnote).foregroundStyle(Palette.detail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }
         if !ready.isEmpty {

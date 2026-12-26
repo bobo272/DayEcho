@@ -136,7 +136,14 @@ private enum MacDiscovery {
 
 struct Gateway {
     let pairing: Pairing
-    struct Health: Decodable { let mode, summary: String; let audioEnabled: Bool? }
+    typealias Health = ServiceHealth
+    private let acceptsContinue: Bool
+
+    init(pairing: Pairing, verified status: Health? = nil) {
+        self.pairing = pairing
+        acceptsContinue = status?.acceptsContinue == true
+    }
+
     struct Transcript: Decodable { let text: String }
     struct ErrorReply: Decodable { let error: String }
 
@@ -213,7 +220,7 @@ struct Gateway {
     }
     func digest(_ input: DigestRequest, using summary: String) async throws -> Digest {
         guard ["codex", "api", "mock"].contains(summary) else { throw Notice("不支持此汇总方式。") }
-        let result: Digest = try await call("v1/digest", body: JSONEncoder().encode(input), summary: summary, timeout: 900)
+        let result: Digest = try await call("v1/digest", body: input.encodedBody(), summary: summary, timeout: 900)
         guard !result.journal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Notice("没有生成正文。") }
         return result.vetted(against: input)
     }
@@ -235,11 +242,19 @@ struct Gateway {
         defer { session.finishTasksAndInvalidate() }
         var request = URLRequest(url: url.appendingPathComponent(path), timeoutInterval: timeout)
         request.setValue("Bearer \(pairing.token)", forHTTPHeaderField: "Authorization")
+        if path == "health" {
+            request.setValue("1", forHTTPHeaderField: "X-DayEcho-Budget")
+            request.setValue("100-continue", forHTTPHeaderField: "X-DayEcho-Expect")
+        }
         if let body {
             request.httpMethod = "POST"
             request.setValue(id == nil ? "application/json" : "audio/mp4", forHTTPHeaderField: "Content-Type")
             request.setValue(id, forHTTPHeaderField: "X-Clip-ID")
             request.setValue(summary, forHTTPHeaderField: "X-DayEcho-Summary")
+            // Let the Mac reject a changed route without starting a large upload.
+            if acceptsContinue && body.count >= 65_536 {
+                request.setValue("100-continue", forHTTPHeaderField: "Expect")
+            }
             request.httpBody = body
         }
         let (data, response) = try await session.data(for: request)

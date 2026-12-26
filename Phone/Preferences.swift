@@ -16,7 +16,7 @@ struct Preferences: View {
             switch self {
             case .audio: "新录音和主动重试的片段将经配对的 Mac 发给 OpenAI 转写，使用 API 额度，额度不足可能使用付费余额。请确认已获相关人员许可。"
             case .text: "生成日志时，纳入整理范围的文字将经配对的 Mac 发给 OpenAI。由 Mac 所选的 Codex 或 API 计费。请确认有权分享这些文字。"
-            case .evening: "每天 21:30 后尝试发送整理范围内的文字。设备休眠或离线时，系统会延后执行。再次打开可补做最近三个未完成的日期，包括历史记录。"
+            case .evening: "每天 21:30 后尝试发送整理范围内的文字。设备休眠或离线时，系统会延后执行。再次打开可补做最近三个未完成的日期，包括历史记录。每个日期每天最多自动汇总一次，可随时手动重试。"
             case .forget: "会移除手机上的配对信息并关闭上传。已保存的本机记录不受影响。"
             }
         }
@@ -160,6 +160,21 @@ struct Preferences: View {
                 }
                 if let h = book.health {
                     LabeledContent("汇总方式", value: h.mode == "mock" ? "演示服务" : (h.summary == "codex" ? "Codex 订阅" : "按量付费 API"))
+                    if let budget = h.digestBudget {
+                        VStack(alignment: .leading, spacing: 8) {
+                            LabeledContent("Mac 今日模型调用") {
+                                Text("\(budget.used) / \(budget.limit) 次").monospacedDigit()
+                            }
+                            if budget.limit == 0 {
+                                Text("已暂停新调用，仍可读取缓存。").font(.footnote).foregroundStyle(Palette.detail)
+                            } else {
+                                ProgressView(value: Double(min(budget.used, budget.limit)), total: Double(budget.limit))
+                                    .accessibilityHidden(true)
+                            }
+                            Text("按 Mac 日期 \(budget.day) 统计。长日志会分组调用，订阅额度或 API 余额需另行查看。")
+                                .font(.footnote).foregroundStyle(Palette.detail)
+                        }.padding(.vertical, 3)
+                    }
                 }
                 operationButton("检查连接", .connection) {
                     action(.connection) {

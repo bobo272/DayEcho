@@ -433,7 +433,7 @@ final class JournalStore: ObservableObject {
                         guard Clip.fitsUpload(duration: clip.duration, bytes: bytes) else {
                             throw Notice("录音超出云端上限，请改用本机转写。")
                         }
-                        result.text = try await Gateway(pairing: endpoint).transcribe(Data(contentsOf: file), id: clip.id)
+                        result.text = try await Gateway(pairing: endpoint, verified: mode).transcribe(Data(contentsOf: file), id: clip.id)
                     } else {
                         result.text = try await LocalTranscriber.transcribe(file)
                     }
@@ -468,7 +468,10 @@ final class JournalStore: ObservableObject {
               writingDay == nil, archive.queuedSummaries?[input.date] == nil else { return }
         guard input.matches(archive.clips) else { message = "文字发生变化，请重新确认。"; return }
         let consent = summaryConsentID ?? UUID()
-        guard let item = QueuedSummary(input, consent: consent) else { return }
+        guard let item = QueuedSummary(input, consent: consent) else {
+            do { _ = try input.encodedBody() } catch { message = error.localizedDescription }
+            return
+        }
         UserDefaults.standard.set(consent.uuidString, forKey: "summaryConsentID")
         var next = archive
         if next.queuedSummaries == nil { next.queuedSummaries = [:] }
@@ -497,7 +500,8 @@ final class JournalStore: ObservableObject {
     func makeDigest(_ forDay: String, trigger: SummaryTrigger = .manual, reviewed: DigestRequest? = nil) async {
         let automatic = trigger == .automatic
         guard !demo, cloudText, connected, writingDay == nil, !automatic || autoJournal else { return }
-        if automatic && archive.clips(on: forDay).contains(where: { $0.restored != nil }) { return }
+        if automatic && (archive.attemptedToday(forDay) ||
+            archive.clips(on: forDay).contains(where: { $0.restored != nil })) { return }
         if case let .queued(id) = trigger {
             guard archive.queuedSummaries?[forDay]?.id == id else { return }
         } else if archive.queuedSummaries?[forDay] != nil { return }
@@ -515,9 +519,10 @@ final class JournalStore: ObservableObject {
         guard !input.clips.isEmpty else { return }
         writingDay = forDay
         defer { writingDay = nil }
+        var refreshBudget = false
         do {
             let (endpoint, status) = try await verifiedMac()
-            let client = Gateway(pairing: endpoint)
+            let client = Gateway(pairing: endpoint, verified: status)
             try Task.checkCancellation()
             guard authorized() else { return }
             guard status.mode == "live" else {
@@ -526,6 +531,7 @@ final class JournalStore: ObservableObject {
             guard status.summary == approvedSummary else {
                 throw Notice("Mac 汇总方式已改变，请在设置中重新确认。")
             }
+            guard input.matches(archive.clips) else { throw Notice("记录已修改，本次没有发送文字。请重新整理。") }
             if case let .queued(id) = trigger {
                 guard status.summary == "codex", let item = archive.queuedSummaries?[forDay],
                       item.id == id, item.allows(input, consent: summaryConsentID) else {
@@ -535,9 +541,15 @@ final class JournalStore: ObservableObject {
                 // Persist consumption before POST. A lost response must not lead to another send.
                 var next = archive
                 guard next.removeSummary(for: forDay, id: id) else { return }
+                if autoJournal { next.markAutomaticAttempt(forDay) }
+                try commit(next)
+            } else if automatic {
+                // A failed health check remains retryable. A sent request may already have been charged.
+                var next = archive
+                next.markAutomaticAttempt(forDay)
                 try commit(next)
             }
-            guard input.matches(archive.clips) else { throw Notice("记录已修改，本次没有发送文字。请重新整理。") }
+            refreshBudget = status.digestBudget != nil
             let value = try await client.digest(input, using: approvedSummary)
             guard authorized() else { return }
             guard input.matches(archive.clips) else { throw Notice("整理期间记录有变动，请重新整理。") }
@@ -549,6 +561,13 @@ final class JournalStore: ObservableObject {
             try commit(next)
         } catch {
             if authorized() { message = "汇总未完成，已保留原文。\n\(error.localizedDescription)" }
+        }
+        if refreshBudget && authorized() {
+            // Update counts after successes and failures without delaying the journal or retrying a POST.
+            Task { [weak self] in
+                guard let self, self.routeRevision == route, !self.demo else { return }
+                _ = try? await self.verifiedMac()
+            }
         }
     }
     func toggleTask(_ index: Int, matching task: Digest.Todo, at date: String) {

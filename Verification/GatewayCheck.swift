@@ -28,8 +28,9 @@ struct GatewayCheck {
               Gateway.diagnostic(URLError(.networkConnectionLost)).contains("Wi-Fi")
         else { throw Failed(stage: "连接提示不符合错误类型") }
         print("通过 · 分辨权限拒绝、超时、证书和网络中断")
-        let client = Gateway(pairing: pair)
-        let health = try await client.health()
+        let health = try await Gateway(pairing: pair).health()
+        guard health.acceptsContinue else { throw Failed(stage: "服务缺少大请求确认支持") }
+        let client = Gateway(pairing: pair, verified: health)
         guard health.mode == "mock", health.summary == "mock", health.audioEnabled == false
         else { throw Failed(stage: "演示状态不符") }
         print("通过 · HTTPS 配对和健康检查")
@@ -64,6 +65,18 @@ struct GatewayCheck {
         } catch let error as Notice where error.message.contains("汇总方式不符") {
             print("通过 · 检查之后切换汇总方式时拒绝请求")
         }
+        var longClip = clip
+        longClip.text = String(repeating: "虚构课程。", count: 18_000)
+        let lesson = DigestRequest(day: longClip.day, clips: [longClip])
+        do {
+            _ = try await client.digest(lesson, using: "codex")
+            throw Failed(stage: "长课汇总方式不匹配时未被拒绝")
+        } catch let error as Notice where error.message.contains("汇总方式不符") {
+            print("通过 · 长课被拒绝时仍能收到原因")
+        }
+        let replay = try await client.digest(lesson, using: health.summary)
+        guard replay.notes.first?.sourceIDs == [id] else { throw Failed(stage: "长课提交失败") }
+        print("通过 · 确认接收后上传长课")
         let digest = try await client.digest(input, using: health.summary)
         guard digest.journal.hasPrefix("【演示】"), digest.notes.first?.sourceIDs == [id],
               digest.tasks.first?.sourceIDs == [id], digest.tasks.first?.due == nil,
