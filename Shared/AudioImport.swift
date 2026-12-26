@@ -27,8 +27,10 @@ struct AudioImport: Equatable, Sendable {
         guard url.isFileURL, url.pathExtension.lowercased() == "m4a" else { throw Failure.notAudio }
         let granted = url.startAccessingSecurityScopedResource()
         defer { if granted { url.stopAccessingSecurityScopedResource() } }
-        let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey,
-                                                      .isRegularFileKey, .isSymbolicLinkKey])
+        var current = url
+        current.removeAllCachedResourceValues()
+        let values = try current.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey,
+                                                          .isRegularFileKey, .isSymbolicLinkKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true,
               let bytes = values.fileSize, bytes > 0, let audio = try? AVAudioFile(forReading: url)
         else { throw Failure.notAudio }
@@ -72,8 +74,10 @@ struct AudioImport: Equatable, Sendable {
         }
         try check()
         let copied = try Self.inspect(temp)
+        var current = source
+        current.removeAllCachedResourceValues()
         guard written == bytes, copied.duration == duration, copied.isAAC == isAAC,
-              try source.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate == modified
+              try current.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate == modified
         else { throw Failure.changed }
         try manager.moveItem(at: temp, to: destination)
     }

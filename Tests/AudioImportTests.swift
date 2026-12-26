@@ -62,6 +62,29 @@ final class AudioImportTests: XCTestCase {
         XCTAssertThrowsError(try AudioImport.inspect(directory))
     }
 
+    func testMetadataIsRefreshedBeforeAndDuringCopy() throws {
+        let file = try recording()
+        let target = file.deletingLastPathComponent().appending(path: "result.m4a")
+        let picked = try AudioImport.inspect(file)
+        let later = try XCTUnwrap(picked.modified).addingTimeInterval(60)
+        try FileManager.default.setAttributes([.modificationDate: later], ofItemAtPath: file.path)
+        XCTAssertNotEqual(try AudioImport.inspect(file).modified, picked.modified)
+        XCTAssertThrowsError(try picked.copy(to: target))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+        let fresh = try AudioImport.inspect(file)
+        let another = target.deletingLastPathComponent().appending(path: "another.m4a")
+        var checks = 0
+        XCTAssertThrowsError(try fresh.copy(to: another) {
+            checks += 1
+            if checks == 2 {
+                try FileManager.default.setAttributes([.modificationDate: later.addingTimeInterval(60)],
+                                                      ofItemAtPath: file.path)
+            }
+        })
+        XCTAssertGreaterThanOrEqual(checks, 2)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: another.path))
+    }
+
     func testCloudLimitsAndLocalChoicePersistAcrossRetry() throws {
         XCTAssertTrue(Clip.fitsUpload(duration: 900, bytes: 24_000_000))
         XCTAssertFalse(Clip.fitsUpload(duration: 901, bytes: 512))
