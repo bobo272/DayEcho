@@ -324,7 +324,10 @@ final class JournalStore: ObservableObject {
         var next = archive
         if let clip {
             guard let index = next.clips.firstIndex(where: { $0.id == clip.id }) else { throw Notice("该记录已移除。") }
-            if next.clips[index].text != result { next.clips[index].cues = nil }
+            let saved = next.clips[index].text
+            guard TextCorrection.differs(saved, result) else { return }
+            guard !TextCorrection.differs(saved, clip.text) else { throw Notice("原文已更新，请先核对。") }
+            next.clips[index].cues = nil
             next.clips[index].text = result
             next.clips[index].problem = nil
             for day in next.entries.keys where next.entries[day]?.ids.contains(clip.id) == true {
