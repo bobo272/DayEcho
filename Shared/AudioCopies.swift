@@ -79,18 +79,25 @@ enum AudioCopies {
     }
     static func remove(_ ids: Set<String>, root: URL, incoming: URL) throws {
         guard !ids.isEmpty else { return }
+        // Archive removal is already committed. A damaged file must not strand
+        // unrelated copies here or in staging on every subsequent launch.
+        var failure: Error?
+        func removeCopy(_ url: URL) {
+            do { try removeIfPresent(url) } catch { failure = error }
+        }
         for url in try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             where url.pathExtension == "m4a" {
             let id = url.deletingPathExtension().lastPathComponent
-            if UUID(uuidString: id) != nil, ids.contains(id) { try removeIfPresent(url) }
+            if UUID(uuidString: id) != nil, ids.contains(id) { removeCopy(url) }
         }
         // An index may still be needed to acknowledge the receipt after reconnection.
         for index in try fm.contentsOfDirectory(at: incoming, includingPropertiesForKeys: nil)
             where index.pathExtension == "json" || index.pathExtension == "pending" {
             guard let row = try? JSONDecoder().decode(Clip.self, from: Data(contentsOf: index)),
                   ids.contains(row.id) else { continue }
-            try removeIfPresent(index.deletingPathExtension().appendingPathExtension("m4a"))
+            removeCopy(index.deletingPathExtension().appendingPathExtension("m4a"))
         }
+        if let failure { throw failure }
     }
 }
 #endif

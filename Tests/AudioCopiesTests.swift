@@ -112,6 +112,25 @@ extension AudioCopiesTests {
         }
     }
 
+    func testFailedRemovalDoesNotBlockOtherReviewedFilesOrStagedCopies() throws {
+        let root = try directory()
+        let fm = FileManager.default
+        let incoming = root.appending(path: "Incoming")
+        try fm.createDirectory(at: incoming, withIntermediateDirectories: false)
+        let one = UUID().uuidString, two = UUID().uuidString
+        let invalid = root.appending(path: one + ".m4a")
+        let valid = root.appending(path: two + ".m4a")
+        try fm.createDirectory(at: invalid, withIntermediateDirectories: false)
+        try Data([3]).write(to: valid)
+        let staged = try stage(in: incoming, id: two)
+        let unrelated = try stage(in: incoming)
+        XCTAssertThrowsError(try AudioCopies.remove([one,two], root: root, incoming: incoming))
+        XCTAssertTrue(fm.fileExists(atPath: invalid.path))
+        XCTAssertFalse(fm.fileExists(atPath: valid.path))
+        XCTAssertFalse(fm.fileExists(atPath: staged.appendingPathExtension("m4a").path))
+        XCTAssertTrue(fm.fileExists(atPath: unrelated.appendingPathExtension("m4a").path))
+    }
+
     func testDeletionIncludesAnUnpublishedCopy() throws {
         let dir = try directory()
         let incoming = dir.appending(path: "Incoming")
