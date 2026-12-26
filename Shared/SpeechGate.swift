@@ -4,6 +4,7 @@ import Foundation
 struct SpeechGate<Sample> {
     enum Action {
         case write(Sample, at: TimeInterval)
+        case split
         case close
     }
 
@@ -62,7 +63,10 @@ struct SpeechGate<Sample> {
 
     private mutating func write(_ sample: Sample, at start: Double, duration: Double) -> [Action] {
         var actions: [Action] = []
-        if clipLength + duration > clipLimit { actions = close() }
+        if writing && clipLength + duration > clipLimit {
+            actions = [.split]
+            clipLength = 0
+        }
         clipLength += duration
         saved += duration
         actions.append(.write(sample, at: start))

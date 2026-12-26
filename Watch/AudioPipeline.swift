@@ -8,23 +8,32 @@ struct WatchClip {
     let startedAt: Date
     let duration: TimeInterval
     var marks: [Int] = []
+    var previousClipID: UUID?
+    private struct LinkedMarks: Codable {
+        let previous: UUID
+        let points: [Int]
+    }
 
     static let directory = URL.applicationSupportDirectory.appending(path: "VoiceOutbox", directoryHint: .isDirectory)
     var file: URL { Self.directory.appending(path: id.uuidString + ".m4a") }
     var metadata: [String: Any] {
         var info: [String: Any] = ["id": id.uuidString, "startedAt": startedAt.timeIntervalSince1970, "duration": duration]
         if !marks.isEmpty { info[AudioMarks.key] = marks }
+        if let previousClipID { info[AudioLink.key] = previousClipID.uuidString }
         return info
     }
 
     static func marksURL(for id: UUID) -> URL { directory.appending(path: id.uuidString + ".marks") }
 
-    static func saveMarks(_ points: [Int], for id: UUID) throws {
+    static func saveMarks(_ points: [Int], for id: UUID, previous: UUID? = nil) throws {
         var options: Data.WritingOptions = .atomic
         #if os(watchOS)
         options.insert(.completeFileProtectionUntilFirstUserAuthentication)
         #endif
-        try JSONEncoder().encode(points).write(to: marksURL(for: id), options: options)
+        let encoder = JSONEncoder()
+        let data = try previous.map { try encoder.encode(LinkedMarks(previous: $0, points: points)) }
+            ?? encoder.encode(points)
+        try data.write(to: marksURL(for: id), options: options)
     }
 
     static func recover(_ file: URL) throws -> WatchClip {
@@ -35,9 +44,11 @@ struct WatchClip {
         let duration = Double(audio.length) / audio.processingFormat.sampleRate
         guard duration.isFinite, duration > 0 else { throw CocoaError(.fileReadCorruptFile) }
         let start = try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        let points = try? JSONDecoder().decode([Int].self, from: Data(contentsOf: marksURL(for: id)))
+        let data = try? Data(contentsOf: marksURL(for: id))
+        let linked = data.flatMap { try? JSONDecoder().decode(LinkedMarks.self, from: $0) }
+        let points = linked?.points ?? data.flatMap { try? JSONDecoder().decode([Int].self, from: $0) }
         return WatchClip(id: id, startedAt: start ?? Date().addingTimeInterval(-duration), duration: duration,
-                         marks: AudioMarks.valid(points, duration: duration))
+                         marks: AudioMarks.valid(points, duration: duration), previousClipID: linked?.previous)
     }
 }
 
@@ -60,7 +71,7 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
     private var writtenFrames: AVAudioFramePosition = 0
     private var start: Date?
     private var lastMeterTime: Double = -1
-    private var segment: (file: AVAudioFile, id: UUID, day: RecordingDay, frames: Int64)?
+    private var segment: (file: AVAudioFile, id: UUID, day: RecordingDay, frames: Int64, previous: UUID?)?
     private var marks = [Int]()
     private var finishing = false
     private var finished = false
@@ -172,7 +183,7 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
             do {
                 let length = Double(current.frames) / self.format.sampleRate
                 let points = try AudioMarks.adding(at: length, to: self.marks, duration: length)
-                try WatchClip.saveMarks(points, for: current.id)
+                try WatchClip.saveMarks(points, for: current.id, previous: current.previous)
                 self.marks = points
                 self.report(.mark(nil))
             } catch let issue as AudioMarks.Issue {
@@ -199,10 +210,16 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
 
     private func process(_ actions: [SpeechGate<AVAudioPCMBuffer>.Action]) {
         do {
+            // Only a length split followed by a write in this same batch may link two files.
+            var previous: UUID?
             for action in actions {
                 switch action {
                 case let .write(buffer, at: offset):
-                    try append(buffer, at: offset)
+                    try append(buffer, at: offset, previous: previous)
+                    previous = nil
+                case .split:
+                    previous = segment?.id
+                    closeSegment()
                 case .close:
                     closeSegment()
                 }
@@ -212,7 +229,7 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
         }
     }
 
-    private func append(_ buffer: AVAudioPCMBuffer, at offset: Double) throws {
+    private func append(_ buffer: AVAudioPCMBuffer, at offset: Double, previous: UUID?) throws {
         var used = 0
         let total = Int(buffer.frameLength)
         while used < total {
@@ -228,7 +245,7 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
                     AVNumberOfChannelsKey: 1,
                     AVEncoderBitRateKey: 32_000
                 ])
-                segment = (file, clip.id, day, 0)
+                segment = (file, clip.id, day, 0, used == 0 ? previous : nil)
             }
             guard let current = segment else { throw CocoaError(.fileWriteUnknown) }
             let left = current.day.frames - current.frames
@@ -260,7 +277,12 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
         current.file.close()
         guard current.frames > 0 else { return }
         let clip = WatchClip(id: current.id, startedAt: current.day.start,
-                             duration: Double(current.frames) / format.sampleRate, marks: marks)
+                             duration: Double(current.frames) / format.sampleRate, marks: marks,
+                             previousClipID: current.previous)
+        if let previous = current.previous, marks.isEmpty {
+            // Failure here may lose a link on restart. The audio must still be delivered.
+            try? WatchClip.saveMarks([], for: current.id, previous: previous)
+        }
         try? FileManager.default.setAttributes([.modificationDate: current.day.start], ofItemAtPath: clip.file.path)
         report(.closed(clip))
     }

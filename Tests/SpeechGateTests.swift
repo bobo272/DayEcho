@@ -6,6 +6,7 @@ final class SpeechGateTests: XCTestCase {
         actions.map {
             switch $0 {
             case let .write(sample, at: start): return "\(sample)@\(Int(start))"
+            case .split: return "split"
             case .close: return "close"
             }
         }
@@ -39,10 +40,21 @@ final class SpeechGateTests: XCTestCase {
         var gate = SpeechGate<Int>(continuous: true, clipLimit: 2)
         XCTAssertEqual(encoded(gate.push(0, duration: 1)), ["0@0"])
         XCTAssertEqual(encoded(gate.push(1, duration: 1)), ["1@1"])
-        XCTAssertEqual(encoded(gate.push(2, duration: 1)), ["close", "2@2"])
+        XCTAssertEqual(encoded(gate.push(2, duration: 1)), ["split", "2@2"])
         XCTAssertEqual(encoded(gate.finish()), ["close"])
         XCTAssertEqual(gate.saved, gate.elapsed)
         XCTAssertEqual(gate.saved, 3)
+    }
+
+    func testSpeechRolloverDoesNotJoinSeparateUtterances() {
+        var gate = SpeechGate<Int>(continuous: false, preRoll: 1, tail: 2, clipLimit: 2)
+        _ = gate.push(0, duration: 1)
+        XCTAssertEqual(encoded(gate.detect(end: 1, confidence: 1)), ["0@0"])
+        XCTAssertEqual(encoded(gate.push(1, duration: 1)), ["1@1"])
+        XCTAssertEqual(encoded(gate.push(2, duration: 1)), ["split", "2@2"])
+        XCTAssertEqual(encoded(gate.push(3, duration: 1)), ["close"])
+        _ = gate.push(4, duration: 1)
+        XCTAssertEqual(encoded(gate.detect(end: 5, confidence: 1)), ["4@4"])
     }
 
     func testEvictedClassificationCannotOpenANewSilentClip() {
