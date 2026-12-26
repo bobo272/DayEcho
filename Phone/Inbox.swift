@@ -17,10 +17,9 @@ enum Files {
         attrs.isExcludedFromBackup = true
         try folder.setResourceValues(attrs)
     }
-    static func load() throws -> Archive {
+    static func load(allowNew: Bool) throws -> Archive {
         try prepare()
-        guard fm.fileExists(atPath: archive.path) else { return Archive() }
-        return try JSONDecoder().decode(Archive.self, from: Data(contentsOf: archive))
+        return try JournalIndex.read(archive, allowNew: allowNew)
     }
     static func save(_ value: Archive) throws {
         try JSONEncoder().encode(value).write(to: archive, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])

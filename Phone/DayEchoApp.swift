@@ -13,7 +13,7 @@ struct DayEchoApp: App {
             let operation = Task { @MainActor in
                 model.schedule()
                 await model.catchUp()
-                task.setTaskCompleted(success: !Task.isCancelled && model.message == nil)
+                task.setTaskCompleted(success: model.ready && !Task.isCancelled && model.message == nil)
             }
             task.expirationHandler = {
                 operation.cancel()
@@ -38,7 +38,11 @@ struct DayEchoApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
                     store.clockChanged()
                 }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+                    if store.archiveIssue == .unavailable { store.retryOpening() }
+                }
                 .onChange(of: phase, initial: true) { _, status in
+                    guard store.ready else { return }
                     if status == .active {
                         store.checkDay()
                         Task { await store.catchUp() }
@@ -63,6 +67,14 @@ struct Root: View {
     @Namespace private var clips
 
     var body: some View {
+        if let issue = book.archiveIssue {
+            ArchiveRecovery(issue: issue)
+        } else {
+            tabs
+        }
+    }
+
+    private var tabs: some View {
         TabView(selection: $book.tab) {
             Tab("时间线", systemImage: "waveform", value: 0) { screen(false) }
             Tab("日志", systemImage: "book.pages", value: 1) { screen(true) }

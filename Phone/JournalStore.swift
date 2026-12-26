@@ -33,7 +33,7 @@ final class JournalStore: ObservableObject {
     }
     @Published var activeID: String?
     @Published var writingDay: String?
-    @Published var service = Connection.read()
+    @Published var service: Pairing?
     @Published private(set) var localModel: SpeechModel?
     @Published private(set) var preparingModel = false
     @Published private(set) var modelProgress: Progress?
@@ -102,7 +102,8 @@ final class JournalStore: ObservableObject {
             }
         }
     }
-    private var ready = false
+    @Published private(set) var archiveIssue: JournalIndex.Issue? = .unavailable
+    var ready: Bool { archiveIssue == nil }
     private let inbox = Inbox()
     private var processing: Task<Void,Never>?
     func cancelBackground() { processing?.cancel() }
@@ -125,12 +126,6 @@ final class JournalStore: ObservableObject {
     var connected: Bool { service != nil }
 
     init() {
-        do {
-            archive = try Files.load()
-            ready = true
-        } catch {
-            message = "无法读取本机资料。请检查空间并重新打开，旧文件不会被覆盖。"
-        }
         inbox.received = { [weak self] in Task { await self?.ingest() } }
         inbox.sessionInfo = { [weak self] record in
             guard let self, ready, record.valid else { return false }
@@ -159,22 +154,41 @@ final class JournalStore: ObservableObject {
         if ProcessInfo.processInfo.arguments.contains("-journal") { tab = 1 }
         if ProcessInfo.processInfo.arguments.contains("-settings") { tab = 2 }
         #endif
-        if ready {
-            RecordingConsent.update(uploading)
-            if !uploading { revokeAudioUploads() }
-            do { try AudioCopies.recoverPending(in: Files.incoming) }
-            catch { message = "有中断的录音传输未能恢复。原件仍保留在手表上，请检查存储空间。" }
-            let removed = archive.deleted.union(archive.clips.lazy.filter { $0.refusesAudioCopy && $0.duration > 0 }.map(\.id))
-            do { try AudioCopies.remove(removed, root: Files.root, incoming: Files.incoming) }
-            catch { message = "有已删除的录音副本未能清理，请重新打开应用。" }
-            do {
-                draft = try draftStore.restore(excluding: archive)
-                canStoreDraft = true
-            } catch { message = "上次的草稿无法读取，暂时停用自动存稿。原文件已保留。" }
-            refreshSummaryQueue()
-            inbox.activate()
-            Task { await self.ingest() }
+        openArchive()
+        if ready { Task { await self.ingest() } }
+    }
+
+    func retryOpening() {
+        guard !ready else { return }
+        openArchive()
+        guard ready else { return }
+        checkDay()
+        Task { await self.catchUp() }
+    }
+
+    private func openArchive() {
+        do {
+            archive = try Files.load(allowNew: archiveIssue != .damaged)
+        } catch {
+            // Never turn a known broken index into a fresh journal on the next retry.
+            if archiveIssue != .damaged { archiveIssue = error as? JournalIndex.Issue ?? .unavailable }
+            return
         }
+        service = Connection.read()
+        archiveIssue = nil
+        RecordingConsent.update(uploading)
+        if !uploading { revokeAudioUploads() }
+        do { try AudioCopies.recoverPending(in: Files.incoming) }
+        catch { message = "有中断的录音传输未能恢复。原件仍保留在手表上，请检查存储空间。" }
+        let removed = archive.deleted.union(archive.clips.lazy.filter { $0.refusesAudioCopy && $0.duration > 0 }.map(\.id))
+        do { try AudioCopies.remove(removed, root: Files.root, incoming: Files.incoming) }
+        catch { message = "有已删除的录音副本未能清理，请重新打开应用。" }
+        do {
+            draft = try draftStore.restore(excluding: archive)
+            canStoreDraft = true
+        } catch { message = "上次的草稿无法读取，暂时停用自动存稿。原文件已保留。" }
+        refreshSummaryQueue()
+        inbox.activate()
     }
 
     private func revokeAudioUploads() {
@@ -846,6 +860,7 @@ final class JournalStore: ObservableObject {
     }
 
     func schedule() {
+        guard ready else { return }
         let scheduler = BGTaskScheduler.shared
         scheduler.cancel(taskRequestWithIdentifier: Self.taskID)
         scheduleIssue = nil
@@ -862,6 +877,7 @@ final class JournalStore: ObservableObject {
     }
 
     func catchUp() async {
+        guard ready else { return }
         if waitingForModel || (localModel == nil && archive.clips.contains(where: { $0.problem != nil })) {
             await refreshModel()
         }
