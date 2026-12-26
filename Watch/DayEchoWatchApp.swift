@@ -25,6 +25,7 @@ private struct WatchFace: View {
     @Environment(\.scenePhase) private var phase
     @AppStorage("batteryGuard") private var batteryGuard = true
     @AppStorage("continuousRecording") private var continuous = false
+    @State private var nextLimit: RecordingLimit = .manual
     @State private var confirm = false
     @State private var panel: Panel?
 
@@ -100,13 +101,13 @@ private struct WatchFace: View {
         .alert("确认开始录音？", isPresented: $confirm) {
             Button("已获许可，开始") {
                 guard !busy, !recorder.recording, recorder.errorMessage == nil else { return }
-                recorder.start(continuous: continuous, protect: batteryGuard)
+                recorder.start(continuous: continuous, protect: batteryGuard, limit: nextLimit)
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text(continuous
-                 ? "完整录音会保留静音。请先告知参与者并获得许可。"
-                 : "检测人声时麦克风会持续开启。请先告知参与者并获得许可。")
+            let mode = continuous ? "完整录音会保留静音。" : "检测人声时麦克风会持续开启。"
+            let end = nextLimit == .manual ? "" : "本次录制 \(nextLimit.label) 后停止。"
+            Text(mode + end + "请先告知参与者并获得许可。")
         }
         .alert("拾声", isPresented: errorShown(in: nil)) {
             Button("知道了", role: .cancel) {}
@@ -115,11 +116,20 @@ private struct WatchFace: View {
             if next == .active { recorder.resumeSync() }
         }
         .onChange(of: recorder.recording) { _, running in
-            if running { WKInterfaceDevice.current().play(.start) }
+            if running {
+                nextLimit = .manual
+                WKInterfaceDevice.current().play(.start)
+            }
         }
     }
 
     private var footer: String {
+        if recorder.recording, let left = recorder.limit.remaining(at: recorder.elapsed) {
+            return "剩余  \(clock(left))"
+        }
+        if !recorder.recording && nextLimit != .manual {
+            return (continuous ? "完整" : "人声") + " · " + nextLimit.label
+        }
         if !recorder.recording && recorder.elapsed == 0 {
             return continuous ? "完整录音模式" : "人声检测模式"
         }
@@ -211,6 +221,16 @@ private struct WatchFace: View {
         }
         .disabled(recorder.recording || busy)
         Section {
+            Picker("本次时长", selection: $nextLimit) {
+                ForEach(RecordingLimit.allCases, id: \.self) { limit in
+                    Text(limit.label).tag(limit)
+                }
+            }.pickerStyle(.navigationLink)
+        } footer: {
+            Text("只用于下一次录音。安静时也计时，可随时提前停止。")
+        }
+        .disabled(recorder.recording || busy)
+        Section {
             Toggle("低电量保护", isOn: $batteryGuard)
         } footer: {
             Text("开启后，未充电且电量降至 15% 或以下时停止录音。")
@@ -223,6 +243,9 @@ private struct WatchFace: View {
         Section {
             LabeledContent("总时长", value: clock(recorder.elapsed))
             LabeledContent("已保存", value: clock(recorder.saved))
+            if recorder.recording, let left = recorder.limit.remaining(at: recorder.elapsed) {
+                LabeledContent("剩余", value: clock(left))
+            }
         }
         .font(.caption.monospacedDigit())
         Section {
