@@ -60,7 +60,15 @@ Chinese keyboards can also use full-width times such as `１４：３０` and da
 
 DayEcho saves a single unfinished note on your iPhone. After **草稿已存到本机** appears, you can leave the editor and choose **继续写手记** to resume. A draft stays out of search, exports and summaries until you tap **保存**.
 
-In **日志**, tap **导出当天原文** to share the available text for the selected day. This works offline, with or without an AI summary.
+In **日志**, tap **导出当天原文** to share the selected text for that day. This works offline, with or without an AI summary.
+
+### Choose which text to summarize
+
+Suppose you recorded a class and wrote a personal note at lunch. Open **日志 → 整理范围** (Journal → Included records), search by keyword or time and deselect the lunch note. **导出所选原文** exports the selected text offline so you can review it before requesting a summary.
+
+- You can also change inclusion from the timeline context menu, in a record, when writing a note or when importing audio. Including a record still requires separate permission for text processing. Bulk changes affect only the listed records. Future arrivals keep their defaults.
+- Excluded text stays out of new summaries, queued requests, nightly processing and bulk transcript exports. A change to the pending text cancels that one-time request. The app cannot recall a submitted request. It keeps earlier journals locally and hides the share button if they used a now-excluded record.
+- Audio transcription has its own setting. To keep processing on your iPhone, turn off **使用 OpenAI 转写** and **允许 AI 整理文字** and review anything you share separately. Excluded records remain searchable and available for individual sharing and encrypted backups.
 
 ### Search summaries and manage tasks
 
@@ -68,14 +76,18 @@ In **查找记录** (Search), choose **全部** (All) to include journal entries
 
 ### Back up and restore text
 
+Backups preserve the inclusion setting. If identical records have different settings, the preview counts existing records that will be excluded. Restoring never re-enables excluded records. Files with exclusions require DayEcho 1.7 or later. Other files stay compatible with 1.6.
+
 Before reinstalling or changing phones, open **设置 → 文字备份与恢复** (Settings → Text Backup and Restore). Choose **创建加密备份**, set a password of at least ten characters, and save the `.dayecho` file in Files. A local folder on the same phone will not help if the phone is lost. Keep a separate copy in a trusted location and keep the password separately. DayEcho cannot recover a lost password.
 
 - Backups include saved notes, transcripts, favorites, journals, task progress, and calendar status markers. Audio, untranscribed clips, drafts, pairing credentials, and pending requests stay out of the file.
 - Choose **从文件恢复** (Restore from Files) and enter the password. Check the preview before confirming. The app keeps existing edits and journals and skips IDs marked as deleted on this device. An older backup on a clean install may contain records deleted since the backup was made.
 - Restoring does not create calendar events. The app cancels waiting requests affected by newly restored text. Days containing restored text are excluded from nightly processing. You can still request a summary for a particular day.
-- Version 1 files have a 32 MB limit. The implementation uses [Apple CryptoKit AES-GCM](https://developer.apple.com/documentation/cryptokit/aes/gcm) and PBKDF2-HMAC-SHA256 with a random salt and 600,000 iterations. See the [OWASP work factor guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#pbkdf2).
+- Backup files have a 32 MB limit. The implementation uses [Apple CryptoKit AES-GCM](https://developer.apple.com/documentation/cryptokit/aes/gcm) and PBKDF2-HMAC-SHA256 with a random salt and 600,000 iterations. See the [OWASP work factor guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#pbkdf2).
 
 <p align="center">
+  <img src="Screenshots/Scope.png" width="29%" alt="Class notes selected and a personal entry excluded">
+  &nbsp;&nbsp;
   <img src="Screenshots/Tasks.png" width="29%" alt="Tasks across several days">
   &nbsp;&nbsp;
   <img src="Screenshots/Restore.png" width="29%" alt="Preview of records to restore">
