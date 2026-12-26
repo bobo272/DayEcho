@@ -293,14 +293,12 @@ struct Archive: Codable {
         return true
     }
 
-    func pendingDigests(now: Date) -> [String] {
-        let today = Clock.day(now)
-        let includeToday = Clock.time(now) >= "21:30"
+    func pendingDigests(now: Date, schedule: DigestSchedule = .standard) -> [String] {
+        guard let window = schedule.window(at: now) else { return [] }
         var ready = [String:Set<String>]()
         var blocked = Set<String>()
-        for clip in clips {
+        for clip in clips where window.contains(clip.start) {
             let day = clip.day
-            guard day < today || (includeToday && day == today) else { continue }
             if clip.restored != nil { blocked.insert(day); continue }
             guard clip.participates else { continue }
             if clip.ready { ready[day, default: []].insert(clip.id) }
