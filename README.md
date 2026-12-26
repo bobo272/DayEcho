@@ -120,6 +120,16 @@ In **日志** (Journal), tap the checklist in the top bar. **待办与日程** c
 
 In **查找记录** (Search), choose **全部** (All) to include journal entries and tasks. Open **日志与纪要** to find a phrase from a class summary or a proposed plan. **待办事项** shows unfinished tasks in order of due date, followed by undated and completed items. Tap the circle to change a task's status or the title to open its source journal.
 
+### Review audio storage
+
+Open **设置 → 数据与隐私 → 录音空间**. The total covers recordings currently attached to this iPhone's timeline. Files are listed largest first. The default date range shows recordings older than 30 calendar days, with nothing preselected.
+
+- Change the date range to see other recordings. This clears your selection. Favorites, bookmarked clips, recordings with a resume point, and clips without a finished transcript stay out of bulk cleanup.
+- Review the size, timestamp and text before confirming. Only the selected audio and playback timing are removed. The text, journal, tasks and privacy choices are preserved. There is no scheduled deletion.
+- A text backup cannot restore audio. Keep a separate copy of any recording you want to keep.
+
+[Storage overview](Screenshots/Storage.png) · [Review and cancel](Screenshots/StorageConfirm.png) · Sample data.
+
 ### Back up and restore text
 
 Backups preserve the inclusion setting. If identical records have different settings, the preview counts existing records that will be excluded. Restoring never re-enables excluded records. Files with exclusions require DayEcho 1.7 or later. Other files stay compatible with 1.6.
