@@ -6,9 +6,10 @@ import BackgroundTasks
 final class JournalStore: ObservableObject {
     private(set) var archiveRevision: UInt = 0
     @Published var archive = Archive() {
-        didSet { archiveRevision &+= 1 }
+        didSet { archiveRevision &+= 1; cachedTimeline = nil }
     }
     @Published var day = Date.now
+    @Published private(set) var lastManualInsert: String?
     private var lastToday = Clock.day(.now)
     func checkDay(_ now: Date = .now) {
         let current = Clock.day(now)
@@ -102,7 +103,18 @@ final class JournalStore: ObservableObject {
     func cancelBackground() { processing?.cancel() }
     static let taskID = (Bundle.main.bundleIdentifier ?? "DayEcho") + ".evening"
     var key: String { Clock.day(day) }
-    var rows: [Clip] { demo ? Sample.clips(day) : archive.clips(on: key) }
+    // Transcription progress updates both tabs. Reuse one day's rows until the
+    // archive, local calendar day or time zone changes.
+    private var cachedTimeline: (key: String, zone: TimeZone, value: DayTimeline)?
+    var timeline: DayTimeline {
+        if demo { return DayTimeline(rows: Sample.clips(day)) }
+        let date = key, zone = TimeZone.current
+        if let saved = cachedTimeline, saved.key == date, saved.zone == zone { return saved.value }
+        let value = DayTimeline(rows: archive.clips(on: date))
+        cachedTimeline = (date, zone, value)
+        return value
+    }
+    var rows: [Clip] { timeline.rows }
     var entry: JournalEntry? { demo ? Sample.entry(day) : archive.entries[key] }
     var busy: Bool { activeID != nil || writingDay != nil }
     var connected: Bool { service != nil }
@@ -295,6 +307,7 @@ final class JournalStore: ObservableObject {
             next.clips.append(row)
             try commit(next)
             day = start
+            lastManualInsert = row.id
             enqueue()
         } catch {
             try? AudioCopies.removeIfPresent(destination)
@@ -347,6 +360,7 @@ final class JournalStore: ObservableObject {
         try commit(next)
         if clip == nil {
             day = date
+            lastManualInsert = next.clips.last?.id
             if let draftID {
                 do { try discardDraft(draftID) }
                 catch { draft = nil; message = "手记已保存，旧草稿将在下次启动时清理。" }

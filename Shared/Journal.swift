@@ -212,6 +212,7 @@ private extension Array where Element == Clip {
 
 enum RecordFilter: String, CaseIterable {
     case all = "全部", favorites = "收藏", marked = "重点", audio = "录音", notes = "手记", pending = "待转写"
+    case resume = "续听"
     func contains(_ row: Clip) -> Bool {
         switch self {
         case .all: return true
@@ -220,6 +221,7 @@ enum RecordFilter: String, CaseIterable {
         case .audio: return row.hasAudio
         case .notes: return row.origin == "手记"
         case .pending: return row.hasAudio && !row.ready
+        case .resume: return row.resumeAt != nil
         }
     }
 }
