@@ -62,6 +62,27 @@ DayEcho saves a single unfinished note on your iPhone. After **草稿已存到�
 
 In **日志**, tap **导出当天原文** to share the available text for the selected day. This works offline, with or without an AI summary.
 
+### Search summaries and manage tasks
+
+In **查找记录** (Search), choose **全部** (All) to include journal entries and tasks. Open **日志与纪要** to find a phrase from a class summary or a proposed plan. **待办事项** shows unfinished tasks in order of due date, followed by undated and completed items. Tap the circle to change a task's status or the title to open its source journal.
+
+### Back up and restore text
+
+Before reinstalling or changing phones, open **设置 → 文字备份与恢复** (Settings → Text Backup and Restore). Choose **创建加密备份**, set a password of at least ten characters, and save the `.dayecho` file in Files. A local folder on the same phone will not help if the phone is lost. Keep a separate copy in a trusted location and keep the password separately. DayEcho cannot recover a lost password.
+
+- Backups include saved notes, transcripts, favorites, journals, task progress, and calendar status markers. Audio, untranscribed clips, drafts, pairing credentials, and pending requests stay out of the file.
+- Choose **从文件恢复** (Restore from Files) and enter the password. Check the preview before confirming. The app keeps existing edits and journals and skips IDs marked as deleted on this device. An older backup on a clean install may contain records deleted since the backup was made.
+- Restoring does not create calendar events. The app cancels waiting requests affected by newly restored text. Days containing restored text are excluded from nightly processing. You can still request a summary for a particular day.
+- Version 1 files have a 32 MB limit. The implementation uses [Apple CryptoKit AES-GCM](https://developer.apple.com/documentation/cryptokit/aes/gcm) and PBKDF2-HMAC-SHA256 with a random salt and 600,000 iterations. See the [OWASP work factor guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#pbkdf2).
+
+<p align="center">
+  <img src="Screenshots/Tasks.png" width="29%" alt="Tasks across several days">
+  &nbsp;&nbsp;
+  <img src="Screenshots/Restore.png" width="29%" alt="Preview of records to restore">
+</p>
+
+<p align="center">Fictional records in the simulator</p>
+
 ### Dates and long recordings
 
 Tap the date above the timeline. Dots mark days with entries. Choose **有记录** (Recorded days) to jump to an earlier day and see which journals need an update. Demo mode hides your personal dates.
@@ -86,8 +107,8 @@ Recording, on-device transcription, editing, and export work without a Mac servi
    ```
 
 2. Exit the demo and go to **拾声 → 设置 → 配对 Mac 服务** (Settings → Pair Mac Service) on your iPhone. Allow local network access. Tap **扫描 Mac 配对码** (Scan Mac Code) and allow camera access. If you prefer to paste the details, run `./Server/Pair.command` on the Mac and use Universal Clipboard in **粘贴配对信息**. Copy ordinary text afterward to replace the clipboard contents.
-3. Compare the certificate fingerprint shown on both screens. If it matches, tap **验证并保存** (Verify and Save). In Settings, check for **已连接** (Connected) and **汇总方式 → Codex 订阅** (Codex subscription). Keep **使用 OpenAI 转写** (OpenAI transcription) off.
-4. Pairing leaves text sharing off. If you have permission to share the day's notes and transcripts with OpenAI, enable **允许 AI 整理文字** (Allow AI summaries). First try a day containing only a fictional note. Open **日志** and tap **生成日记和计划** (Generate Journal and Plan). Review suggested events before adding them to your calendar.
+3. Compare the certificate fingerprint shown on both screens. If it matches, tap **验证并保存** (Verify and Save). Choose **仅保存配对** (Save pairing only) to keep sharing off. If you have permission to share the day’s text with OpenAI, you can choose **允许用 Codex 整理文字** instead. Both options leave audio uploads and nightly summaries off.
+4. Check for **已连接** (Connected) and **汇总方式 → Codex 订阅** (Codex subscription) in Settings. You can change text sharing later under **允许 AI 整理文字**. First try a day containing only a fictional note. Open **日志** and tap **生成日记和计划** (Generate Journal and Plan). Review suggested events before adding them to your calendar.
 5. Optionally enable **每晚自动汇总** (Nightly summaries). iOS chooses when to run the task after 9:30 PM. Reopening the app can process up to three recent unfinished days, including earlier records. The Mac can sleep while you record. It must be awake, signed in, online, and reachable for summaries.
 
 ### Summarize when the Mac is back
