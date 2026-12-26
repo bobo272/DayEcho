@@ -164,11 +164,22 @@ def checked(result, sources, tomorrow):
              for n in result["notes"]]
     tasks = [{"title": text(t["title"]), "due": None if t["due"] is None else stamp(t["due"]),
               "sourceIDs": source_ids(t)} for t in result["tasks"]]
-    plan = []
+    candidates = []
     for item in result["plan"]:
-        start, minutes = stamp(item["start"]), item["minutes"]
+        try:
+            start, title, minutes = stamp(item["start"]), text(item["title"]), item["minutes"]
+        except (KeyError, TypeError, ValueError):
+            continue
         if start[:10] == tomorrow and type(minutes) is int and 1 <= minutes <= 480:
-            plan.append({"title": text(item["title"]), "start": start, "minutes": minutes})
+            candidates.append({"title": title, "start": start, "minutes": minutes})
+    plan, available = [], 0
+    for item in sorted(candidates, key=lambda event: event["start"]):
+        clock = dt.datetime.fromisoformat(item["start"])
+        start = clock.hour * 60 + clock.minute
+        end = start + item["minutes"]
+        if available <= start and end <= 24 * 60:
+            plan.append(item)
+            available = end
     return {"journal": text(result["journal"]), "notes": notes, "tasks": tasks, "plan": plan}
 
 

@@ -17,6 +17,7 @@ from pathlib import Path
 from unittest.mock import patch, Mock
 
 import dayecho
+import check_mac
 import engine
 import launcher
 import plan_a
@@ -103,6 +104,19 @@ class DayEchoTests(unittest.TestCase):
             parser.assert_not_called()
             cli.assert_called_once()
 
+    def test_sorted_non_overlapping_plan_until_midnight(self):
+        def slot(title, time, minutes):
+            return {"title": title, "start": "2027-01-01 " + time, "minutes": minutes}
+        first = slot("课程", "09:00", 30)
+        second = slot("课后", "09:30", 30)
+        end = slot("复盘", "23:45", 15)
+        items = [second, first, slot("冲突", "09:20", 20), slot("跨日", "23:30", 31), end, first,
+                 slot("无效", "25:01", 35), slot(" ", "14:00", 20), slot("无效", "14:00", True)]
+        raw = {"journal": "原日志", "notes": [], "tasks": [], "plan": items}
+        checked = engine.checked(raw, set(), "2027-01-01")
+        self.assertEqual(checked["plan"], [first, second, end])
+        self.assertEqual(checked["journal"], "原日志")
+
     def test_plan_a_job_has_no_credentials(self):
         os.environ.update(OPENAI_API_KEY="test-key", PATH="/usr/bin:/bin")
         job = plan_a.job(self.path, "192.168.1.2")
@@ -112,6 +126,42 @@ class DayEchoTests(unittest.TestCase):
         self.assertIn("-i", job["ProgramArguments"])
         self.assertNotIn("test-key", str(job))
         self.assertNotIn(os.environ["DAYECHO_TOKEN"], str(job))
+
+    def test_mac_check_does_not_print_secrets_or_contact_a_model(self):
+        host = "192.168.12.9"
+        _, pin = launcher.credentials(self.path, host, 8787)
+        original = (self.path / "pair.json").read_bytes()
+        with patch("plan_a.control", return_value=True), patch("plan_a.current_network", return_value=(host, "en0")), \
+                patch("plan_a.health", return_value=True), patch("check_mac.visible", return_value=True), \
+                patch("plan_a.codex_signed_in", return_value=True), patch("builtins.print") as out, \
+                patch("engine.api", side_effect=AssertionError), patch("engine.codex_digest", side_effect=AssertionError):
+            self.assertTrue(check_mac.check(self.path))
+            log = str(out.call_args_list)
+            for private in (host, pin, os.environ["DAYECHO_TOKEN"], str(self.path)):
+                self.assertNotIn(private, log)
+        self.assertEqual((self.path / "pair.json").read_bytes(), original)
+
+    def test_mac_check_rejects_offline_stale_address_and_unsafe_file(self):
+        with patch("plan_a.control", return_value=True), patch("builtins.print"), \
+                patch("plan_a.current_network", return_value=None) as lookup, \
+                patch("plan_a.health", side_effect=AssertionError):
+            self.assertFalse(check_mac.check(self.path))
+            lookup.return_value = ("10.0.0.1", "en0")
+            self.assertFalse(check_mac.check(self.path))
+            launcher.credentials(self.path, "10.0.0.2", 8787)
+            self.assertFalse(check_mac.check(self.path))
+            lookup.return_value = ("10.0.0.2", "en0")
+            (self.path / "pair.json").chmod(0o644)
+            self.assertFalse(check_mac.check(self.path))
+
+    def test_mac_check_matches_only_local_service(self):
+        pin = "abcd" * 16
+        line = ("12:00:01.000 Add 2 1 local. _dayecho._tcp. DayEcho-" + pin[:16] + "\n").encode()
+        with patch("check_mac.subprocess.run", side_effect=subprocess.TimeoutExpired("dns-sd", 3, output=line)):
+            self.assertTrue(check_mac.visible("en0", pin))
+            self.assertFalse(check_mac.visible("en0", "0" * 64))
+        with patch("check_mac.subprocess.run", side_effect=OSError):
+            self.assertFalse(check_mac.visible("en0", pin))
 
     def test_plan_a_forces_subscription(self):
         os.environ.update(OPENAI_API_KEY="test-key", DAYECHO_HOST="127.0.0.1",

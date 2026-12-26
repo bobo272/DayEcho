@@ -100,23 +100,31 @@ def credentials(folder, host, port, *, publish=True):
     return url, pin
 
 
+def read_pair(folder):
+    saved = folder / "pair.json"
+    if not saved.is_file() or saved.is_symlink():
+        raise ValueError("请先启动拾声 Mac 服务。")
+    attrs = saved.stat()
+    if attrs.st_mode & 0o077 or attrs.st_uid != os.getuid() or attrs.st_size > 1024:
+        raise ValueError("配对文件权限或大小异常，请检查 Mac 服务。")
+    pairing = json.loads(saved.read_text())
+    if not isinstance(pairing, dict) or set(pairing) != {"url", "pin", "token"} or not all(
+            isinstance(value, str) for value in pairing.values()):
+        raise ValueError("配对文件格式不正确，请检查服务状态。")
+    endpoint = re.fullmatch(r"https://([0-9.]+):([0-9]{1,5})", pairing["url"])
+    if (not endpoint or not private_lan(endpoint[1]) or not 1 <= int(endpoint[2]) <= 65535
+            or not re.fullmatch(r"[0-9a-f]{64}", pairing["pin"])
+            or not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", pairing["token"])
+            or len(set(pairing["token"])) < 10):
+        raise ValueError("配对信息无效，请重新运行 Mac 服务。")
+    return pairing
+
+
 def main():
     os.umask(0o077)
     folder = state_dir()
     if sys.argv[1:] == ["pair"]:
-        saved = folder / "pair.json"
-        if not saved.is_file():
-            raise ValueError("请先用 Start.command 启动服务。")
-        pairing = json.loads(saved.read_text())
-        if not isinstance(pairing, dict) or set(pairing) != {"url", "pin", "token"} or not all(
-                isinstance(value, str) for value in pairing.values()):
-            raise ValueError("配对文件格式不正确，请检查服务状态。")
-        endpoint = re.fullmatch(r"https://([0-9.]+):([0-9]{1,5})", pairing["url"])
-        if (not endpoint or not private_lan(endpoint[1]) or not 1 <= int(endpoint[2]) <= 65535
-                or not re.fullmatch(r"[0-9a-f]{64}", pairing["pin"])
-                or not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", pairing["token"])
-                or len(set(pairing["token"])) < 10):
-            raise ValueError("配对信息无效，请重新运行 Mac 服务。")
+        pairing = read_pair(folder)
         print("请与手机核对地址", pairing["url"], "\n证书 SHA-256", pairing["pin"])
         system("/usr/bin/pbcopy", input=compact(pairing).encode())
         print("已复制含密钥的配对信息。请仅在自己的拾声 App 内粘贴，完成后复制其他内容覆盖剪贴板。")

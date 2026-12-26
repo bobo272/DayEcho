@@ -157,14 +157,18 @@ def health(folder, host, port=PORT):
         return False
 
 
+def codex_signed_in():
+    auth = subprocess.run(["codex", "login", "status"], capture_output=True, timeout=15,
+                          env={k: os.environ[k] for k in ("HOME", "PATH")})
+    status = (auth.stdout + auth.stderr).lower()
+    return auth.returncode == 0 and b"chatgpt" in status and b"api key" not in status
+
+
 def start(folder):
     host = launcher.address()
     if not launcher.private_lan(host):
         raise ValueError("请先连接可信的个人局域网。")
-    auth = subprocess.run(["codex", "login", "status"], capture_output=True, timeout=15,
-                          env={k: os.environ[k] for k in ("HOME", "PATH")})
-    status = (auth.stdout + auth.stderr).lower()
-    if auth.returncode or b"chatgpt" not in status or b"api key" in status:
+    if not codex_signed_in():
         raise ValueError("请在 Mac 上使用 ChatGPT 账户登录 Codex CLI。")
     runtime = folder / "runtime"
     source = Path(__file__).parent
