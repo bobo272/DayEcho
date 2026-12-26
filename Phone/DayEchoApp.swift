@@ -201,7 +201,7 @@ private struct RecordSearch: View {
         let query = Query(text: search, filter: filter, revision: book.archiveRevision)
         NavigationStack {
             VStack(spacing: 0) {
-                if typeSize.isAccessibilitySize {
+                if typeSize >= .xxLarge {
                     HStack {
                         Text("记录类型")
                         Spacer()
@@ -246,6 +246,9 @@ private struct RecordSearch: View {
                         if !search.isEmpty { ContentUnavailableView.search(text: search) }
                         else if filter == .favorites {
                             ContentUnavailableView("还没有收藏", systemImage: "star", description: Text("在记录详情中轻点星标，便于以后回看。"))
+                        } else if filter == .marked {
+                            ContentUnavailableView("还没有录音重点", systemImage: "bookmark",
+                                                   description: Text("手表录音或手机回听时，点书签标记此刻。"))
                         } else if filter == .pending {
                             ContentUnavailableView("没有待转写的录音", systemImage: "checkmark.circle")
                         } else { ContentUnavailableView("还没有记录", systemImage: "waveform") }
@@ -301,6 +304,10 @@ private struct RecordSearch: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text(Clock.format(row.start, "yyyy年M月d日  HH:mm"))
+                    if !row.markedSeconds.isEmpty {
+                        Label("\(row.markedSeconds.count)", systemImage: "bookmark.fill")
+                            .foregroundStyle(.orange).accessibilityLabel("\(row.markedSeconds.count) 处重点")
+                    }
                     if row.favorite == true {
                         Image(systemName: "star.fill").foregroundStyle(.orange).accessibilityLabel("已收藏")
                     }

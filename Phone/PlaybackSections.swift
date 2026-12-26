@@ -9,7 +9,6 @@ struct PlaybackSections: View {
     @State private var displayed = ""
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
@@ -19,20 +18,8 @@ struct PlaybackSections: View {
             ScrollViewReader { proxy in
                 List(visible) { row in
                     Button { select(row) } label: {
-                        let active = row.id == current
-                        let layout = typeSize.isAccessibilitySize
-                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 16))
-                        layout {
-                            Text(row.time).font(.subheadline.monospacedDigit().weight(.medium))
-                                .foregroundStyle(Palette.ink)
-                            Text(JournalSearch.excerpt(row.text, words: words)).lineLimit(4)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Image(systemName: active ? "waveform" : "play.fill")
-                                .font(.footnote).foregroundStyle(active ? Palette.ink : Palette.detail)
-                                .accessibilityHidden(true)
-                        }
-                        .padding(.vertical, 6).frame(minHeight: 44).contentShape(.rect)
+                        TimedPlaybackLabel(time: row.time, text: JournalSearch.excerpt(row.text, words: words),
+                                           active: row.id == current)
                     }
                     .buttonStyle(RowPress())
                     .accessibilityIdentifier("playbackSection-\(row.id)")
@@ -69,5 +56,29 @@ struct PlaybackSections: View {
                 }
             }
         }
+    }
+}
+
+struct TimedPlaybackLabel: View {
+    let time: String
+    let text: String
+    var active = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 14))
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            layout {
+                Text(time).font(.subheadline.monospacedDigit().weight(.medium))
+                    .foregroundStyle(Palette.ink)
+                Text(text).lineLimit(4).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Image(systemName: active ? "waveform" : "play.fill")
+                .font(.footnote).foregroundStyle(active ? Palette.ink : Palette.detail)
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, 6).frame(minHeight: 44).contentShape(.rect)
     }
 }

@@ -10,6 +10,8 @@ struct ClipEditor: View {
         let initial: String
     }
     @State private var sections: Sections?
+    @State private var showingMarks = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject var book: JournalStore
     @Environment(\.dismiss) var dismiss
     @Environment(\.scenePhase) private var phase
@@ -118,6 +120,19 @@ struct ClipEditor: View {
                     }
                 }
             }
+            .sheet(isPresented: $showingMarks) {
+                if let row = current {
+                    PlaybackMarks(id: row.id, showText: text == row.text) { point in
+                        showingMarks = false
+                        guard let fresh = current, fresh.markedSeconds.contains(point) else { return }
+                        seek(by: AudioMarks.playbackStart(point) - position, in: fresh)
+                        if !playing { play(fresh) }
+                    }
+                    .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+                    .presentationBackground(.regularMaterial)
+                    .presentationDragIndicator(.visible)
+                }
+            }
             .sheet(item: $sections) { data in
                 PlaybackSections(rows: data.rows, position: position, query: data.initial) { passage in
                     sections = nil
@@ -125,7 +140,7 @@ struct ClipEditor: View {
                     seek(by: passage.start - position, in: row)
                     if !playing { play(row) }
                 }
-                .presentationDetents([.fraction(0.72), .large])
+                .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.fraction(0.72), .large])
                 .presentationBackground(.regularMaterial)
                 .presentationDragIndicator(.visible)
             }
@@ -183,20 +198,34 @@ struct ClipEditor: View {
     }
 
     private func metadata(_ row: Clip) -> some View {
-        HStack(spacing: 8) {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
             let icon = row.origin == "Apple Watch" ? "applewatch" : (row.duration > 0 ? "waveform" : "pencil.line")
             Label(row.origin, systemImage: icon).foregroundStyle(Palette.ink)
-            Spacer()
+            if !typeSize.isAccessibilitySize { Spacer() }
             Text(Clock.format(row.start, "M 月 d 日  HH:mm")).foregroundStyle(.secondary).monospacedDigit()
         }
         .font(.subheadline.weight(.medium))
     }
 
     private func playback(_ row: Clip) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let points = row.markedSeconds
+        return VStack(alignment: .leading, spacing: 14) {
             GeometryReader { frame in
                 PlaybackWaveform(url: Files.audio(row.id), progress: position / max(row.duration, 0.01))
                     .frame(width: frame.size.width, height: frame.size.height)
+                    .overlay {
+                        Canvas { context, size in
+                            for point in points {
+                                let x = min(size.width - 3, max(3, size.width * Double(point) / row.duration))
+                                context.fill(Path(CGRect(x: x - 1, y: 5, width: 2, height: size.height - 8)),
+                                             with: .color(.orange.opacity(0.8)))
+                                context.fill(Path(ellipseIn: CGRect(x: x - 3, y: 0, width: 6, height: 6)), with: .color(.orange))
+                            }
+                        }.allowsHitTesting(false)
+                    }
                     .contentShape(.rect)
                     .onTapGesture { point in
                         guard frame.size.width > 0 else { return }
@@ -230,12 +259,27 @@ struct ClipEditor: View {
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
             }
-            HStack(spacing: 14) {
+            HStack(spacing: 9) {
                 Button("后退 10 秒", systemImage: "gobackward.10") { seek(by: -10, in: row) }
                     .labelStyle(.iconOnly).disabled(position <= 0)
                 Button("前进 10 秒", systemImage: "goforward.10") { seek(by: 10, in: row) }
                     .labelStyle(.iconOnly).disabled(position >= row.duration)
-                Spacer()
+                if !book.demo {
+                    let marked = points.contains(Int(exactly: min(position, row.duration.nextDown).rounded(.down)) ?? -1)
+                    Button {
+                        do { try book.changeMark(row.id, at: playing ? (player?.currentTime ?? position) : position) }
+                        catch { self.error = error.localizedDescription }
+                    } label: {
+                        Image(systemName: marked ? "bookmark.fill" : "bookmark")
+                            .foregroundStyle(marked ? Color.orange : Palette.ink)
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                    .disabled(marked || seeking)
+                    .accessibilityLabel(marked ? "此处已标记" : "标记重点")
+                    .accessibilityIdentifier("addMark")
+                    .sensoryFeedback(.selection, trigger: points.count) { old, new in new > old }
+                }
+                Spacer(minLength: 1)
                 Menu {
                     Picker("播放速度", selection: $speed) {
                         ForEach(rates, id: \.self) { rate in
@@ -258,6 +302,16 @@ struct ClipEditor: View {
                         book.rememberPlayback(row.id, at: 0)
                     }
                 }.font(.subheadline)
+            }
+            if !points.isEmpty {
+                Button { showingMarks = true } label: {
+                    HStack {
+                        Label("录音重点", systemImage: "bookmark.fill")
+                        Spacer()
+                        Text("\(points.count) 处").monospacedDigit().foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right").font(.footnote.weight(.medium))
+                    }.frame(minHeight: 44).contentShape(.rect)
+                }.buttonStyle(RowPress()).accessibilityIdentifier("openMarks")
             }
             if let cues = row.cues, cues.count >= 2 {
                 if text == row.text {
@@ -317,9 +371,7 @@ struct ClipEditor: View {
     }
 
     private func timecode(_ seconds: TimeInterval) -> String {
-        let value = max(0, Int(seconds))
-        if value < 3600 { return String(format: "%02d:%02d", value / 60, value % 60) }
-        return String(format: "%d:%02d:%02d", value / 3600, value / 60 % 60, value % 60)
+        AudioMarks.time(Int(exactly: seconds.rounded(.down)) ?? 0)
     }
 
     private var editor: some View {

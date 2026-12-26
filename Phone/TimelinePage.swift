@@ -195,6 +195,10 @@ private struct ClipRow: View {
                         Image(systemName: "minus.circle").foregroundStyle(Palette.detail)
                             .font(.caption).accessibilityLabel("不参与整理")
                     }
+                    if !clip.markedSeconds.isEmpty {
+                        Image(systemName: "bookmark.fill").font(.caption).foregroundStyle(.orange)
+                            .accessibilityLabel("\(clip.markedSeconds.count) 处重点")
+                    }
                     if clip.favorite == true {
                         Image(systemName: "star.fill").font(.caption).foregroundStyle(.orange).accessibilityLabel("已收藏")
                     }
