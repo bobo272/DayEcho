@@ -302,7 +302,7 @@ struct ClipEditor: View {
                     HStack {
                         Text(timecode(position))
                         Spacer()
-                        Text(timecode(row.duration.rounded()))
+                        Text(row.duration < 1 ? Clock.duration(row.duration) : timecode(row.duration.rounded()))
                     }
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }

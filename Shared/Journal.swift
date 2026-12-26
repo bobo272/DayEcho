@@ -33,6 +33,7 @@ enum Clock {
         return f
     }
     static func duration(_ n: TimeInterval) -> String {
+        if n > 0 && n < 1 { return "不足 1 秒" }
         let seconds = max(0, Int(exactly: n.rounded()) ?? 0)
         if seconds < 60 { return "\(seconds) 秒" }
         if seconds < 3600 && seconds % 60 == 0 { return "\(seconds / 60) 分钟" }

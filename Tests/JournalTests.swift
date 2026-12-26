@@ -6,6 +6,10 @@ final class JournalTests: XCTestCase {
     let b = Clip(id: "b", start: Clock.parse("2026-12-26 12:10")!, duration: 3, origin: "Watch")
     func testReadableElapsedTimes() {
         XCTAssertEqual(Clock.duration(.nan), "0 秒")
+        XCTAssertEqual(Clock.duration(0), "0 秒")
+        XCTAssertEqual(Clock.duration(0.285), "不足 1 秒")
+        XCTAssertEqual(Clock.duration(0.999), "不足 1 秒")
+        XCTAssertEqual(Clock.duration(1), "1 秒")
         XCTAssertEqual(Clock.duration(59.7), "1 分钟")
         XCTAssertEqual(Clock.duration(125), "2 分 5 秒")
         XCTAssertEqual(Clock.duration(3600), "1 小时")

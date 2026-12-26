@@ -42,7 +42,8 @@ struct DayHeading: View {
 
     var body: some View {
         let rows = book.rows
-        let duration = max(0, Int(exactly: rows.reduce(0) { $0 + $1.duration }.rounded()) ?? 0)
+        let recorded = rows.reduce(0) { $0 + $1.duration }
+        let duration = max(0, Int(exactly: recorded.rounded()) ?? 0)
         let ready = rows.filter(\.ready).count
         let summaryCount = rows.filter(\.summaryReady).count
         let hasNotes = rows.contains { $0.origin == "手记" }
@@ -70,13 +71,14 @@ struct DayHeading: View {
                 Label(waiting ? "今日手机已收到" : (today ? "今日录音" : "录音时长"), systemImage: "waveform")
                     .font(.subheadline.weight(.semibold))
                     .symbolEffect(.bounce, options: .nonRepeating, value: reduceMotion ? "" : book.key)
-                Text(duration >= 3600 ? String(format: "%d:%02d:%02d", duration/3600, duration/60%60, duration%60)
+                Text(recorded > 0 && recorded < 1 ? "<1 秒"
+                    : duration >= 3600 ? String(format: "%d:%02d:%02d", duration/3600, duration/60%60, duration%60)
                     : String(format: "%02d:%02d", duration/60, duration%60))
                     .font(.system(size: duration >= 3600 ? 54 : 66, weight: .medium, design: .rounded))
                     .monospacedDigit().tracking(-2.5).lineLimit(1).minimumScaleFactor(0.6)
                     .contentTransition(.numericText(value: Double(duration)))
                     .animation(reduceMotion ? nil : .snappy, value: duration)
-                    .accessibilityLabel(Clock.duration(Double(duration)))
+                    .accessibilityLabel(Clock.duration(recorded))
                     .padding(.vertical, -5)
                 if rows.isEmpty {
                     Label(book.watch, systemImage: "applewatch")
