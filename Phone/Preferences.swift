@@ -7,6 +7,7 @@ struct Preferences: View {
     @State private var editingSchedule = false
     @State private var request: Permission?
     @State private var proposedSummary: String?
+    @State private var proposedRoute: UUID?
     enum Permission: String, Identifiable {
         case audio = "允许上传录音？", text = "允许发送文字？", evening = "开启每日自动汇总？", forget = "解除配对？"
         var id: String { rawValue }
@@ -123,14 +124,17 @@ struct Preferences: View {
             let confirm: Alert.Button = item == .forget
                 ? .destructive(Text("解除配对")) { book.forget() }
                 : .default(Text("确认")) {
+                    guard proposedRoute == book.routeRevision, book.connected, !book.demo else {
+                        book.message = "连接已改变，请重新核对 Mac。"
+                        return
+                    }
                     switch item {
                     case .audio:
                         if book.health?.mode == "live", book.health?.audioEnabled == true {
                             book.uploading = true
                         } else { book.message = "转写服务已改变，请检查 Mac 连接后重新确认。" }
                     case .text:
-                        if let route = proposedSummary, route == book.health?.summary, book.health?.mode == "live",
-                           ["codex", "api"].contains(route) {
+                        if let route = proposedSummary, route == book.health?.textProvider {
                             book.approvedSummary = route
                             book.cloudText = true
                         } else { book.message = "汇总方式已改变，请检查 Mac 连接后重新确认。" }
@@ -169,7 +173,7 @@ struct Preferences: View {
                     setting("服务地址", "laptopcomputer", .gray)
                 }
                 if let h = book.health {
-                    LabeledContent("汇总方式", value: h.mode == "mock" ? "演示服务" : (h.summary == "codex" ? "Codex 订阅" : "按量付费 API"))
+                    LabeledContent("汇总方式", value: h.summaryLabel)
                     if let budget = h.digestBudget {
                         VStack(alignment: .leading, spacing: 8) {
                             LabeledContent("Mac 今日模型调用") {
@@ -235,10 +239,11 @@ struct Preferences: View {
         Section {
             Toggle(isOn: gate(.text, $book.cloudText)) {
                 setting("允许 AI 整理文字", "text.alignleft", Palette.ink)
-            }.disabled(!book.cloudText && book.health?.mode != "live")
+            }.disabled(!book.cloudText && book.health?.textProvider == nil)
                 .accessibilityIdentifier("allowText")
-            if book.health?.summary == "codex" && !book.demo {
-                Text("通过 Mac 使用 Codex 订阅。额度不足时暂停，不会切换到付费 API。")
+            if book.health?.textProvider == "codex" && !book.demo {
+                Text(book.cloudText ? "通过 Mac 使用 Codex 订阅。额度不足时暂停，不会切换到付费 API。"
+                         : "保持关闭时，可在「日志」里选择「只整理这一次」，使用 Codex 订阅额度。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if book.cloudText {
@@ -270,6 +275,8 @@ struct Preferences: View {
                 Text("演示服务不处理个人记录。请在 Mac 上启动方案 A。")
             } else if book.health == nil {
                 Text("正在等待 Mac 上线。未连接时仍可在本机录音、转写和校对。")
+            } else if book.health?.textProvider == nil {
+                Text("无法识别汇总方式，请检查 Mac 上的服务配置。")
             } else {
                 if book.health?.audioEnabled == false {
                     Text("当前只接收文字。录音在 iPhone 上转写，OpenAI 音频转写需单独配置 API。")
@@ -296,7 +303,8 @@ struct Preferences: View {
     private func gate(_ kind: Permission, _ value: Binding<Bool>) -> Binding<Bool> {
         Binding(get: { value.wrappedValue }, set: { yes in
             if yes {
-                if kind == .text { proposedSummary = book.health?.summary }
+                proposedRoute = book.routeRevision
+                if kind == .text { proposedSummary = book.health?.textProvider }
                 request = kind
             } else { value.wrappedValue = false }
         })
