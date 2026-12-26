@@ -31,6 +31,8 @@ jobs:
           swift test --scratch-path "$RUNNER_TEMP/DayEchoTests"
           (cd Server && python3 -B -m unittest -v)
           ./Server/ShowPairing.command --self-test
+      - name: Offline Watch audio checks
+        run: python3 -B Verification/audio_check.py
       - name: Loopback TLS checks
         run: python3 -B Verification/check.py
       - name: Build iPhone and companion app without signing
