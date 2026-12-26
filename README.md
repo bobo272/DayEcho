@@ -350,6 +350,12 @@ DayEcho orders suggested events by start time and keeps non-overlapping slots wi
 
 Open a [queued day](Screenshots/Reconnect.png) and choose **重连并继续** to check again now. Reconnecting continues only previously approved work. If a connection check fails, pending uploads stay on the phone as a batch and local transcription can continue. A request interrupted after submission is never silently repeated.
 
+### Reconnect after a network change
+
+Connect both devices to the same trusted local network and open DayEcho. Plan A looks for an active Ethernet or Wi-Fi adapter with a private IPv4 address, even when a VPN owns the default route. It can respond to macOS network notifications while waiting for an address.
+
+DayEcho checks the paired Mac when the network changes in the foreground. If the Mac is offline, retries start after four seconds and gradually slow to once every two minutes. A pending request can shorten the wait. If local network access is denied, enable it in Settings. DayEcho still needs a route to the original Mac and verifies its certificate before sending any content.
+
 ### Keep existing permissions after a Wi-Fi change
 
 Open DayEcho while the iPhone and Mac are on the same network. If discovery fails but the devices can reach each other, open `Server/ShowPairing.command` on the Mac. In **设置 → 更新配对**, scan the new code or use `Pair.command` to paste it.
