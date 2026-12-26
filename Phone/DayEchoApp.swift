@@ -146,8 +146,10 @@ struct Root: View {
             Text(journal ? "一天回顾" : "时间线").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 3)
             if !Calendar.current.isDateInToday(book.day) {
-                Button("今天") { changeDay(.now) }
-                    .font(.subheadline.weight(.medium))
+                Button { changeDay(.now) } label: {
+                    Text("今天").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
+                        .frame(minWidth: 48, minHeight: 44).contentShape(.rect)
+                }
             }
             GlassEffectContainer(spacing: 4) {
                 HStack(spacing: 9) {
@@ -181,6 +183,7 @@ private struct RecordSearch: View {
     @State private var filter = RecordFilter.all
     @State private var detail: Clip?
     @State private var rows = [Clip]()
+    @State private var matches = JournalSearch()
     @State private var displayed: Query?
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -194,38 +197,48 @@ private struct RecordSearch: View {
         let query = Query(text: search, filter: filter, revision: book.archiveRevision)
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("记录类型", selection: $filter) {
-                    ForEach(RecordFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented)
+                if typeSize.isAccessibilitySize {
+                    HStack {
+                        Text("记录类型")
+                        Spacer()
+                        types.pickerStyle(.menu)
+                    }.padding(.horizontal).padding(.vertical, 6)
+                } else {
+                    types.pickerStyle(.segmented)
                     .padding(.horizontal).padding(.vertical, 10)
-                List(rows) { row in
-                    Button {
-                        searchFocused = false
-                        detail = row
-                    } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(Clock.format(row.start, "yyyy年M月d日  HH:mm"))
-                                if row.favorite == true {
-                                    Image(systemName: "star.fill").foregroundStyle(.orange).accessibilityLabel("已收藏")
+                }
+                List {
+                    if filter == .all {
+                        if !matches.entries.isEmpty || !matches.tasks.isEmpty {
+                            Section {
+                                if !matches.entries.isEmpty {
+                                    NavigationLink {
+                                        JournalResults(kind: .entries, query: search, open: openJournal)
+                                    } label: {
+                                        LabeledContent {
+                                            Text("\(matches.entries.count) 篇")
+                                        } label: { Label("日志与纪要", systemImage: "book.pages") }
+                                    }.accessibilityIdentifier("findJournals")
                                 }
-                            }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                            Text(row.ready ? row.text : (row.problem ?? row.origin)).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
-                        }.padding(.vertical, 5).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
-                    }.buttonStyle(.plain)
-                    .accessibilityIdentifier("recordSearchResult")
-                    .swipeActions(edge: .leading) {
-                        Button(row.favorite == true ? "取消收藏" : "收藏",
-                               systemImage: row.favorite == true ? "star.slash" : "star.fill") {
-                            book.toggleFavorite(row.id)
-                        }.tint(.orange)
+                                if !matches.tasks.isEmpty {
+                                    NavigationLink {
+                                        JournalResults(kind: .tasks, query: search, open: openJournal)
+                                    } label: {
+                                        LabeledContent {
+                                            Text("\(matches.remaining) 项未完成")
+                                        } label: { Label("待办事项", systemImage: "checklist") }
+                                    }.accessibilityIdentifier("findTasks")
+                                }
+                            }
+                        }
                     }
+                    ForEach(rows) { row in record(row) }
                 }
                 .disabled(displayed != query)
                 .overlay {
                     if displayed != query {
                         ProgressView().accessibilityLabel("正在查找")
-                    } else if rows.isEmpty {
+                    } else if rows.isEmpty && matches.entries.isEmpty && matches.tasks.isEmpty {
                         if !search.isEmpty { ContentUnavailableView.search(text: search) }
                         else if filter == .favorites {
                             ContentUnavailableView("还没有收藏", systemImage: "star", description: Text("在记录详情中轻点星标，便于以后回看。"))
@@ -235,7 +248,8 @@ private struct RecordSearch: View {
                     }
                 }
             }
-            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "原文、日期、时间或来源")
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: typeSize.isAccessibilitySize ? "查找" : "原文、纪要、待办或日期")
             .searchFocused($searchFocused)
             .navigationTitle("查找记录")
             .toolbar {
@@ -249,13 +263,53 @@ private struct RecordSearch: View {
                 }
                 let archive = book.archive
                 let work = Task.detached(priority: .userInitiated) {
-                    archive.search(query.text, filter: query.filter)
+                    let records = archive.search(query.text, filter: query.filter)
+                    let extra = query.filter == .all ? JournalSearch(query.text, in: archive) : JournalSearch()
+                    return (records, extra)
                 }
                 let found = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
                 guard !Task.isCancelled, query.revision == book.archiveRevision else { return }
-                rows = found
+                rows = found.0
+                matches = found.1
                 displayed = query
             }
+        }
+    }
+
+    private func openJournal(_ date: Date) {
+        searchFocused = false
+        book.day = date
+        book.tab = 1
+        dismiss()
+    }
+
+    private var types: some View {
+        Picker("记录类型", selection: $filter) {
+            ForEach(RecordFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }
+    }
+
+    private func record(_ row: Clip) -> some View {
+        Button {
+            searchFocused = false
+            detail = row
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(Clock.format(row.start, "yyyy年M月d日  HH:mm"))
+                    if row.favorite == true {
+                        Image(systemName: "star.fill").foregroundStyle(.orange).accessibilityLabel("已收藏")
+                    }
+                }.font(.caption.monospacedDigit()).foregroundStyle(Palette.detail)
+                Text(row.ready ? row.text : (row.problem ?? row.origin)).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+            }.padding(.vertical, 5).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+        }.buttonStyle(.plain)
+        .accessibilityIdentifier("recordSearchResult")
+        .swipeActions(edge: .leading) {
+            Button(row.favorite == true ? "取消收藏" : "收藏",
+                   systemImage: row.favorite == true ? "star.slash" : "star.fill") {
+                book.toggleFavorite(row.id)
+            }.tint(.orange)
         }
     }
 }
