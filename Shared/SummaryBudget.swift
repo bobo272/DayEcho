@@ -1,0 +1,74 @@
+import Foundation
+
+/// Calls recorded by this Mac. This counter knows nothing about the provider's subscription.
+struct SummaryBudget: Decodable, Equatable {
+    let day: String
+    let used, limit: Int
+
+    var remaining: Int { max(0, limit - used) }
+    var valid: Bool {
+        (0...100).contains(limit) && (0...100).contains(used) && Clock.interval(day) != nil
+    }
+    var availability: String {
+        if limit == 0 { return "Mac 已暂停新调用。相同内容仍可尝试读取缓存。" }
+        if remaining == 0 { return "Mac 今日调用次数已用完。相同内容仍可尝试读取缓存。" }
+        return "Mac 今日还可调用 \(remaining) 次。长内容会分组，可能需要多次调用。"
+    }
+}
+
+struct ServiceHealth: Decodable {
+    let mode, summary: String
+    let audioEnabled: Bool?
+    var digestBudget: SummaryBudget? = nil
+    var acceptsContinue = false
+}
+
+extension ServiceHealth {
+    // An older server or a missing reading must never prevent pairing.
+    init(from decoder: Decoder) throws {
+        enum Key: CodingKey { case mode, summary, audioEnabled, digestBudget, acceptsContinue }
+        let values = try decoder.container(keyedBy: Key.self)
+        mode = try values.decode(String.self, forKey: .mode)
+        summary = try values.decode(String.self, forKey: .summary)
+        audioEnabled = try values.decodeIfPresent(Bool.self, forKey: .audioEnabled)
+        acceptsContinue = (try? values.decode(Bool.self, forKey: .acceptsContinue)) == true
+        if mode == "live", let item = try? values.decode(SummaryBudget.self, forKey: .digestBudget), item.valid {
+            digestBudget = item
+        }
+    }
+}
+
+extension DigestRequest {
+    enum TooLarge: LocalizedError {
+        case count, bytes
+        var errorDescription: String? {
+            switch self {
+            case .count: "选中了超过 5,000 条记录。请在「整理范围」减少条数后再试。"
+            case .bytes: "选中的文字和附带信息超过 3 MB。请在「整理范围」减少内容后再试。"
+            }
+        }
+    }
+
+    // Also used for offline approval. The exact UTF-8 JSON size includes escaped characters.
+    func encodedBody() throws -> Data {
+        guard clips.count <= 5_000 else { throw TooLarge.count }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let data = try encoder.encode(self)
+        guard data.count <= 3_000_000 else { throw TooLarge.bytes }
+        return data
+    }
+}
+
+extension Archive {
+    func attemptedToday(_ day: String, now: Date = .now) -> Bool {
+        automaticAttempts?[day] == Clock.day(now)
+    }
+
+    mutating func markAutomaticAttempt(_ day: String, now: Date = .now) {
+        let today = Clock.day(now)
+        var attempts = (automaticAttempts ?? [:]).filter { $0.value == today }
+        attempts[day] = today
+        automaticAttempts = attempts
+    }
+}

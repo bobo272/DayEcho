@@ -301,7 +301,7 @@ private struct RecordSearch: View {
                         Image(systemName: "star.fill").foregroundStyle(.orange).accessibilityLabel("已收藏")
                     }
                 }.font(.caption.monospacedDigit()).foregroundStyle(Palette.detail)
-                Text(row.ready ? row.text : (row.problem ?? row.origin)).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                Text(row.ready ? row.preview(matching: search) : (row.problem ?? row.origin)).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
             }.padding(.vertical, 5).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
         }.buttonStyle(.plain)
         .accessibilityIdentifier("recordSearchResult")

@@ -78,7 +78,12 @@ struct Clip: Codable, Identifiable, Equatable {
     var canRetryOnline: Bool { hasAudio && !ready && localOnly != true && duration > 0 && duration <= 900 }
     func canUpload(enabled: Bool) -> Bool { enabled && cloudAllowed == true && canRetryOnline }
     var day: String { Clock.day(start) }
-    var ready: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var ready: Bool {
+        text.unicodeScalars.contains { !CharacterSet.whitespacesAndNewlines.contains($0) }
+    }
+    func preview(matching query: String = "") -> String {
+        JournalSearch.excerpt(text, words: query.split(whereSeparator: { $0.isWhitespace }).map(String.init))
+    }
     var input: DigestRequest.Line { .init(id: id, time: Clock.time(start), text: text) }
 }
 
@@ -231,6 +236,8 @@ struct Archive: Codable {
     var clips = [Clip]()
     var entries = [String:JournalEntry]()
     var queuedSummaries: [String:QueuedSummary]?
+    // Only local calendar dates. Never copied to a text backup.
+    var automaticAttempts: [String:String]?
     var sessions: [RecordingSession]?
     mutating func addSession(_ item: RecordingSession) {
         guard item.valid, sessions?.contains(where: { $0.id == item.id }) != true else { return }

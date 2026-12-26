@@ -43,7 +43,7 @@ struct SummaryScope: View {
                                     VStack(alignment: .leading, spacing: 6) {
                                         Text("\(Clock.time(row.start))  ·  \(row.origin)")
                                             .font(.subheadline.monospacedDigit()).foregroundStyle(Palette.detail)
-                                        Text(row.ready ? row.text : "等待转写").lineLimit(3)
+                                        Text(row.ready ? row.preview(matching: query) : "等待转写").lineLimit(3)
                                             .foregroundStyle(.primary)
                                     }
                                 }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

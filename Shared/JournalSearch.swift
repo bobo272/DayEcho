@@ -68,7 +68,7 @@ struct JournalSearch {
         }
     }
 
-    private static func excerpt(_ text: String, words: [String]) -> String {
+    static func excerpt(_ text: String, words: [String]) -> String {
         let match = words.lazy.compactMap { text.localizedStandardRange(of: $0) }.first
         let start = match.flatMap { text.index($0.lowerBound, offsetBy: -16, limitedBy: text.startIndex) }
             ?? text.startIndex

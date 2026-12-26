@@ -189,7 +189,7 @@ private struct ClipRow: View {
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                 }
                 if clip.ready {
-                    Text(clip.text).font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                    Text(clip.preview()).font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                         .lineSpacing(3).foregroundStyle(.primary.opacity(0.73))
                 } else if let issue = clip.problem {
                     Text(issue).font(.subheadline).foregroundStyle(.orange)

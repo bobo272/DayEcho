@@ -25,9 +25,7 @@ struct QueuedSummary: Codable, Identifiable, Equatable {
     }
 
     private static func fingerprint(_ request: DigestRequest) -> Data? {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(request) else { return nil }
+        guard let data = try? request.encodedBody() else { return nil }
         return Data(SHA256.hash(data: data))
     }
 }
