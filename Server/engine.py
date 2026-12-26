@@ -203,7 +203,7 @@ def validate(data):
         raise Problem(422, "检查日期、录音编号、时间和转写文本。")
 
 
-def digest(data, mode, generate):
+def digest(data, mode, generate, preflight=None):
     day, tomorrow, clips = validate(data)
     if mode == "mock":
         ids = [clips[0]["id"]]
@@ -214,7 +214,7 @@ def digest(data, mode, generate):
     # 一天多段先分组，再按层归并。保留来源编号，避免模型上下文溢出。
     items = [{**c, "text": c["text"][i:i+10000]} for c in clips for i in range(0, len(c["text"]), 10000)]
     kind = "clips"
-    for _ in range(5):
+    for level in range(5):
         groups, size = [[]], 0
         for item in items:
             length = len(compact(item))
@@ -225,11 +225,16 @@ def digest(data, mode, generate):
                 size = 0
             groups[-1].append(item)
             size += length
+        if (kind == "summaries" and len(groups) >= len(items)) or (level == 4 and len(groups) > 1):
+            break
+        materials = [compact({"date": day, "tomorrow": tomorrow, kind: group, "partial": len(groups) > 1})
+                     for group in groups]
+        if preflight:
+            preflight(materials)
         merged = []
-        for group in groups:
+        for group, material in zip(groups, materials):
             src = ({c["id"] for c in group} if kind == "clips" else
                    {i for d in group for n in d["notes"] + d["tasks"] for i in n["sourceIDs"]})
-            material = compact({"date": day, "tomorrow": tomorrow, kind: group, "partial": len(groups) > 1})
             try:
                 obj = generate(material, lambda raw: checked(json.loads(raw), src, tomorrow))
             except (TypeError, KeyError, ValueError, AttributeError, RecursionError):
@@ -237,7 +242,5 @@ def digest(data, mode, generate):
             merged.append(obj)
         if len(merged) == 1:
             return merged[0]
-        if kind == "summaries" and len(merged) >= len(items):
-            break
         items, kind = merged, "summaries"
     raise Problem(422, "当天摘要过长，建议按课程分开处理。")

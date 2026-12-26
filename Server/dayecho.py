@@ -59,20 +59,46 @@ class Ledger:
             db.commit()
             self.memory = {k: v for k, v in self.memory.items() if v[2] > time.time() - 86400}
 
+    @staticmethod
+    def used(db, day, kind):
+        row = db.execute("SELECT units FROM usage WHERE day=? AND kind=?", (day, kind)).fetchone()
+        return row[0] if row else 0
+
+    def cached(self, db, key):
+        existing = (db.execute("SELECT fingerprint,result,created FROM cache WHERE id=?", (key,)).fetchone()
+                    if self.ttl else self.memory.get(key))
+        if existing and existing[2] > time.time() - (self.ttl or 86400):
+            return existing
+        return None
+
+    def budget(self, limit):
+        # 健康检查只读取已登记的次数，长任务运行时不等待模型。
+        with closing(sqlite3.connect(self.db, timeout=0.15)) as db:
+            day = dt.date.today().isoformat()
+            return {"day": day, "used": self.used(db, day, "digest"), "limit": limit}
+
+    def check_layer(self, keys, limit):
+        with self.lock, closing(sqlite3.connect(self.db)) as db:
+            missing = sum(self.cached(db, key) is None for key in set(keys))
+            if not missing:
+                return  # 全部命中时，下一层可能也已缓存。
+            remaining = max(0, limit - self.used(db, dt.date.today().isoformat(), "digest"))
+            # 新分组通常还要合并一次。输出长度未知，逐层复核，每次调用仍单独扣减。
+            estimate = missing + int(len(keys) > 1)
+            if estimate > remaining:
+                raise Problem(429, f"接下来预计需调用模型 {estimate} 次，Mac 今日还可调用 {remaining} 次。"
+                                   "请在「整理范围」减少记录，或明天再试。")
+
     def run(self, kind, key, fingerprint, units, limit, produce):
         with self.lock, closing(sqlite3.connect(self.db)) as db:
             today = dt.date.today().isoformat()
-            existing = (db.execute("SELECT fingerprint,result,created FROM cache WHERE id=?", (key,)).fetchone()
-                        if self.ttl else self.memory.get(key))
-            if existing and existing[2] <= time.time() - (self.ttl or 86400):
-                existing = None
+            existing = self.cached(db, key)
             if existing:
                 if existing[0] != fingerprint:
                     raise Problem(409, "录音编号与先前文件不匹配。")
                 return json.loads(existing[1])
             db.execute("BEGIN IMMEDIATE")
-            used = db.execute("SELECT units FROM usage WHERE day=? AND kind=?", (today, kind)).fetchone()
-            total = (used[0] if used else 0) + units
+            total = self.used(db, today, kind) + units
             if total > limit:
                 raise Problem(429, "已达到本机每日预算，明天再试。")
             db.execute("INSERT OR REPLACE INTO usage VALUES (?,?,?)", (today, kind, total))
@@ -109,6 +135,18 @@ class Service:
         if not 0 <= self.seconds <= 86400 or not 0 <= self.calls <= 100:
             raise ValueError("请检查每日预算设置。")
         self.ledger = Ledger(state_dir())
+        self.digest_lock = threading.Lock()
+
+    def digest(self, data):
+        if self.mode == "mock":
+            return engine.digest(data, self.summary, None)
+        # 同一 Mac 的两次整理不能靠同一份剩余次数同时通过检查。
+        with self.digest_lock:
+            return engine.digest(data, self.summary, self.summarize, self.check_layer)
+
+    def check_layer(self, materials):
+        keys = [self.summary + ":" + sha(material.encode()) for material in materials]
+        self.ledger.check_layer(keys, self.calls)
 
     def summarize(self, material, validate):
         call = engine.codex_digest if self.summary == "codex" else engine.api_digest
@@ -132,7 +170,12 @@ class Service:
 
 
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
     wbufsize = 16384
+
+    def handle_expect_100(self):
+        # Delay the interim response until request_json has verified the headers.
+        return True
 
     def log_message(self, *args):
         pass
@@ -142,7 +185,15 @@ class Handler(BaseHTTPRequestHandler):
         if not hmac.compare_digest(self.headers.get("Authorization", "").encode(), service.auth):
             raise Problem(401, "配对口令无效，请重新配对。")
         if self.command == "GET" and self.path == "/health":
-            return {"mode": service.mode, "summary": service.summary, "audioEnabled": service.audio_enabled}
+            health = {"mode": service.mode, "summary": service.summary, "audioEnabled": service.audio_enabled}
+            if self.headers.get_all("X-DayEcho-Expect", []) == ["100-continue"]:
+                health["acceptsContinue"] = True
+            if service.mode == "live" and self.headers.get_all("X-DayEcho-Budget", []) == ["1"]:
+                try:
+                    health["digestBudget"] = service.ledger.budget(service.calls)
+                except sqlite3.Error:
+                    pass  # 可选读数失败时仍可验证配对。
+            return health
         if self.command != "POST" or self.path not in ("/v1/transcribe", "/v1/digest"):
             raise Problem(404, "没有这个接口。")
         audio = self.path == "/v1/transcribe"
@@ -165,6 +216,9 @@ class Handler(BaseHTTPRequestHandler):
             raise Problem(413, "请求为空或超出单次限制。")
         if audio and service.mode == "mock" and int(size) != len(b"DAYECHO_DEMO_V1"):
             raise Problem(403, "演示模式不接收真实音频。")
+        if self.headers.get("Expect", "").lower() == "100-continue" and self.request_version >= "HTTP/1.1":
+            super().handle_expect_100()
+            self.wfile.flush()
         data = self.rfile.read(int(size))
         if len(data) != int(size):
             raise Problem(400, "收到的内容不完整。")
@@ -174,7 +228,7 @@ class Handler(BaseHTTPRequestHandler):
             obj = json.loads(data.decode("utf-8"))
         except (ValueError, RecursionError):
             raise Problem(400, "无法读取 JSON。")
-        return engine.digest(obj, service.summary, service.summarize)
+        return service.digest(obj)
 
     def do_GET(self):
         try:

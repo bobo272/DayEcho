@@ -45,7 +45,7 @@ class DayEchoTests(unittest.TestCase):
         threading.Thread(target=self.server.serve_forever, args=(0.03,), daemon=True).start()
         self.addCleanup(self.server.shutdown)
 
-    def request(self, path, body=None, authorize=True, summary=None):
+    def request(self, path, body=None, authorize=True, summary=None, budget=False):
         conn = http.client.HTTPSConnection(*self.server.server_address, context=self.context, timeout=10)
         try:
             headers = {"Content-Type": "audio/mp4", "X-Clip-ID": self.uid}
@@ -53,12 +53,28 @@ class DayEchoTests(unittest.TestCase):
                 headers["Authorization"] = "Bearer " + os.environ["DAYECHO_TOKEN"]
             if summary is not None:
                 headers["X-DayEcho-Summary"] = summary
+            if budget:
+                headers["X-DayEcho-Budget"] = "1"
             if isinstance(body, dict):
                 headers["Content-Type"] = "application/json"
                 body = engine.compact(body).encode()
             conn.request("GET" if body is None else "POST", path, body, headers)
             response = conn.getresponse()
             return response.status, json.loads(response.read())
+        finally:
+            conn.close()
+
+    def before_body(self, path, size, *, summary="codex", authorized=True):
+        # An upload client waits for 100 Continue. It will send no body on rejection.
+        conn = http.client.HTTPSConnection(*self.server.server_address, context=self.context, timeout=3)
+        try:
+            headers = {"Content-Type": "audio/mp4" if path.endswith("transcribe") else "application/json",
+                       "X-DayEcho-Summary": summary, "Content-Length": str(size), "Expect": "100-continue"}
+            if authorized:
+                headers["Authorization"] = "Bearer " + os.environ["DAYECHO_TOKEN"]
+            conn.request("POST", path, headers=headers)
+            with conn.sock.makefile("rb") as reply:
+                return int(reply.readline(256).split()[1])
         finally:
             conn.close()
 
@@ -131,12 +147,14 @@ class DayEchoTests(unittest.TestCase):
         host = "192.168.12.9"
         _, pin = launcher.credentials(self.path, host, 8787)
         original = (self.path / "pair.json").read_bytes()
+        info = dict(plan_a.HEALTH, digestBudget={"used": 4, "limit": 24})
         with patch("plan_a.control", return_value=True), patch("plan_a.current_network", return_value=(host, "en0")), \
-                patch("plan_a.health", return_value=True), patch("check_mac.visible", return_value=True), \
+                patch("plan_a.service_info", return_value=info), patch("check_mac.visible", return_value=True), \
                 patch("plan_a.codex_signed_in", return_value=True), patch("builtins.print") as out, \
                 patch("engine.api", side_effect=AssertionError), patch("engine.codex_digest", side_effect=AssertionError):
             self.assertTrue(check_mac.check(self.path))
             log = str(out.call_args_list)
+            self.assertIn("还可调用 20 次", log)
             for private in (host, pin, os.environ["DAYECHO_TOKEN"], str(self.path)):
                 self.assertNotIn(private, log)
         self.assertEqual((self.path / "pair.json").read_bytes(), original)
@@ -144,7 +162,7 @@ class DayEchoTests(unittest.TestCase):
     def test_mac_check_rejects_offline_stale_address_and_unsafe_file(self):
         with patch("plan_a.control", return_value=True), patch("builtins.print"), \
                 patch("plan_a.current_network", return_value=None) as lookup, \
-                patch("plan_a.health", side_effect=AssertionError):
+                patch("plan_a.service_info", side_effect=AssertionError):
             self.assertFalse(check_mac.check(self.path))
             lookup.return_value = ("10.0.0.1", "en0")
             self.assertFalse(check_mac.check(self.path))
@@ -296,12 +314,44 @@ class DayEchoTests(unittest.TestCase):
         original["url"] = f"https://{host}:{port}"
         saved.write_text(json.dumps(original))
         self.assertTrue(plan_a.health(self.path, host, port))
+        self.assertEqual(plan_a.service_info(self.path, host, port, budget=True)["digestBudget"]["used"], 0)
         self.server.service.audio_enabled = True
+        self.assertIsNone(plan_a.service_info(self.path, host, port, budget=True))
         self.assertFalse(plan_a.health(self.path, host, port))
         self.server.service.audio_enabled = False
         for field in ("token", "pin"):
             saved.write_text(json.dumps({**original, field: "bad"}))
             self.assertFalse(plan_a.health(self.path, host, port))
+
+    def test_optional_budget_failure_does_not_change_health(self):
+        os.environ.update(DAYECHO_MODE="live", DAYECHO_SUMMARY="codex", DAYECHO_AUDIO="0")
+        self.start()
+        with patch.object(self.server.service.ledger, "budget", side_effect=dayecho.sqlite3.OperationalError):
+            self.assertEqual(self.request("/health", budget=True), (200, plan_a.HEALTH))
+
+    def test_large_upload_rejected_before_continue(self):
+        os.environ.update(DAYECHO_MODE="live", DAYECHO_SUMMARY="codex", DAYECHO_AUDIO="0")
+        self.start()
+        with patch("engine.codex_digest", side_effect=AssertionError), patch("engine.api", side_effect=AssertionError):
+            self.assertEqual(self.before_body("/v1/digest", 800000, authorized=False), 401)
+            self.assertEqual(self.before_body("/v1/transcribe", 12000000), 403)
+            self.assertEqual(self.before_body("/v1/digest", 800000, summary="api"), 409)
+            self.assertEqual(self.before_body("/v1/digest", 3000001), 413)
+            self.assertEqual(self.request("/health", budget=True)[1]["digestBudget"]["used"], 0)
+
+    def test_cache_survives_server_upgrade_but_not_provider_change(self):
+        stub = self.long_lesson(4)
+        with patch("engine.codex_digest", return_value=stub) as cli, patch("engine.api") as api:
+            self.assertEqual(self.request("/v1/digest", self.case, summary="codex")[0], 200)
+            self.server.service = dayecho.Service()
+            self.assertEqual(self.request("/v1/digest", self.case, summary="codex")[0], 200)
+            os.environ.update(DAYECHO_SUMMARY="api", DAYECHO_AUDIO="1", OPENAI_API_KEY="test-only")
+            self.server.service = dayecho.Service()
+            size = len(engine.compact(self.case).encode())
+            self.assertEqual(self.before_body("/v1/digest", size, summary="codex"), 409)
+            self.assertEqual(self.request("/v1/digest", self.case, summary="api")[0], 429)
+            self.assertEqual(cli.call_count, 4)
+            api.assert_not_called()
 
     def test_plan_a_rejects_public_host(self):
         with patch("launcher.address", return_value="203.0.113.99"), patch("plan_a.control") as control:
@@ -384,6 +434,104 @@ class DayEchoTests(unittest.TestCase):
         stub["notes"][0]["sourceIDs"] = ["unknown"]
         with self.assertRaises(engine.Problem):
             engine.digest(self.case, "api", generate)
+
+    def long_lesson(self, calls, *, cache="24"):
+        os.environ.update(DAYECHO_MODE="live", DAYECHO_SUMMARY="codex", DAYECHO_AUDIO="0",
+                          DAYECHO_DAILY_SUMMARIES=str(calls), DAYECHO_CACHE_HOURS=cache)
+        self.start()
+        self.case["clips"][0]["text"] = "甲" * 40000 + "乙" * 40000 + "丙" * 10000
+        return engine.compact(engine.digest(self.case, "mock", None))
+
+    def test_budget_rejects_before_first_group(self):
+        stub = self.long_lesson(3)
+        with patch("engine.codex_digest", return_value=stub) as cli:
+            status, payload = self.request("/v1/digest", self.case, summary="codex")
+            self.assertEqual(status, 429)
+            self.assertEqual(cli.call_count, 0)
+            self.assertIn("4 次", payload["error"])
+            self.assertIn("3 次", payload["error"])
+            self.assertEqual(self.request("/health", budget=True)[1]["digestBudget"]["used"], 0)
+
+    def test_budget_concurrent_replay_and_exhausted_cache(self):
+        stub = self.long_lesson(4)
+        with patch("engine.codex_digest", return_value=stub) as cli, \
+                concurrent.futures.ThreadPoolExecutor(3) as pool:
+            jobs = [pool.submit(self.request, "/v1/digest", self.case) for _ in range(3)]
+            for reply in jobs:
+                self.assertEqual(reply.result(), (200, json.loads(stub)))
+            self.assertEqual(self.request("/v1/digest", self.case)[0], 200)
+            self.case["clips"][0]["time"] = "17:50"
+            self.assertEqual(self.request("/v1/digest", self.case)[0], 429)
+            self.assertEqual(cli.call_count, 4)
+
+    def test_budget_counts_unique_material_in_memory(self):
+        stub = self.long_lesson(3, cache="0")
+        self.case["clips"][0]["text"] = "同" * 90000
+        with patch("engine.codex_digest", return_value=stub) as cli:
+            for _ in range(2):
+                self.assertEqual(self.request("/v1/digest", self.case)[0], 200)
+            self.assertEqual(cli.call_count, 3)
+            self.assertNotIn(stub.encode(), self.server.service.ledger.db.read_bytes())
+
+    def test_budget_charges_failures_and_resumes_only_missing_groups(self):
+        stub = self.long_lesson(5)
+        with patch("engine.codex_digest", side_effect=[stub, "{}", stub, stub, stub]) as cli:
+            self.assertEqual(self.request("/v1/digest", self.case)[0], 502)
+            self.assertEqual(self.request("/health", budget=True)[1]["digestBudget"]["used"], 2)
+            self.assertEqual(self.request("/v1/digest", self.case)[0], 200)
+            self.assertEqual(cli.call_count, 5)
+            self.assertEqual(cli.call_args_list[1], cli.call_args_list[2])
+            self.assertNotEqual(cli.call_args_list[0], cli.call_args_list[2])
+
+    def test_budget_rechecks_retry_after_failed_merge(self):
+        stub = self.long_lesson(4)
+        with patch("engine.codex_digest", side_effect=[stub] * 3 + ["{}"]) as cli:
+            self.assertEqual(self.request("/v1/digest", self.case)[0], 502)
+            self.assertEqual(self.request("/v1/digest", self.case)[0], 429)
+            self.assertEqual(cli.call_count, 4)
+
+    def test_health_budget_opt_in_and_rollover(self):
+        stub = self.long_lesson(4)
+        self.assertEqual(self.request("/health", budget=True, authorize=False)[0], 401)
+        self.assertNotIn("digestBudget", self.request("/health")[1])
+        with patch("engine.codex_digest", return_value=stub):
+            self.assertEqual(self.request("/v1/digest", self.case)[0], 200)
+        today = dayecho.dt.date.today()
+        self.assertEqual(self.request("/health", budget=True)[1]["digestBudget"],
+                         {"day": today.isoformat(), "used": 4, "limit": 4})
+        tomorrow = today + dayecho.dt.timedelta(days=1)
+        with patch("dayecho.dt.date") as date:
+            date.today.return_value = tomorrow
+            self.assertEqual(self.request("/health", budget=True)[1]["digestBudget"],
+                             {"day": tomorrow.isoformat(), "used": 0, "limit": 4})
+
+    def test_budget_visible_while_summarizing(self):
+        stub = self.long_lesson(4)
+        entered, release = threading.Event(), threading.Event()
+
+        def generate(_):
+            entered.set()
+            if not release.wait(4):
+                raise AssertionError("health blocked")
+            return stub
+
+        with patch("engine.codex_digest", side_effect=generate), \
+                concurrent.futures.ThreadPoolExecutor(1) as pool:
+            first = pool.submit(self.request, "/v1/digest", self.case)
+            try:
+                self.assertTrue(entered.wait(2))
+                self.assertEqual(self.request("/health", budget=True)[1]["digestBudget"]["used"], 1)
+            finally:
+                release.set()
+            self.assertEqual(first.result()[0], 200)
+
+    def test_no_calls_on_nonshrinking_merge(self):
+        stub = self.long_lesson(10)
+        raw = json.loads(stub)
+        raw["journal"] = "长" * 22500
+        with patch("engine.codex_digest", return_value=engine.compact(raw)) as cli:
+            self.assertEqual(self.request("/v1/digest", self.case)[0], 422)
+            self.assertEqual(cli.call_count, 3)
 
     def test_cli_isolation(self):
         self.live()

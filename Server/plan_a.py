@@ -137,11 +137,11 @@ def serve():
             delay = min(30, delay * 2)
 
 
-def health(folder, host, port=PORT):
+def service_info(folder, host, port=PORT, *, budget=False):
     try:
         pair = json.loads((folder / "pair.json").read_text())
         if pair["url"] != f"https://{host}:{port}":
-            return False
+            return None
         # The self-signed leaf may have the original IP in its SAN. Keep certificate
         # verification enabled and pin its exact DER before sending any authorization.
         tls = ssl.create_default_context(cafile=str(folder / "server.pem"))
@@ -149,12 +149,23 @@ def health(folder, host, port=PORT):
         with closing(http.client.HTTPSConnection(host, port, context=tls, timeout=3)) as conn:
             conn.connect()
             if launcher.sha(conn.sock.getpeercert(binary_form=True)) != pair["pin"]:
-                return False
-            conn.request("GET", "/health", headers={"Authorization": "Bearer " + pair["token"]})
+                return None
+            headers = {"Authorization": "Bearer " + pair["token"]}
+            if budget:
+                headers["X-DayEcho-Budget"] = "1"
+            conn.request("GET", "/health", headers=headers)
             reply = conn.getresponse()
-            return reply.status == 200 and json.loads(reply.read(512)) == HEALTH
+            info = json.loads(reply.read(512))
+            if reply.status != 200 or not isinstance(info, dict):
+                return None
+            expected = {k: v for k, v in info.items() if not (budget and k == "digestBudget")}
+            return info if expected == HEALTH and info["audioEnabled"] is False else None
     except (OSError, ValueError, KeyError, http.client.HTTPException):
-        return False
+        return None
+
+
+def health(folder, host, port=PORT):
+    return service_info(folder, host, port) is not None
 
 
 def codex_signed_in():

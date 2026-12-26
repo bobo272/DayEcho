@@ -45,10 +45,16 @@ def check(folder):
     if pair["url"] != f"https://{host}:{plan_a.PORT}":
         print("× 服务地址还未更新。刚换网时请稍候重试，再打开最新配对码。")
         return False
-    if not plan_a.health(folder, host):
+    status = plan_a.service_info(folder, host, budget=True)
+    if status is None:
         print("× 无法验证仅文字服务。请检查 8787 端口是否被占用，并重新运行 PlanA.command。")
         return False
     print("✓ HTTPS、证书指纹和配对授权正常，服务仅接收文字")
+    budget = status.get("digestBudget")
+    if isinstance(budget, dict):
+        used, limit = budget.get("used"), budget.get("limit")
+        if all(type(n) is int and 0 <= n <= 100 for n in (used, limit)):
+            print(f"✓ 今日已登记 {used} 次，Mac 每日上限 {limit} 次，还可调用 {max(0, limit - used)} 次。")
     if visible(interface, pair["pin"]):
         print("✓ 本机可发现拾声的 Bonjour 广播")
     else:

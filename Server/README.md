@@ -70,6 +70,10 @@ Mac 在登录桌面后通过 launchd 自动运行，休眠时不会阻止系统�
 | `DAYECHO_PORT` | 8787 | 监听的 TCP 端口 |
 | `DAYECHO_STATE` | `~/Library/Application Support/DayEcho` | 仅本人可访问的状态目录，权限 0700 |
 
+在 iPhone「设置 → Mac 服务」或运行 `CheckMac.command` 可查看当日模型调用次数。该数字只反映这一台 Mac 上的拾声服务，无法推算 Codex 订阅额度或 API 账户余额。登录自启版采用默认值。表中环境变量用于手动启动服务。
+
+长文本先分组。每轮开始前先统计未命中缓存的不同分组，预留一次合并所需的调用。全部命中缓存时仍可继续查找合并结果。输出长度未知，后续若需多轮合并，仍可能在中途达到上限。返回次数不足时，可改选较少的内容或在次日再试。
+
 按 Mac 的本地日期重置每日预算。这是本机用量控制，不能保证组织零超支。提交前预扣本机预算，失败也不会退回。上游超时、进程被强制结束或缓存过期后再提交，可能再次计费。
 
 原始音频仅在上传处理期间写入临时文件校验时长。服务不记录请求正文、密钥或音频日志。默认 `ledger.sqlite3` 保存用量及成功结果，转写和生成结果为本机明文缓存，按录音编号和内容校验去重。过期结果在真实模式启动、运行期间约每 15 分钟以及正常停止时清理，关机期间不运行清理。需要尽量少留存时，在本目录执行以下命令。此设置会在真实模式启动时清除现有结果缓存，不影响用量统计，重启后无法复用前次结果。
@@ -86,7 +90,7 @@ DAYECHO_CACHE_HOURS=0 DAYECHO_DAILY_MINUTES=180 python3 -B launcher.py
 
 需要自行配置 HTTPS 时运行 `python3 -B dayecho.py`。显式设置 `DAYECHO_HOST`、`DAYECHO_CERT`、`DAYECHO_KEY` 和随机 `DAYECHO_TOKEN`，建议用 `secrets.token_urlsafe(32)` 生成。默认为 127.0.0.1、mock。只有回环地址可省略 TLS。模式 2 和 3 需设置 `DAYECHO_MODE=live`、`DAYECHO_SUMMARY=codex` 或 `api`、`OPENAI_API_KEY`。模式 4 设置 `DAYECHO_MODE=live`、`DAYECHO_SUMMARY=codex` 和 `DAYECHO_AUDIO=0` 即可。手动配置不会自动生成配对文件。
 
-所有请求均需 Bearer 令牌。接口和手机协议保持一致。
+所有请求均需 Bearer 令牌。新客户端可在 `GET /health` 中加入 `X-DayEcho-Budget: 1`，真实服务可返回 `digestBudget`（day、used、limit）。同时发送 `X-DayEcho-Expect: 100-continue` 可查询是否支持先校验请求头。仅当服务返回 `acceptsContinue: true` 且正文至少 64 KiB 时，客户端才使用 `Expect: 100-continue`。旧版仍可使用普通请求。
 
 | 方法和路径 | 请求 | 结果 |
 |---|---|---|
