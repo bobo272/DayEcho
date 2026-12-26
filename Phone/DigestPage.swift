@@ -133,6 +133,10 @@ struct DigestPage: View {
             Label("这一天有从备份恢复的文字。每日自动汇总会跳过这一天，手动整理时只使用选中的文字。", systemImage: "lock.doc")
                 .font(.footnote).foregroundStyle(Palette.detail)
         }
+        if !ready.isEmpty && ready.count < included.count {
+            Text("选中记录中有 \(included.count-ready.count) 条未转写，本次只整理已有文字。")
+                .font(.footnote).foregroundStyle(Palette.detail)
+        }
         if ready.isEmpty {
             ContentUnavailableView {
                 Label("还没有可整理的文字", systemImage: "book.pages")
@@ -142,19 +146,8 @@ struct DigestPage: View {
                 Button("查看时间线") { book.tab = 0 }.primaryAction()
             }
         } else if !book.cloudText {
-            VStack(alignment: .leading, spacing: 14) {
-                Label("整理这一天", systemImage: "book.pages").font(.headline)
-                Text(book.connected ? "在设置中允许整理文字，即可生成日志、待办和日程草案。" : "配对 Mac 后，可以用已转写的文字生成日志、待办和日程草案。")
-                    .font(.subheadline).foregroundStyle(Palette.detail).lineSpacing(3)
-                Button { book.tab = 2 } label: {
-                    Text("前往设置").frame(maxWidth: .infinity)
-                }.primaryAction().controlSize(.large)
-            }.paperPanel()
+            DigestSetup(input: input)
         } else {
-            if ready.count < included.count {
-                Text("选中记录中有 \(included.count-ready.count) 条未转写，本次只整理已有文字。")
-                    .font(.footnote).foregroundStyle(Palette.detail)
-            }
             if book.autoJournal, book.archive.attemptedToday(day), book.writingDay == nil,
                book.entry?.outdated == true || Set(book.entry?.ids ?? []) != Set(ready.map(\.id)) {
                 Label("今天已尝试自动整理。仍可手动重试。", systemImage: "clock")
