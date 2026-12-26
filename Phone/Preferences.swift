@@ -96,12 +96,16 @@ struct Preferences: View {
                     }
                 }
                 Section {
-                    Label {
-                        Text("录音和日志保存在本机，不纳入 iCloud 云备份。可在时间线校对文字、删除录音。删除本机记录不会清除已导出的副本。")
-                            .lineSpacing(3)
-                    } icon: { Image(systemName: "lock.shield.fill").foregroundStyle(Palette.ink) }
-                } header: { Text("数据与隐私") }
-                .font(.footnote).foregroundStyle(.secondary)
+                    NavigationLink {
+                        BackupCenter()
+                    } label: {
+                        setting("文字备份与恢复", "lock.doc", Palette.ink)
+                    }
+                    .accessibilityIdentifier("backupCenter")
+                    .disabled(book.demo)
+                } header: { Text("数据与隐私") } footer: {
+                    Text("录音和日志保存在本机，不纳入 iCloud 云备份。删除本机记录不会清除已导出的副本。")
+                }
             }
             .navigationTitle("设置")
             .scrollContentBackground(.hidden)
@@ -191,6 +195,7 @@ struct Preferences: View {
             Toggle(isOn: gate(.text, $book.cloudText)) {
                 setting("允许 AI 整理文字", "text.alignleft", Palette.ink)
             }.disabled(!book.cloudText && book.health?.mode != "live")
+                .accessibilityIdentifier("allowText")
             if book.health?.summary == "codex" && !book.demo {
                 Text("通过 Mac 使用 Codex 订阅。额度不足时暂停，不会切换到付费 API。")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -198,9 +203,11 @@ struct Preferences: View {
             Toggle(isOn: gate(.evening, $book.autoJournal)) {
                 setting("每晚自动汇总", "moon.fill", .indigo)
             }.disabled(!book.cloudText)
+                .accessibilityIdentifier("allowEvening")
             Toggle(isOn: gate(.audio, $book.uploading)) {
                 setting("使用 OpenAI 转写", "mic.fill", .red)
             }.disabled(!book.uploading && (book.health?.audioEnabled != true || book.busy))
+                .accessibilityIdentifier("allowAudio")
         } header: { Text("云端处理") }
         footer: {
             if book.demo {
@@ -270,117 +277,6 @@ struct Preferences: View {
             defer { working = nil }
             do { try await work(); completed = operation }
             catch { issue = (operation, error.localizedDescription) }
-        }
-    }
-}
-
-private struct PairPanel: View {
-    @EnvironmentObject var book: JournalStore
-    @Environment(\.dismiss) var dismiss
-    @State private var raw = ""
-    @State private var nearby = "正在查找附近的 Mac…"
-    @State private var scanning = false
-    @State private var discoveryID = 0
-    @Environment(\.openURL) private var openURL
-    @State private var issue = ""
-    @State private var working = false
-    private var value: Pairing? { Pairing.scanned(raw) }
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    VStack(spacing: 12) {
-                        Image(systemName: "laptopcomputer.and.iphone")
-                            .font(.system(size: 42, weight: .medium))
-                            .foregroundStyle(Palette.ink)
-                            .accessibilityHidden(true)
-                        Text(nearby).font(.headline)
-                        Button("重新查找", systemImage: "arrow.clockwise") {
-                            nearby = "正在查找附近的 Mac…"
-                            discoveryID += 1
-                        }.font(.footnote).buttonStyle(.borderless)
-                        Text("在 Mac 打开 PlanA.command，再打开 ShowPairing.command。请核对配对码旁的指纹。")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                            .lineSpacing(3).multilineTextAlignment(.center)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .listRowBackground(Color.clear)
-                }
-                Section {
-                    Button("扫描 Mac 配对码", systemImage: "qrcode.viewfinder") { scanning = true }
-                        .disabled(working)
-                    Label {
-                        SecureField("粘贴配对信息", text: $raw)
-                            .autocorrectionDisabled().textInputAutocapitalization(.never)
-                            .disabled(working)
-                            .onChange(of: raw) { issue = "" }
-                    } icon: { Image(systemName: "key.fill").foregroundStyle(Palette.ink) }
-                    if let p = value, p.valid {
-                        LabeledContent("服务地址", value: p.url)
-                        if !p.pin.isEmpty {
-                            LabeledContent("证书指纹") {
-                                Text("\(p.pin.prefix(12))…\(p.pin.suffix(8))").font(.caption.monospaced())
-                            }
-                        }
-                    }
-                    if !issue.isEmpty {
-                        Label(issue, systemImage: "exclamationmark.circle").foregroundStyle(.red).font(.footnote)
-                        Text("在 Mac 上打开 Server 文件夹里的 CheckMac.command，可检查服务、局域网和 Codex 登录状态。")
-                            .font(.footnote).foregroundStyle(.secondary)
-                        Button("检查系统权限", systemImage: "gear") {
-                            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                        }
-                    }
-                    if !raw.isEmpty && value?.valid != true {
-                        Text("配对信息不完整。请扫描二维码，或在 Mac 重新打开 Pair.command 后粘贴。")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                } footer: {
-                    Text("也可在 Mac 打开 Pair.command 后粘贴。配对信息包含访问口令，请勿分享。请勿填写 API 密钥。")
-                }
-                Button(action: verify) {
-                    HStack {
-                        if working { ProgressView().controlSize(.small) }
-                        Text(working ? "正在验证…" : "验证并保存").font(.headline)
-                    }.frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.glassProminent).controlSize(.large).tint(Palette.ink)
-                .disabled(working || value?.valid != true || book.demo)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
-            }
-            .scrollContentBackground(.hidden).background(Palette.paper)
-            .scrollDismissesKeyboard(.interactively)
-            .animation(.snappy, value: value?.valid)
-            .navigationTitle("配对 Mac").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消", systemImage: "xmark") { dismiss() }.disabled(working)
-                }
-            }
-        }.interactiveDismissDisabled(working)
-        .fullScreenCover(isPresented: $scanning) {
-            PairScanner { pair in
-                if let data = try? JSONEncoder().encode(pair) {
-                    raw = String(decoding: data, as: UTF8.self)
-                    issue = ""
-                }
-            }
-        }
-        .task(id: discoveryID) {
-            do {
-                let names = try await Gateway.discover()
-                nearby = names.isEmpty ? "未发现广播，仍可粘贴配对信息" : "发现 \(names.count) 台 Mac"
-            } catch { nearby = error.localizedDescription }
-        }
-    }
-    private func verify() {
-        guard let value, value.valid else { issue = "配对格式有误，请重新复制。"; return }
-        working = true
-        Task {
-            defer { working = false }
-            do { try await book.pair(value); raw = ""; dismiss() }
-            catch { issue = Gateway.diagnostic(error) }
         }
     }
 }

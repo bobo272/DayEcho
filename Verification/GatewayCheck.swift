@@ -22,6 +22,12 @@ struct GatewayCheck {
     }
 
     static func check(_ pair: Pairing) async throws {
+        guard Gateway.diagnostic(LocalNetworkDenied()).contains("允许拾声访问本地网络"),
+              Gateway.diagnostic(URLError(.timedOut)).contains("Mac 没有响应"),
+              Gateway.diagnostic(URLError(.serverCertificateUntrusted)).contains("无法核验"),
+              Gateway.diagnostic(URLError(.networkConnectionLost)).contains("Wi-Fi")
+        else { throw Failed(stage: "连接提示不符合错误类型") }
+        print("通过 · 分辨权限拒绝、超时、证书和网络中断")
         let client = Gateway(pairing: pair)
         let health = try await client.health()
         guard health.mode == "mock", health.summary == "mock", health.audioEnabled == false

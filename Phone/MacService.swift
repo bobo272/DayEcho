@@ -55,31 +55,36 @@ extension JournalStore {
         let (events, updates) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         monitor.pathUpdateHandler = { _ in updates.yield(()) }
         monitor.start(queue: DispatchQueue(label: "DayEcho.path"))
-        let timer = Task {
-            while !Task.isCancelled {
-                // New paths arrive immediately. Poll slowly on an established connection.
-                do { try await Task.sleep(for: .seconds(health == nil ? 20 : 120)) }
-                catch { return }
-                updates.yield(())
-            }
-        }
+        var timer: Task<Void, Never>?
         defer {
-            timer.cancel()
+            timer?.cancel()
             monitor.cancel()
             updates.finish()
         }
-        var lastCheck = Date.distantPast
+        var lastCheck: ContinuousClock.Instant?
         for await _ in events {
             guard !Task.isCancelled, connected, !demo else { break }
-            if Date.now.timeIntervalSince(lastCheck) < 1 { continue }
+            timer?.cancel()
+            // Keep the last event in a quick Wi-Fi handoff, even if the last check just ran.
+            if let lastCheck {
+                do { try await Task.sleep(until: lastCheck.advanced(by: .seconds(1)), clock: .continuous) }
+                catch { break }
+            }
+            guard !Task.isCancelled, connected, !demo else { break }
             lastCheck = .now
             refreshSummaryQueue()
             let retry = health == nil || waitingForMac
-            guard (try? await verifiedMac()) != nil, !Task.isCancelled else { continue }
-            if waitingForMac { reconnect() }
-            let hadQueued = archive.queuedSummaries != nil
-            await resumeSummaries()
-            if retry && !hadQueued && autoJournal && !busy { await catchUp() }
+            if (try? await verifiedMac()) != nil, !Task.isCancelled {
+                if waitingForMac { reconnect() }
+                let hadQueued = archive.queuedSummaries != nil
+                await resumeSummaries()
+                if retry && !hadQueued && autoJournal && !busy { await catchUp() }
+            }
+            let delay = health == nil ? 20 : 120
+            timer = Task {
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                updates.yield(())
+            }
         }
     }
 }

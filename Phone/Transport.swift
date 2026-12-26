@@ -10,6 +10,10 @@ struct Notice: LocalizedError {
     var errorDescription: String? { message }
 }
 
+struct LocalNetworkDenied: LocalizedError {
+    var errorDescription: String? { "请在系统设置中允许拾声访问本地网络。" }
+}
+
 enum Connection {
     static let query: [String:Any] = [
         kSecClass as String: kSecClassGenericPassword,
@@ -104,7 +108,7 @@ private enum MacDiscovery {
             browser.stateUpdateHandler = { state in
                 switch state {
                 case .waiting(.dns(Int32(kDNSServiceErr_PolicyDenied))), .failed(.dns(Int32(kDNSServiceErr_PolicyDenied))):
-                    events.finish(throwing: Notice("请在系统设置中允许拾声访问本地网络。"))
+                    events.finish(throwing: LocalNetworkDenied())
                 case .failed:
                     events.finish(throwing: URLError(.cannotFindHost))
                 case .cancelled: events.finish()
@@ -145,6 +149,7 @@ struct Gateway {
     }
 
     static func diagnostic(_ error: Error) -> String {
+        if error is LocalNetworkDenied { return error.localizedDescription }
         if let notice = error as? Notice { return notice.message }
         guard let problem = error as? URLError else { return "服务没有返回有效的配对信息，请检查 Mac 服务版本。" }
         let hint: String
@@ -241,6 +246,7 @@ struct Gateway {
         try Task.checkCancellation()
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard 200..<300 ~= code else {
+            if code == 401 { throw Notice("配对口令无效。请在 Mac 上重新打开 ShowPairing.command 后扫码。") }
             let message = (try? JSONDecoder().decode(ErrorReply.self, from: data))?.error
             throw Notice(message ?? "服务请求失败（\(code)）。")
         }

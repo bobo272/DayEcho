@@ -30,7 +30,7 @@ struct PairScanner: View {
                 } else if mode == .invalid {
                     ContentUnavailableView("无法识别配对码", systemImage: "qrcode",
                                            description: Text("请使用拾声 Mac 服务生成的二维码。"))
-                    Button("重新扫描") { mode = .scanning }.buttonStyle(.glassProminent)
+                    Button("重新扫描") { mode = .scanning }.primaryAction()
                 } else if mode == .denied || mode == .unavailable {
                     ContentUnavailableView("无法使用相机", systemImage: "camera",
                         description: Text(mode == .denied
