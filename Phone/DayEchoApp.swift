@@ -24,7 +24,9 @@ struct DayEchoApp: App {
     var body: some Scene {
         WindowGroup {
             Root().environmentObject(store).tint(Palette.ink)
-                .task(id: phase == .active && store.connected && !store.demo) {
+                // A manual Wi-Fi address refresh keeps the paired flag true. Restart the
+                // foreground monitor so approved work need not wait for its old retry timer.
+                .task(id: phase == .active && store.connected && !store.demo ? store.routeRevision : nil) {
                     guard phase == .active, store.connected, !store.demo else { return }
                     await store.monitorMac()
                 }

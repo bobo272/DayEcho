@@ -750,18 +750,34 @@ final class JournalStore: ObservableObject {
         next.entries[date] = entry
         do { try commit(next) } catch { message = error.localizedDescription }
     }
-    func pair(_ p: Pairing) async throws {
-        guard !busy else { throw Notice("当前正在处理录音或日志，请稍后配对。") }
+    func pair(_ p: Pairing, action: PairingUpdate) async throws {
+        guard !busy, !demo else { throw Notice("请先退出示例，等当前任务完成后再配对。") }
+        let revision = routeRevision
+        if action == .refresh && !p.matchesService(service) {
+            throw Notice("配对信息已变化，请重新核对 Mac。")
+        }
         let (verified, status) = try await Gateway(pairing: p).resolve()
         try Task.checkCancellation()
-        guard !demo, !busy else { throw Notice("请先退出示例，等当前任务完成后再配对。") }
-        guard ["live","mock"].contains(status.mode) else { throw Notice("服务模式无效。") }
+        guard revision == routeRevision, !demo, !busy else {
+            throw Notice("当前连接或工作状态已改变，请重新核对 Mac。")
+        }
+        guard action.accepts(verified, replacing: service, health: status, text: cloudText,
+                             summary: approvedSummary, audio: uploading) else {
+            throw Notice(action == .refresh
+                ? "Mac 身份或处理方式已改变，未更新地址。请核对 Mac 的服务设置，或选择重新配对。"
+                : "服务或配对状态已改变，请重新核对 Mac。")
+        }
         try Connection.save(verified)
         resetRoute()
-        uploading = false; cloudText = false
-        service = verified; health = status
+        if action != .refresh {
+            uploading = false
+            cloudText = false
+        }
+        service = verified
+        health = status
         lastMacContact = .now
     }
+
     func forget() {
         do {
             try Connection.clear()
