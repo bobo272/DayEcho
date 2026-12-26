@@ -81,6 +81,15 @@ On Apple Watch, DayEcho splits long recordings into files of up to about five mi
 
 [All parts](Screenshots/LessonParts.png) · [Resume a part](Screenshots/LessonResume.png) · Sample data.
 
+### Find a sentence in a long recording
+
+Open a linked recording, tap **连续片段 → 全文** and enter a phrase or the clock time of the recording, such as `09:12`. Tap the play icon beside a passage to hear it. If timestamps are unavailable or you have edited the transcript, playback starts at the beginning of that part. Search can follow a word across two neighboring passages. It stops at a missing transcript.
+
+- Clear the search to export text. The button shows the number of included, transcribed parts. The exported text retains part numbers and recording times. It contains no audio, favorites, bookmarks or playback positions.
+- Excluded text is searchable on this phone and labeled **不导出**. Open the reader again to include parts that arrived while you were reading. Review the text before sharing.
+
+[Read the transcript](Screenshots/ClassTranscript.png) · [Find a phrase](Screenshots/ClassFind.png) · Fictional astronomy class.
+
 ### Mark a passage during class
 
 Tap the orange bookmark on the Watch while audio is being saved. The Watch marks the most recent audio in that clip. A tap during silence in speech mode leaves the microphone mode and the saved audio unchanged. If no audio is being saved yet, wait until you see **正在保存人声**.
