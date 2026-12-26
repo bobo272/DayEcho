@@ -128,7 +128,7 @@ private struct ClipRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 13) {
             if !typeSize.isAccessibilitySize {
-                Image(systemName: note ? "pencil.line" : clip.origin == "文件导入" ? "doc.waveform" : "waveform")
+                Image(systemName: note ? "pencil.line" : clip.origin == "文件导入" ? "square.and.arrow.down" : "waveform")
                     .font(.system(size: 17,weight: .semibold))
                     .foregroundStyle(note ? Color.orange : Palette.ink)
                     .frame(width: 36, height: 36)

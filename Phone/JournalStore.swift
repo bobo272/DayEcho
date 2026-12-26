@@ -37,19 +37,18 @@ final class JournalStore: ObservableObject {
         get { UserDefaults.standard.string(forKey: "summaryRoute") ?? "codex" }
         set { UserDefaults.standard.set(newValue, forKey: "summaryRoute") }
     }
+    // A later opt-in cannot revive work that was in flight before a revocation.
+    private var audioRevision = UUID()
+    private var uncommittedRevocation = false
     @Published var uploading: Bool = UserDefaults.standard.bool(forKey: "audio") {
         didSet {
-            UserDefaults.standard.set(uploading, forKey: "audio")
+            UserDefaults.standard.set(uploading && ready && !uncommittedRevocation, forKey: "audio")
             if !uploading && ready {
+                audioRevision = UUID()
                 waitingForMac = false
                 lastFailure = nil
-                // A user can withdraw approval between any two queued uploads.
-                var value = archive
-                for index in value.clips.indices where !value.clips[index].ready {
-                    value.clips[index].cloudAllowed = false
-                    value.clips[index].pendingNetwork = nil
-                }
-                do { try commit(value); enqueue() } catch { message = error.localizedDescription }
+                revokeAudioUploads()
+                enqueue()
             }
         }
     }
@@ -91,7 +90,7 @@ final class JournalStore: ObservableObject {
         } catch {
             message = "无法读取本机资料。请检查空间并重新打开，旧文件不会被覆盖。"
         }
-        inbox.received = { [weak self] in self?.ingest() }
+        inbox.received = { [weak self] in Task { await self?.ingest() } }
         inbox.sessionInfo = { [weak self] record in
             guard let self else { return }
             var next = archive
@@ -106,6 +105,7 @@ final class JournalStore: ObservableObject {
         if ProcessInfo.processInfo.arguments.contains("-settings") { tab = 2 }
         #endif
         if ready {
+            if !uploading { revokeAudioUploads() }
             let removed = archive.deleted.union(archive.clips.lazy.filter { !$0.hasAudio && $0.duration > 0 }.map(\.id))
             do { try AudioCopies.remove(removed, root: Files.root, incoming: Files.incoming) }
             catch { message = "有已删除的录音副本未能清理，请重新打开应用。" }
@@ -115,7 +115,25 @@ final class JournalStore: ObservableObject {
             } catch { message = "上次的草稿无法读取，暂时停用自动存稿。原文件已保留。" }
             refreshSummaryQueue()
             inbox.activate()
-            ingest()
+            Task { await self.ingest() }
+        }
+    }
+
+    private func revokeAudioUploads() {
+        var value = archive
+        var changed = false
+        for i in value.clips.indices where value.clips[i].cloudAllowed == true || value.clips[i].pendingNetwork == true {
+            value.clips[i].cloudAllowed = false
+            value.clips[i].pendingNetwork = nil
+            changed = true
+        }
+        guard changed else { return }
+        do { try commit(value) }
+        catch {
+            // Even if storage is full, continue to enforce revocation in memory.
+            uncommittedRevocation = true
+            archive = value
+            message = "已停用录音上传，未能保存队列变更。请检查存储空间。"
         }
     }
 
@@ -125,63 +143,112 @@ final class JournalStore: ObservableObject {
         if next.queuedSummaries != nil { next.pruneSummaries(consent: summaryConsentID) }
         try Files.save(next)
         archive = next
+        if uncommittedRevocation {
+            uncommittedRevocation = false
+            UserDefaults.standard.set(uploading, forKey: "audio")
+        }
     }
 
-    func ingest() {
-        guard ready, let files = try? Files.fm.contentsOfDirectory(at: Files.incoming, includingPropertiesForKeys: nil) else { return }
-        for index in files where index.pathExtension == "json" {
-            let part = index.deletingPathExtension().appendingPathExtension("m4a")
+    private var intake: Task<Void, Never>?
+    private var rescan = false
+
+    /// A receipt is safe only after both the recording and the journal are durable.
+    func ingest() async {
+        guard ready else { return }
+        if let intake {
+            rescan = true
+            await intake.value
+            return
+        }
+        let task = Task { @MainActor in
+            defer { intake = nil; enqueue() }
+            repeat {
+                rescan = false
+                guard let files = try? Files.fm.contentsOfDirectory(at: Files.incoming,
+                                                                    includingPropertiesForKeys: nil) else { return }
+                let indexes = files.filter { $0.pathExtension == "json" }
+                for start in stride(from: 0, to: indexes.count, by: 16) {
+                    guard await ingestBatch(indexes[start...].prefix(16)) else { return }
+                    await Task.yield()
+                }
+            } while rescan
+        }
+        intake = task
+        await task.value
+    }
+
+    private func ingestBatch(_ indexes: ArraySlice<URL>) async -> Bool {
+        let snapshot = archive, root = Files.root, consent = uploading ? audioRevision : nil
+        let checked = await Task.detached(priority: .userInitiated) {
+            indexes.map { index in Result { try AudioCopies.inspect(index, root: root, archive: snapshot) } }
+        }.value
+        var next = archive
+        var receipts = [String: [URL]]()
+        for value in checked {
             do {
-                var clip = try JSONDecoder().decode(Clip.self, from: Data(contentsOf: index))
-                guard UUID(uuidString: clip.id) != nil else { continue }
-                let previous = archive.clips.first { $0.id == clip.id }
-                let destination = Files.audio(clip.id)
-                if archive.deleted.contains(clip.id) || previous?.hasAudio == false {
-                    try AudioCopies.removeIfPresent(part)
+                guard let file = try value.get() else { continue }
+                var clip = file.row
+                let previous = next.clips.first { $0.id == clip.id }
+                // Deletions and disabled uploads during inspection take precedence.
+                if next.deleted.contains(clip.id) || previous?.hasAudio == false {
+                    try AudioCopies.removeIfPresent(file.part)
                 } else {
-                    let duration = previous?.duration ?? clip.duration
-                    if previous == nil || !AudioCopies.playable(destination, duration: duration) {
-                        guard AudioCopies.playable(part, duration: duration) else { continue }
-                        try Files.safeCopy(part, to: destination)
-                        guard AudioCopies.playable(destination, duration: duration) else { continue }
+                    if file.copyNeeded {
+                        let destination = Files.audio(clip.id)
+                        try Files.safeCopy(file.part, to: destination)
+                        guard Files.fm.contentsEqual(atPath: file.part.path, andPath: destination.path) else { continue }
                     }
                     if previous == nil {
-                        var next = archive
-                        clip.cloudAllowed = uploading
+                        clip.cloudAllowed = uploading && consent == audioRevision
                         next.clips.append(clip)
-                        try commit(next)
                     }
                 }
-                if inbox.acknowledge(clip.id) {
-                    try AudioCopies.removeIfPresent(part)
-                    try AudioCopies.removeIfPresent(index)
-                }
+                receipts[clip.id, default: []].append(file.index)
             } catch { message = "有录音未能接收，原件仍保留在手表上。" }
         }
-        enqueue()
+        if next.clips.count != archive.clips.count {
+            do { try commit(next) }
+            catch {
+                message = "未能保存本批录音，原件仍保留在手表上。请检查储存空间。"
+                return false
+            }
+        }
+        for (id, files) in receipts where inbox.acknowledge(id) {
+            for index in files {
+                do {
+                    try AudioCopies.removeIfPresent(index.deletingPathExtension().appendingPathExtension("m4a"))
+                    try AudioCopies.removeIfPresent(index)
+                } catch { message = "录音已保存，临时副本将在下次接收时清理。" }
+            }
+        }
+        return true
     }
 
-    func importAudio(_ url: URL) {
-        let granted = url.startAccessingSecurityScopedResource()
-        defer { if granted { url.stopAccessingSecurityScopedResource() } }
+    func importAudio(_ file: AudioImport, at start: Date, cloud: Bool) async throws {
+        let route = routeRevision, consent = audioRevision
+        func allowed() -> Bool {
+            ready && !demo && (!cloud || (uploading && file.supportsCloud &&
+                                          route == routeRevision && consent == audioRevision))
+        }
+        guard allowed() else { throw AudioImport.Failure.cloudUnavailable }
+        let row = Clip(id: UUID().uuidString, start: start, duration: file.duration, origin: "文件导入",
+                       cloudAllowed: cloud, localOnly: !cloud)
+        let destination = Files.audio(row.id)
+        try Task.checkCancellation()
+        let copy = Task.detached(priority: .userInitiated) { try file.copy(to: destination) }
+        try await withTaskCancellationHandler { try await copy.value } onCancel: { copy.cancel() }
         do {
-            guard url.pathExtension.lowercased() == "m4a" else { throw Notice("请选择 M4A 录音。") }
-            let info = try AVAudioFile(forReading: url)
-            let duration = Double(info.length) / info.processingFormat.sampleRate
-            guard duration.isFinite && duration > 0 else { throw Notice("无法读取录音时长。") }
-            let clip = Clip(id: UUID().uuidString, start: .now, duration: duration, origin: "文件导入", cloudAllowed: uploading)
-            let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-            if uploading && (duration > 900 || bytes > 24_000_000) {
-                throw Notice("云端单段上限为 15 分钟和 24 MB，请先拆分或关闭云端转写。")
-            }
-            let dest = Files.audio(clip.id)
-            try Files.safeCopy(url, to: dest)
+            try Task.checkCancellation()
+            guard allowed() else { throw AudioImport.Failure.cloudUnavailable }
             var next = archive
-            next.clips.append(clip)
-            do { try commit(next) } catch { try? Files.fm.removeItem(at: dest); throw error }
-            day = clip.start
+            next.clips.append(row)
+            try commit(next)
+            day = start
             enqueue()
-        } catch { message = error.localizedDescription }
+        } catch {
+            try? AudioCopies.removeIfPresent(destination)
+            throw error
+        }
     }
 
     func saveDraft(_ value: NoteDraft) throws {
@@ -222,6 +289,15 @@ final class JournalStore: ObservableObject {
         }
     }
 
+    func rememberPlayback(_ id: String, at position: Double) {
+        guard !demo, let index = archive.clips.firstIndex(where: { $0.id == id && $0.hasAudio }) else { return }
+        let seconds = archive.clips[index].checkpoint(position)
+        guard seconds != archive.clips[index].resumeSeconds else { return }
+        var next = archive
+        next.clips[index].resumeSeconds = seconds
+        do { try commit(next) } catch { message = "未能保存播放位置，请检查储存空间。" }
+    }
+
     func toggleFavorite(_ id: String) {
         guard !demo, let index = archive.clips.firstIndex(where: { $0.id == id }) else { return }
         var next = archive
@@ -235,6 +311,7 @@ final class JournalStore: ObservableObject {
         if audioOnly {
             guard clip.ready, let i = next.clips.firstIndex(where: { $0.id == clip.id }) else { return }
             next.clips[i].hasAudio = false
+            next.clips[i].resumeSeconds = nil
         } else { next.remove(clip.id) }
         do {
             try commit(next)
@@ -247,7 +324,7 @@ final class JournalStore: ObservableObject {
         for i in next.clips.indices where (id == nil && next.clips[i].problem != nil) || id == next.clips[i].id {
             next.clips[i].problem = nil
             next.clips[i].pendingNetwork = nil
-            next.clips[i].cloudAllowed = uploading
+            next.clips[i].cloudAllowed = uploading && next.clips[i].canRetryOnline
         }
         do { try commit(next); enqueue() } catch { message = error.localizedDescription }
     }
@@ -272,10 +349,12 @@ final class JournalStore: ObservableObject {
                   let clip = archive.nextTranscription(uploading: uploading, waitingForMac: waitingForMac) {
                 activeID = clip.id
                 let file = Files.audio(clip.id)
+                let online = clip.canUpload(enabled: uploading)
+                let consent = audioRevision
                 var result = clip
                 do {
                     result.pendingNetwork = nil
-                    if clip.canUpload(enabled: uploading) {
+                    if online {
                         guard let service else { throw Notice("请先配对 Mac，或切回本地转写。") }
                         let mode: Gateway.Health
                         let endpoint: Pairing
@@ -283,7 +362,7 @@ final class JournalStore: ObservableObject {
                         catch let issue as URLError where [.notConnectedToInternet,.timedOut,.cannotConnectToHost,
                             .cannotFindHost,.networkConnectionLost,.dnsLookupFailed].contains(issue.code) {
                             guard !Task.isCancelled else { break }
-                            guard uploading else { continue }
+                            guard uploading, consent == audioRevision else { continue }
                             lastFailure = .now
                             waitingForMac = true
                             var deferred = archive
@@ -295,11 +374,15 @@ final class JournalStore: ObservableObject {
                             continue
                         }
                         try Task.checkCancellation()
-                        guard uploading, archive.clips.contains(where: {
+                        guard uploading, consent == audioRevision, archive.clips.contains(where: {
                             $0.id == clip.id && $0.canUpload(enabled: true)
                         }) else { continue }
                         guard mode.mode == "live", mode.audioEnabled == true, !demo, self.service?.token == service.token else {
                             throw Notice("未开启正式转写服务，录音留在手机。")
+                        }
+                        let bytes = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                        guard Clip.fitsUpload(duration: clip.duration, bytes: bytes) else {
+                            throw Notice("录音超出云端上限，请改用本机转写。")
                         }
                         result.text = try await Gateway(pairing: endpoint).transcribe(Data(contentsOf: file), id: clip.id)
                     } else {
@@ -309,6 +392,7 @@ final class JournalStore: ObservableObject {
                     if Task.isCancelled { break }
                     result.problem = error.localizedDescription
                 }
+                guard !online || consent == audioRevision else { continue }
                 var next = archive
                 guard next.applyTranscript(result, original: clip) else { continue }
                 do { try commit(next) } catch { message = "未能保存转写，请检查存储空间。"; break }
@@ -458,6 +542,8 @@ final class JournalStore: ObservableObject {
         do { try scheduler.submit(job) } catch { watch = "定时任务受限，打开 App 后补做" }
     }
     func catchUp() async {
+        await ingest()
+        guard !Task.isCancelled else { return }
         enqueue()
         await processing?.value
         guard autoJournal && cloudText && !demo && !Task.isCancelled else { return }

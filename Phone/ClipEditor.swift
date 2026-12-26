@@ -14,6 +14,7 @@ struct ClipEditor: View {
     @State private var draftFailed = false
     @State private var player: AVAudioPlayer?
     @State private var position = 0.0
+    @State private var resumed = false
     @State private var playing = false
     @State private var seeking = false
     @AppStorage("playbackRate") private var speed = 1.0
@@ -108,6 +109,10 @@ struct ClipEditor: View {
                 date = note.date
             } else {
                 text = current?.text ?? ""
+                if let seconds = current?.resumeAt {
+                    position = Double(seconds)
+                    resumed = true
+                }
                 date = Calendar.current.isDateInToday(book.day) ? .now : book.day
             }
             initialized = true
@@ -120,6 +125,7 @@ struct ClipEditor: View {
         }
         .onChange(of: phase) { _, next in
             if next != .active, let draft, !draft.isEmpty { persistDraft(draft) }
+            if next == .background { finishListening() }
         }
         .task {
             guard clip == nil, !book.demo else { return }
@@ -128,12 +134,19 @@ struct ClipEditor: View {
             editing = true
         }
         .onChange(of: current?.text) { old, updated in if text == old { text = updated ?? "" } }
-        .onReceive(Timer.publish(every: 0.3, on: .main, in: .common).autoconnect()) { _ in
-            guard let player, playing, !seeking else { return }
-            position = player.currentTime
-            if !player.isPlaying { stop(); position = 0 }
+        .task(id: playing) {
+            while playing, !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+                guard let player, playing, !Task.isCancelled else { return }
+                if seeking { continue }
+                position = player.currentTime
+                if !player.isPlaying {
+                    if position >= player.duration - 0.5 { position = 0 }
+                    finishListening()
+                }
+            }
         }
-        .onDisappear { stop() }
+        .onDisappear { finishListening() }
     }
 
     private func metadata(_ row: Clip) -> some View {
@@ -171,6 +184,7 @@ struct ClipEditor: View {
                 VStack(spacing: 2) {
                     Slider(value: $position, in: 0...max(row.duration, 0.01)) { dragging in
                         seeking = dragging
+                        if dragging { resumed = false }
                         if !dragging { player?.currentTime = position }
                     }
                     .accessibilityLabel("录音进度")
@@ -202,6 +216,16 @@ struct ClipEditor: View {
             }
             .buttonStyle(.glass).controlSize(.large)
             .onChange(of: speed) { _, rate in player?.rate = Float(rate) }
+            if resumed, !playing {
+                HStack {
+                    Text("上次听到 \(timecode(position))").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("回到开头") {
+                        seek(by: -position, in: row)
+                        book.rememberPlayback(row.id, at: 0)
+                    }
+                }.font(.subheadline)
+            }
             if let issue = row.problem {
                 Label(issue, systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote).foregroundStyle(.orange)
@@ -215,8 +239,10 @@ struct ClipEditor: View {
                 } else {
                     Button("重试转写", systemImage: "arrow.clockwise") { book.retry(row.id) }
                         .disabled(book.activeID != nil || book.demo)
-                    if book.uploading {
+                    if book.uploading && row.canRetryOnline {
                         Text("重试将把这段录音发给 OpenAI 转写。").font(.footnote).foregroundStyle(.secondary)
+                    } else if row.localOnly == true {
+                        Text("这份录音仅在 iPhone 上转写。").font(.footnote).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -311,7 +337,14 @@ struct ClipEditor: View {
         catch { self.error = "保存失败，草稿仍在。\(error.localizedDescription)" }
     }
 
+    private func finishListening() {
+        if playing, !seeking, let player, player.isPlaying { position = player.currentTime }
+        stop()
+        if let row = current, row.hasAudio { book.rememberPlayback(row.id, at: position) }
+    }
+
     private func seek(by interval: TimeInterval, in row: Clip) {
+        resumed = false
         position = min(row.duration, max(0, position + interval))
         player?.currentTime = position
     }
@@ -321,10 +354,12 @@ struct ClipEditor: View {
             player?.pause()
             position = player?.currentTime ?? position
             playing = false
+            book.rememberPlayback(row.id, at: position)
             return
         }
         do {
             if player == nil { player = try AVAudioPlayer(contentsOf: Files.audio(row.id)) }
+            resumed = false
             if position >= row.duration { position = 0 }
             player?.enableRate = true
             player?.rate = Float(rates.contains(speed) ? speed : 1)

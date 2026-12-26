@@ -1,0 +1,135 @@
+import SwiftUI
+
+struct AudioSelection: Identifiable {
+    let id = UUID()
+    let source: URL
+    let day: Date
+}
+
+struct ImportReview: View {
+    @EnvironmentObject private var book: JournalStore
+    @Environment(\.dismiss) private var dismiss
+    let selection: AudioSelection
+    @State private var item: AudioImport?
+    @State private var date: Date
+    @State private var cloud = false
+    @State private var error = ""
+    @State private var copying: Task<Void, Never>?
+
+    init(selection: AudioSelection) {
+        self.selection = selection
+        _date = State(initialValue: Calendar.current.isDateInToday(selection.day) ? .now : selection.day)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let item {
+                    Form {
+                        Section {
+                            Label {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(item.source.lastPathComponent).lineLimit(2).truncationMode(.middle)
+                                    Text("\(Clock.duration(item.duration)) · \(item.bytes.formatted(.byteCount(style: .file)))")
+                                        .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                                }
+                            } icon: {
+                                Image(systemName: "waveform").foregroundStyle(Palette.ink)
+                            }.padding(.vertical, 5)
+                            DatePicker("记录时间", selection: $date)
+                            if let modified = item.modified {
+                                Button("采用文件修改时间") { date = modified }
+                                    .accessibilityHint(Clock.format(modified, "yyyy年M月d日 HH:mm"))
+                            }
+                        } footer: {
+                            Text("将保存到 \(Clock.format(date, "yyyy年M月d日")) 的时间线。原文件保持不变。")
+                        }
+
+                        Section {
+                            if book.uploading && item.supportsCloud {
+                                Picker("转写方式", selection: $cloud) {
+                                    Text("仅在 iPhone 上").tag(false)
+                                    Text("OpenAI API").tag(true)
+                                }
+                            } else {
+                                Label("在 iPhone 上转写", systemImage: "iphone")
+                            }
+                        } footer: {
+                            if cloud && book.uploading && item.supportsCloud {
+                                Text("这份录音会经 Mac 发给 OpenAI，使用单独计费的 API。请确认已获相关人员许可。")
+                            } else if !item.supportsCloud {
+                                Text("云端仅支持 15 分钟且 24 MB 以内的 AAC 录音。这份录音仅在本机转写，重试时也不会上传音频。")
+                            } else {
+                                Text("录音仅在本机转写，重试时也不会上传音频。文字汇总遵循设置中的授权。")
+                            }
+                        }
+                        if !error.isEmpty {
+                            Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red)
+                        }
+                        if copying != nil {
+                            HStack(spacing: 10) {
+                                ProgressView()
+                                Text("正在导入录音…").foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .disabled(copying != nil)
+                    .scrollContentBackground(.hidden)
+                } else if error.isEmpty {
+                    ProgressView("正在读取录音…")
+                } else {
+                    ContentUnavailableView("无法导入", systemImage: "waveform.badge.exclamationmark", description: Text(error))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Palette.paper)
+            .navigationTitle("导入录音")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消", systemImage: "xmark") {
+                        if let copying { copying.cancel() }
+                        else { dismiss() }
+                    }.accessibilityIdentifier("importCancel")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("导入", action: save)
+                        .buttonStyle(.glassProminent).tint(Palette.ink)
+                        .disabled(item == nil || copying != nil || book.demo)
+                        .accessibilityIdentifier("importConfirm")
+                }
+            }
+        }
+        .interactiveDismissDisabled(copying != nil)
+        .onDisappear { copying?.cancel() }
+        .onChange(of: book.uploading) { _, _ in cloud = false }
+        .task {
+            let file = selection.source
+            do {
+                let metadata = try await Task.detached(priority: .userInitiated) { try AudioImport.inspect(file) }.value
+                if !Task.isCancelled { item = metadata }
+            } catch {
+                self.error = "请选择完整的 M4A 文件。如果录音在 iCloud 云盘，请先确认文件已下载。"
+            }
+        }
+    }
+
+    private func save() {
+        guard let item, copying == nil else { return }
+        error = ""
+        let start = date, useCloud = cloud
+        copying = Task { @MainActor in
+            defer { copying = nil }
+            do {
+                try await book.importAudio(item, at: start, cloud: useCloud)
+                dismiss()
+            } catch is CancellationError {
+                dismiss()
+            } catch let issue as AudioImport.Failure {
+                error = issue.localizedDescription
+            } catch {
+                self.error = AudioImport.Failure.noCopy.localizedDescription
+            }
+        }
+    }
+}

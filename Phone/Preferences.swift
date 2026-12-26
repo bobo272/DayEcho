@@ -31,6 +31,13 @@ struct Preferences: View {
                     LabeledContent { Text("\(book.archive.clips.count) 条").monospacedDigit() } label: {
                         setting("本机记录", "archivebox.fill", .orange)
                     }
+                    if !book.demo {
+                        NavigationLink {
+                            RecordingHistory()
+                        } label: {
+                            setting("录音与耗电", "battery.75percent", .green)
+                        }
+                    }
                     Button {
                         book.demo = true
                         book.tab = 0
@@ -74,13 +81,19 @@ struct Preferences: View {
                         }
                     }
                 }
-                let failed = book.archive.clips.filter { $0.problem != nil }.count
+                let failures = book.archive.clips.filter { $0.problem != nil }
+                let failed = failures.count
+                let online = book.uploading ? failures.filter(\.canRetryOnline).count : 0
                 if failed > 0 {
                     Section {
                         Button("重试 \(failed) 条失败录音", systemImage: "arrow.clockwise") {
                             book.retry()
                         }.disabled(book.busy || book.demo)
-                    } footer: { Text(book.uploading ? "重试会将失败片段提交到 OpenAI。" : "将在 iPhone 本地重试。") }
+                    } footer: {
+                        if online == 0 { Text("将在 iPhone 本地重试。") }
+                        else if online == failed { Text("重试会将这 \(online) 条失败录音提交到 OpenAI。") }
+                        else { Text("其中 \(online) 条录音将提交到 OpenAI，其余 \(failed - online) 条仅在 iPhone 上重试。") }
+                    }
                 }
                 Section {
                     Label {

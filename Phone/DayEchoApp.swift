@@ -34,7 +34,6 @@ struct DayEchoApp: App {
                 .onChange(of: phase, initial: true) { _, status in
                     if status == .active {
                         store.checkDay()
-                        store.ingest()
                         Task { await store.catchUp() }
                     } else if status == .background { store.schedule() }
                 }
@@ -49,6 +48,7 @@ struct Root: View {
     @State private var detail: Clip?
     @State private var adding = false
     @State private var files = false
+    @State private var selection: AudioSelection?
     @State private var picker = false
     @State private var results = false
     @State private var draftDay = Date()
@@ -70,28 +70,13 @@ struct Root: View {
         }
         .sheet(isPresented: $adding) { ClipEditor(clip: nil) }
         .sheet(isPresented: $results) { RecordSearch() }
-        .sheet(isPresented: $picker) {
-            NavigationStack {
-                DatePicker("选择日期", selection: $draftDay, displayedComponents: .date)
-                    .datePickerStyle(.graphical).padding(.horizontal).frame(maxHeight: .infinity, alignment: .top)
-                    .environment(\.locale, Locale(identifier: "zh_CN"))
-                    .navigationTitle("选择日期").navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("取消", systemImage: "xmark") { picker = false }
-                        }
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("完成", systemImage: "checkmark") { book.day = draftDay; picker = false }
-                        }
-                    }
-            }
-            .presentationDetents([.height(470), .large])
-            .presentationBackground(.regularMaterial)
-            .presentationDragIndicator(.visible)
-        }
+        .sheet(isPresented: $picker) { DayBrowser(day: $draftDay) }
         .fileImporter(isPresented: $files, allowedContentTypes: [.mpeg4Audio]) {
-            do { book.importAudio(try $0.get()) } catch { book.message = error.localizedDescription }
+            do { selection = AudioSelection(source: try $0.get(), day: book.day) }
+            catch where (error as NSError).code == NSUserCancelledError { }
+            catch { book.message = "无法打开文件，请重新选择一份 M4A 录音。" }
         }
+        .sheet(item: $selection) { ImportReview(selection: $0) }
         .alert("拾声", isPresented: Binding(get: {book.message != nil}, set: { if !$0 {book.message = nil} })) {
             Button("好") { book.message = nil }
         } message: { Text(book.message ?? "") }
