@@ -219,11 +219,13 @@ If your paired Mac is offline and you have enabled Codex summaries, choose **连
 
 DayEcho orders suggested events by start time and keeps non-overlapping slots within the next day. It cannot check your existing appointments. Review each time in the system calendar editor before saving.
 
+Open a [queued day](Screenshots/Reconnect.png) and choose **重连并继续** to check again now. Reconnecting continues only previously approved work. If a connection check fails, pending uploads stay on the phone as a batch and local transcription can continue. A request interrupted after submission is never silently repeated.
+
 ### Connection problems
 
 Run [CheckMac.command](Server/CheckMac.command) on your Mac for a read-only check of the login service, network, HTTPS pairing, Bonjour and Codex sign-in. It never calls a model. A successful local check cannot verify the iPhone’s network permission.
 
-- **Pairing fails.** Check Local Network access for DayEcho on the iPhone, the Mac firewall prompt, and whether the network allows devices to communicate. Use **重新查找** (Search Again) during setup or **检查连接** (Check Connection) after pairing.
+- **Pairing fails.** Check Local Network access for DayEcho on the iPhone, the Mac firewall prompt, and whether the network allows devices to communicate. During setup, tap **重新查找**. Once paired, use **立即重连** (Reconnect Now) when offline or **检查连接** (Check Connection) when connected. **上次连通** shows the last successful check during this session. If iOS reports that access is blocked, tap **打开系统设置** to review Local Network access.
 - **Wi-Fi changed.** Open DayEcho on the new network. Plan A updates the Mac's address. The iPhone uses Bonjour to find it and verifies the full certificate fingerprint. If multicast is blocked but direct connections work, choose **更新配对** (Update Pairing) and scan or paste the latest details.
 - **Cloud controls are unavailable.** Exit the demo and check for a live connection to Plan A. Pair again if you change Macs, replace the certificate, or reset the token. Review your sharing settings after pairing again or switching summary providers. Plan A disables audio uploads.
 
