@@ -6,17 +6,18 @@ struct Preferences: View {
     @State private var working: Operation?
     @State private var completed: Operation?
     @State private var pairing = false
+    @State private var editingSchedule = false
     @State private var issue: (operation: Operation, message: String)?
     @State private var request: Permission?
     @State private var proposedSummary: String?
     enum Permission: String, Identifiable {
-        case audio = "允许上传录音？", text = "允许发送文字？", evening = "开启每晚自动汇总？", forget = "解除配对？"
+        case audio = "允许上传录音？", text = "允许发送文字？", evening = "开启每日自动汇总？", forget = "解除配对？"
         var id: String { rawValue }
         var info: String {
             switch self {
             case .audio: "本次开启后开始录制并收到的手表片段，以及你主动重试的片段，将经 Mac 发给 OpenAI 转写。之前积压的录音不会自动上传。使用 API 额度，额度不足可能使用付费余额。请确认已获相关人员许可。"
             case .text: "生成日志时，纳入整理范围的文字将经配对的 Mac 发给 OpenAI。由 Mac 所选的 Codex 或 API 计费。请确认有权分享这些文字。"
-            case .evening: "每天 21:30 后尝试发送整理范围内的文字。设备休眠或离线时，系统会延后执行。再次打开可补做最近三个未完成的日期，包括历史记录。每个日期每天最多自动汇总一次，可随时手动重试。"
+            case .evening: "每天按设置尝试汇总，设备休眠或离线时可能延后。"
             case .forget: "会移除手机上的配对信息并关闭上传。已保存的本机记录不受影响。"
             }
         }
@@ -115,6 +116,9 @@ struct Preferences: View {
         }
         .task { await book.refreshModel() }
         .sheet(isPresented: $pairing) { PairPanel() }
+        .sheet(isPresented: $editingSchedule) {
+            DigestScheduleEditor(value: book.digestSchedule) { book.updateSchedule($0) }
+        }
         .alert(item: $request) { item in
             let confirm: Alert.Button = item == .forget
                 ? .destructive(Text("解除配对")) { book.forget(); resetFeedback() }
@@ -138,11 +142,18 @@ struct Preferences: View {
                 ? (proposedSummary == "codex"
                    ? "生成日志时，只将整理范围内的文字经 Mac 发给 OpenAI，使用 Codex 订阅额度。额度不足时停止，不会自动改用付费 API。"
                    : "生成日志时，整理范围内的文字会经 Mac 发给 OpenAI，使用单独计费的 API 额度。")
-                : item.info
+                : item == .evening ? eveningConsent : item.info
             return Alert(title: Text(item.rawValue), message: Text(info),
                          primaryButton: confirm, secondaryButton: .cancel(Text("取消")))
         }
     }
+    private var eveningConsent: String {
+        let schedule = book.digestSchedule
+        let provider = book.approvedSummary == "codex" ? "Codex 订阅额度" : "单独计费的 API 额度"
+        let scope = schedule.scope == .today ? "只整理当天，跨过午夜不补做。" : "可补做最近三个已到汇总时间的日期，包括之前的记录。"
+        return "每天 \(schedule.time) 后，将纳入整理的文字经 Mac 发给 OpenAI，使用\(provider)。\(scope)每个日期每天最多自动尝试一次。设备休眠或离线时可能延后。"
+    }
+
     private var serviceSection: some View {
         Section {
             if let service = book.service {
@@ -214,10 +225,21 @@ struct Preferences: View {
                 Text("通过 Mac 使用 Codex 订阅。额度不足时暂停，不会切换到付费 API。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
+            if book.cloudText {
+                Button { editingSchedule = true } label: {
+                    LabeledContent {
+                        Text("\(book.digestSchedule.time) · \(book.digestSchedule.scope.title)").monospacedDigit()
+                    } label: { setting("汇总时间", "clock", .indigo) }
+                }
+                .accessibilityIdentifier("editSchedule")
+            }
             Toggle(isOn: gate(.evening, $book.autoJournal)) {
-                setting("每晚自动汇总", "moon.fill", .indigo)
+                setting("每日自动汇总", "moon.fill", .indigo)
             }.disabled(!book.cloudText)
                 .accessibilityIdentifier("allowEvening")
+            if book.autoJournal, let issue = book.scheduleIssue {
+                Text(issue).font(.footnote).foregroundStyle(.secondary)
+            }
             Toggle(isOn: gate(.audio, $book.uploading)) {
                 setting("使用 OpenAI 转写", "mic.fill", .red)
             }.disabled(!book.uploading && (book.health?.audioEnabled != true || book.busy))
@@ -236,7 +258,7 @@ struct Preferences: View {
                 if book.health?.audioEnabled == false {
                     Text("当前只接收文字。录音在 iPhone 上转写，OpenAI 音频转写需单独配置 API。")
                 }
-                if !book.cloudText { Text("打开文字整理后可选每晚自动汇总。") }
+                if !book.cloudText { Text("打开文字整理后可设置每天的汇总时间。") }
                 Text("分享前请获得参与者许可。关闭开关仅影响后续请求。")
             }
         }

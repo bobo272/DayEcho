@@ -149,7 +149,7 @@ struct PairPanel: View {
             Label("已连接 Mac", systemImage: "checkmark.circle")
         } description: {
             if codex {
-                Text("允许后，手动整理时会把所选文字经 Mac 发给 OpenAI，使用 Codex 订阅额度。录音上传和每晚自动汇总保持关闭。")
+                Text("允许后，手动整理时会把所选文字经 Mac 发给 OpenAI，使用 Codex 订阅额度。录音上传和每日自动汇总保持关闭。")
             } else {
                 Text("已保存配对信息。你可以在设置中检查服务状态和文字授权。")
             }

@@ -88,7 +88,7 @@ struct SummaryScope: View {
                 Button("允许参与整理") { change(true, proposed) }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("开启文字整理后，选中的文字可在手动整理或已授权的每晚汇总时发送。")
+                Text("开启文字整理后，选中的文字可在手动整理或已授权的每日自动汇总时发送。")
             }
             .alert("未更改整理范围", isPresented: Binding(get: { !failure.isEmpty }, set: { if !$0 { failure = "" } })) {
                 Button("好", role: .cancel) {}

@@ -141,7 +141,7 @@ struct DigestPage: View {
     @ViewBuilder private func actions(day: String, rows: [Clip], included: [Clip], ready: [Clip]) -> some View {
         let input = DigestRequest(day: day, clips: ready)
         if rows.contains(where: { $0.restored != nil }) {
-            Label("这一天有从备份恢复的文字。每晚自动汇总会跳过这一天，手动整理时只使用选中的文字。", systemImage: "lock.doc")
+            Label("这一天有从备份恢复的文字。每日自动汇总会跳过这一天，手动整理时只使用选中的文字。", systemImage: "lock.doc")
                 .font(.footnote).foregroundStyle(Palette.detail)
         }
         if ready.isEmpty {
@@ -168,7 +168,7 @@ struct DigestPage: View {
             }
             if book.autoJournal, book.archive.attemptedToday(day), book.writingDay == nil,
                book.entry?.outdated == true || Set(book.entry?.ids ?? []) != Set(ready.map(\.id)) {
-                Label("今天已尝试自动整理。可手动重试，或等明天补做。", systemImage: "clock")
+                Label("今天已尝试自动整理。仍可手动重试。", systemImage: "clock")
                     .font(.footnote).foregroundStyle(Palette.detail)
             }
             if let pending = book.archive.queuedSummaries?[day] {
@@ -177,7 +177,7 @@ struct DigestPage: View {
                     Text("\(pending.count) 条文字 · \(Clock.format(pending.expires, "M月d日 HH:mm")) 前有效。保持拾声打开，连上后自动整理一次。")
                         .font(.subheadline).foregroundStyle(Palette.detail)
                     if book.autoJournal {
-                        Text("取消本次请求不影响每晚自动汇总。").font(.footnote).foregroundStyle(Palette.detail)
+                        Text("取消本次请求不影响每日自动汇总。").font(.footnote).foregroundStyle(Palette.detail)
                     }
                     Button("取消等待") { book.cancelSummary(day, id: pending.id) }.buttonStyle(.glass)
                 }.paperPanel()
