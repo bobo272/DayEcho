@@ -7,7 +7,8 @@ final class AudioImportTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let source = directory.appending(path: "class.M4A")
+        // AVAudioFile may choose CAF for a new file with an uppercase extension.
+        let source = directory.appending(path: "encoded.m4a")
         try autoreleasepool {
             let audio = try AVAudioFile(forWriting: source, settings: [
                 AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16000,
@@ -17,7 +18,9 @@ final class AudioImportTests: XCTestCase {
             try XCTUnwrap(frames.floatChannelData?[0]).update(repeating: 0, count: 16000)
             try audio.write(from: frames)
         }
-        return source
+        let uppercase = directory.appending(path: "class.M4A")
+        try FileManager.default.moveItem(at: source, to: uppercase)
+        return uppercase
     }
 
     func testPreviewAndCopyDoNotOverwriteOrMoveTheOriginal() throws {
