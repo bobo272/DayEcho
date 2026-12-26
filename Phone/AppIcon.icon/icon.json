@@ -1,0 +1,66 @@
+{
+  "fill": {
+    "automatic-gradient": "extended-srgb:0.01800,0.35700,0.97300,1.00000"
+  },
+  "groups": [
+    {
+      "name": "拾声",
+      "layers": [
+        {
+          "name": "sound",
+          "image-name": "sound.svg",
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "layer-color",
+        "opacity": 0.49
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.13
+      }
+    },
+    {
+      "name": "海面",
+      "layers": [
+        {
+          "name": "tide",
+          "image-name": "tide.svg",
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "layer-color",
+        "opacity": 0.25
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.48
+      }
+    },
+    {
+      "name": "潮汐",
+      "layers": [
+        {
+          "name": "swell",
+          "image-name": "swell.svg",
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "layer-color",
+        "opacity": 0.21
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.52
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "iOS"
+    ]
+  }
+}

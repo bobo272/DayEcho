@@ -1,0 +1,40 @@
+name: DayEcho checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: xcode-27
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check tracked files and Info.plists
+        run: |
+          set -eu
+          if git ls-files | grep -Ei '(^|/)(pair\.json|\.env[^/]*|Local\.xcconfig|Team\.xcconfig|timeline\.json|.*\.(pem|key|p8|p12|mobileprovision|provisionprofile|ipa|m4a|sqlite.*))$'; then
+            echo "Private files detected"
+            exit 1
+          fi
+          plutil -lint Config/Phone-Info.plist Config/Watch-Info.plist
+          xcodebuild -version
+      - name: Unit tests
+        run: |
+          swift test --build-system native
+          (cd Server && python3 -B -m unittest -v)
+      - name: Loopback TLS checks
+        run: python3 -B Verification/check.py
+      - name: Build iPhone and companion app without signing
+        run: |
+          xcodebuild -quiet -project DayEcho.xcodeproj -scheme DayEcho \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DayEchoBuild" \
+            CODE_SIGNING_ALLOWED=NO build
+          test -d "$RUNNER_TEMP/DayEchoBuild/Build/Products/Release-iphoneos/DayEcho.app/Watch/DayEchoWatch.app"

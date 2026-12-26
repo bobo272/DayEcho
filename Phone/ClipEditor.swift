@@ -1,0 +1,229 @@
+import AVFoundation
+import SwiftUI
+
+struct ClipEditor: View {
+    let clip: Clip?
+    @EnvironmentObject var book: JournalStore
+    @Environment(\.dismiss) var dismiss
+    @State private var text = ""
+    @State private var date = Date()
+    @State private var player: AVAudioPlayer?
+    @State private var position = 0.0
+    @State private var playing = false
+    @State private var seeking = false
+    @State private var deletion = false
+    @State private var discard = false
+    @State private var error = ""
+    @FocusState private var editing: Bool
+    private var current: Clip? { book.archive.clips.first { $0.id == clip?.id } ?? clip }
+    private var transcribing: Bool { clip != nil && book.activeID == clip?.id }
+    private var canSave: Bool {
+        !book.demo && !transcribing && current?.text != text &&
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    if let row = current {
+                        metadata(row)
+                        if row.hasAudio { playback(row) }
+                    } else {
+                        DatePicker(selection: $date) {
+                            Label("记录时间", systemImage: "calendar")
+                                .foregroundStyle(.secondary)
+                        }
+                        .font(.subheadline)
+                    }
+                    Divider()
+                    editor
+                    if let row = current, !book.demo { deleteButton(row) }
+                }
+                .padding(.horizontal, 22)
+                .padding(.vertical, 16)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .interactiveDismissDisabled(!book.demo && text != (current?.text ?? ""))
+            .navigationTitle(clip == nil ? "写手记" : "记录详情")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭", systemImage: "xmark") {
+                        if !book.demo && text != (current?.text ?? "") { discard = true }
+                        else { dismiss() }
+                    }
+                        .labelStyle(.iconOnly).accessibilityLabel("关闭")
+                        .alert("要放弃未保存的更改吗？", isPresented: $discard) {
+                            Button("放弃更改", role: .destructive) { dismiss() }
+                            Button("继续编辑", role: .cancel) {}
+                        }
+                }
+                if !book.demo {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("保存", systemImage: "checkmark", action: save)
+                            .labelStyle(.iconOnly).accessibilityLabel("保存")
+                            .buttonStyle(.glassProminent).tint(Palette.ink)
+                            .disabled(!canSave)
+                    }
+                }
+            }
+            .alert("拾声", isPresented: Binding(get: { !error.isEmpty }, set: { if !$0 { error = "" } })) {
+                Button("好", role: .cancel) {}
+            } message: { Text(error) }
+        }
+        .onAppear {
+            text = current?.text ?? ""
+            date = book.day
+        }
+        .task {
+            guard clip == nil, !book.demo else { return }
+            // Let the sheet acquire its final safe area before presenting the keyboard.
+            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+            editing = true
+        }
+        .onChange(of: current?.text) { old, updated in if text == old { text = updated ?? "" } }
+        .onReceive(Timer.publish(every: 0.3, on: .main, in: .common).autoconnect()) { _ in
+            guard let player, playing, !seeking else { return }
+            position = player.currentTime
+            if !player.isPlaying { stop(); position = 0 }
+        }
+        .onDisappear { stop() }
+    }
+
+    private func metadata(_ row: Clip) -> some View {
+        HStack(spacing: 8) {
+            let icon = row.origin == "Apple Watch" ? "applewatch" : (row.duration > 0 ? "waveform" : "pencil.line")
+            Label(row.origin, systemImage: icon).foregroundStyle(Palette.ink)
+            Spacer()
+            Text(Clock.format(row.start, "M 月 d 日  HH:mm")).foregroundStyle(.secondary).monospacedDigit()
+        }
+        .font(.subheadline.weight(.medium))
+    }
+
+    private func playback(_ row: Clip) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            PlaybackWaveform(url: Files.audio(row.id), progress: position / max(row.duration, 0.01))
+                .frame(height: 56).accessibilityHidden(true)
+            HStack(spacing: 16) {
+                Button { play(row) } label: {
+                    Image(systemName: playing ? "pause.fill" : "play.fill")
+                        .font(.title3.weight(.semibold)).frame(width: 28, height: 28)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .buttonStyle(.glassProminent).buttonBorderShape(.circle)
+                .controlSize(.large).tint(Palette.ink)
+                .accessibilityLabel(playing ? "暂停" : "播放")
+                VStack(spacing: 2) {
+                    Slider(value: $position, in: 0...max(row.duration, 0.01)) { dragging in
+                        seeking = dragging
+                        if !dragging { player?.currentTime = position }
+                    }
+                    .accessibilityLabel("录音进度")
+                    .accessibilityValue(Clock.duration(position))
+                    HStack {
+                        Text(timecode(position))
+                        Spacer()
+                        Text(timecode(row.duration.rounded()))
+                    }
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+            }
+            if let issue = row.problem {
+                Label(issue, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote).foregroundStyle(.orange)
+            }
+            if !row.ready {
+                if transcribing {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text("正在转写…")
+                    }.font(.subheadline).foregroundStyle(.secondary)
+                } else {
+                    Button("重试转写", systemImage: "arrow.clockwise") { book.retry(row.id) }
+                        .disabled(book.activeID != nil || book.demo)
+                    if book.uploading {
+                        Text("重试将把这段录音发给 OpenAI 转写。").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .animation(.snappy, value: transcribing)
+    }
+
+    private func timecode(_ seconds: TimeInterval) -> String {
+        let value = max(0, Int(seconds))
+        if value < 3600 { return String(format: "%02d:%02d", value / 60, value % 60) }
+        return String(format: "%d:%02d:%02d", value / 3600, value / 60 % 60, value % 60)
+    }
+
+    private var editor: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(clip == nil || current?.origin == "手记" ? "手记" : "原文").font(.title3.bold())
+                if book.demo {
+                    Label("示例只读", systemImage: "lock").font(.caption).foregroundStyle(.secondary)
+                } else if current != nil && !transcribing {
+                    Text("可校对").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if editing {
+                    Button("收起键盘", systemImage: "keyboard.chevron.compact.down") { editing = false }
+                        .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
+                } else if !text.isEmpty {
+                    ShareLink(item: text) { Label("分享文字", systemImage: "square.and.arrow.up") }
+                        .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
+                        .accessibilityLabel("分享文字")
+                }
+            }
+            .frame(minHeight: 42)
+            TextEditor(text: $text)
+                .focused($editing)
+                .font(.body).lineSpacing(6)
+                .scrollContentBackground(.hidden)
+                .frame(minHeight: 260)
+                .disabled(book.demo || transcribing)
+                .accessibilityLabel(clip == nil ? "手记" : "原文")
+                .overlay(alignment: .topLeading) {
+                    if text.isEmpty && !transcribing {
+                        Text(clip == nil ? "写下此刻的想法…" : "可在这里补写原文…")
+                            .foregroundStyle(.tertiary).padding(.top, 8).padding(.leading, 5)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+                .padding(.horizontal, -5)
+        }
+        .animation(.snappy, value: text.isEmpty)
+    }
+
+    private func deleteButton(_ row: Clip) -> some View {
+        Button("删除…", systemImage: "trash", role: .destructive) { deletion = true }
+            .font(.subheadline).frame(minHeight: 44)
+            .disabled(book.activeID == row.id || book.writingDay != nil)
+            .confirmationDialog("删除整条会一并移除当天日志。已加入系统日历的事件不会删除。", isPresented: $deletion, titleVisibility: .visible) {
+                if row.hasAudio && row.ready {
+                    Button("只删除本机录音，保留原文", role: .destructive) {
+                        stop(); book.delete(row, audioOnly: true); dismiss()
+                    }
+                }
+                Button("删除整条记录", role: .destructive) { stop(); book.delete(row, audioOnly: false); dismiss() }
+                Button("取消", role: .cancel) {}
+            }
+    }
+
+    private func save() {
+        do { try book.saveText(text, for: current, date: date); dismiss() }
+        catch { self.error = "保存失败，草稿仍在。\(error.localizedDescription)" }
+    }
+
+    private func play(_ row: Clip) {
+        if playing { player?.pause(); playing = false; return }
+        do {
+            if player == nil { player = try AVAudioPlayer(contentsOf: Files.audio(row.id)) }
+            player?.currentTime = position
+            playing = player?.play() == true
+            if !playing { error = "无法播放该录音。" }
+        } catch { self.error = error.localizedDescription }
+    }
+    private func stop() { player?.stop(); player = nil; playing = false }
+}

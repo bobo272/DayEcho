@@ -1,0 +1,83 @@
+# 拾声 · Mac 配对与转写
+
+这是单人使用的 Mac 配套服务。它一次只处理一个模型请求，运行在可信局域网中。Mac 需要保持唤醒，手机需要能够连接到 Mac。默认演示模式不会调用外部模型。
+
+## 方案 A 的后台服务
+
+1. 双击 [PlanA.command](PlanA.command)。首次运行会检查 Codex 的 ChatGPT 登录，在当前用户的应用支持目录生成私有配对文件，并为当前用户安装登录启动项。服务只接收文字，按回车即可关闭窗口。无需 API Key。应用仍需你在手机上明确开启文字分享后才会发送笔记。
+2. Mac 和手机接入同一可信局域网。双击 [Pair.command](Pair.command)，用通用剪贴板将配对信息粘贴到 iPhone「拾声 → 设置 → 配对 Mac 服务」，核对地址和指纹，允许访问本地网络并点「验证并保存」。完成后复制普通文字覆盖剪贴板。请不要发送或截图分享配对口令。
+3. 在手机上点「准备本地中文模型」，确保「使用 OpenAI 转写」关闭。确认有权分享转写文字后，开启「允许 AI 整理文字」。可先添加一条虚构手记，在「日志」点「生成日记和计划」。验证成功后再按需打开「每晚自动汇总」。
+4. 如需停止服务并取消登录自启，再次双击 PlanA.command，输入 S 并回车。也可在本目录执行 `./PlanA.command stop`。要改用其他模式，请先停止它。重新运行 PlanA.command 可再次注册。
+5. 白天录音和设备端转写时 Mac 可睡眠或关机。汇总时 Mac 需要唤醒、登录、联网，且手机能连到服务。若错过 21:30 后的自动任务，待连接恢复再打开手机端，可补做最近三个待整理日期或手动生成。
+
+### 切换 Wi-Fi
+
+Mac 在登录桌面后通过 launchd 自动运行，休眠时不会阻止系统睡眠。服务约每 5 秒检查一次网络，选择当前可用的私有 IPv4 地址、监听 TCP 8787，并在选定网卡通过 Bonjour 发布 `_dayecho._tcp.`。广播包含证书指纹前 16 位、协议版本和局域网地址，配对令牌、笔记和录音不会广播。服务会随网络加入可用私有局域网，在不可信的网络上可先停止。
+
+网络变化时继续使用同一份有效证书和令牌，更新本地地址。已配对且支持自动发现的手机可重新发现服务。手机使用完整证书指纹校验服务身份。手表仅与手机同步，无需单独配对 Mac。更换证书、重置配对令牌或换到另一台 Mac 时，请重新配对。
+
+若连接失败，先检查手机的「本地网络」权限、Mac 的防火墙提示和两台设备是否处在可互访的同一网络。访客 Wi-Fi、设备隔离和多播限制会阻止自动发现。多播受限但能直连 Mac 时，可重新运行 Pair.command 用最新地址更新配对。只有公网地址、没有可用私有 IPv4 或 Mac 离线时，服务等待网络恢复。
+
+登录任务位于 `~/Library/LaunchAgents/local.dayecho.text.plist`，运行副本在应用支持目录的 runtime 子目录。更新代码后，再次运行 PlanA.command 可更新后台副本。默认在本机缓存 24 小时用于去重。下面的环境变量自定义选项适用于前台启动方式。
+
+## 其他模式的前台启动与配对
+
+1. 确保 Mac 上已有 Python 3.9 以上版本。双击本目录的 **Start.command**，首次建议回车选择 **1 演示**。也可在本目录执行 `python3 -B launcher.py`。出现地址、证书指纹及服务模式后，保持窗口开启。
+2. Mac 和 iPhone 连接同一可信 Wi-Fi。使用同一个 Apple 账户的设备可通过通用剪贴板配对。双击 **Pair.command**，或在本目录运行 `python3 -B launcher.py pair`，把复制的配对信息粘贴到 iPhone 的拾声设置。核对证书指纹，再检查连接。允许应用访问本地网络。配对口令与 API Key 相互独立。
+3. 配对信息包含个人服务的访问口令。请勿使用聊天、邮件、云笔记传递，也不要把它放进项目目录。完成配对后复制一段普通文字覆盖剪贴板。无需在 iPhone 安装自签根证书。
+4. 在 Mac 窗口按 Control+C 停止服务。前台方式不自动调整网卡、不发布 Bonjour。网络改变后请重新启动前台服务，用 Pair.command 更新手机中的配对地址。只改 IP 会保留有效证书和配对令牌。
+
+若自动识别了错误的网卡，可在本目录用实际的 Mac 局域网 IPv4 地址指定 `DAYECHO_HOST` 后运行启动器。不要使用 0.0.0.0 作为配对地址，不要转发端口到公网。某些校园网会阻止同网段设备相互访问。
+
+## 正式使用
+
+重新运行 **Start.command**，选择下列模式。只有在取得录音及上传的许可后才应启用真实功能。选 2 或 3 时，启动器要求用户输入 YES 确认，再以隐藏输入接收已绑定赠额的组织项目 API Key。Key 只传给本次服务进程。已配置 `OPENAI_API_KEY` 时不再询问 Key。
+
+| 选项 | 文件转写 | 日志、笔记、任务和明日安排 |
+|---|---|---|
+| 1 演示 | 拒绝录音，仅接受内置测试占位符 | 本地固定示例，含演示标记 |
+| 2 订阅总结 | OpenAI `gpt-transcribe` | 本机 `codex exec`，需要已登录 ChatGPT 订阅的 Codex CLI |
+| 3 API 总结 | OpenAI `gpt-transcribe` | OpenAI Responses API，`gpt-5.4-mini`，关闭响应保存 |
+| 4 仅文字 | iPhone 端 Apple 本机转写，Mac 拒收音频 | 通过 Mac 的 Codex CLI 提交文字，使用 ChatGPT 订阅 |
+
+**已有 ChatGPT 订阅时可先试 4。** 在 iPhone 选择本机转写，确认有权限分享转写文字后在 Mac 输入 YES。该模式不需要 API Key，转写由 iPhone 完成。Mac 在读取音频请求正文前就会拒绝录音接口并返回 403，手机本机转写不成功时也不会代为上传。
+
+选择 2 或 4 时，CLI 只接收文字，模型仍通过网络处理。服务检查 CLI 的 ChatGPT 登录状态，使用临时目录、只读沙箱，禁用 Shell、浏览器、搜索、插件等能力，不向 CLI 传递 API Key 或服务令牌。旧版 CLI 若缺少所需开关会报错。若 Codex 登录或模型失败，服务不会自行切换到 API 付费总结。
+
+按 [OpenAI 赠额规则](https://developers.openai.com/api/docs/guides/chatgpt-api-credits)，组织的 API 赠额用尽后可能继续使用已购余额，另需留意自动充值设置。实际余额及模型权限分别见 [Credit grants](https://platform.openai.com/settings/organization/billing/credit-grants) 和 [Limits](https://platform.openai.com/settings/organization/limits)。本工具不能从项目 Key 推算组织赠额余额。
+
+## 预算和数据保护
+
+| 环境变量 | 默认值 | 含义 |
+|---|---|---|
+| `DAYECHO_DAILY_MINUTES` | 360 | 本机每日转写上限，按每段时长向上取整到秒。设为 0 可暂停新转写 |
+| `DAYECHO_DAILY_SUMMARIES` | 24 | 每日摘要模型调用上限。长日志分组和最终汇总按多次统计 |
+| `DAYECHO_CACHE_HOURS` | 24 | 0 仅在内存中去重，1 至 24 表示本地缓存时长 |
+| `DAYECHO_PORT` | 8787 | 监听的 TCP 端口 |
+| `DAYECHO_STATE` | `~/Library/Application Support/DayEcho` | 仅本人可访问的状态目录，权限 0700 |
+
+按 Mac 的本地日期重置每日预算。这是本机用量控制，不能保证组织零超支。提交前预扣本机预算，失败也不会退回。上游超时、进程被强制结束或缓存过期后再提交，可能再次计费。
+
+原始音频仅在上传处理期间写入临时文件校验时长。服务不记录请求正文、密钥或音频日志。默认 `ledger.sqlite3` 保存用量及成功结果，转写和生成结果为本机明文缓存，按录音编号和内容校验去重。过期结果在真实模式启动、运行期间约每 15 分钟以及正常停止时清理，关机期间不运行清理。需要尽量少留存时，在本目录执行以下命令。此设置会在真实模式启动时清除现有结果缓存，不影响用量统计，重启后无法复用前次结果。
+
+```sh
+DAYECHO_CACHE_HOURS=0 DAYECHO_DAILY_MINUTES=180 python3 -B launcher.py
+```
+
+状态目录中的 `server.key`、`server.pem` 和 `pair.json` 用于局域网配对。若怀疑口令泄露，先停止服务，移除该目录中的 `pair.json` 后再启动并重新配对。保护好 Mac 上的账户及备份。勿在共享服务器上运行。
+
+## 开发与验证
+
+在本目录运行 `python3 -B -m unittest -v`。测试只连接回环地址，使用临时证书、合成静音和模拟上游，不发送真实转写或 Codex 请求。使用 macOS 自带的 afinfo、afconvert、OpenSSL，无需安装 Python 依赖包。
+
+需要自行配置 HTTPS 时运行 `python3 -B dayecho.py`。显式设置 `DAYECHO_HOST`、`DAYECHO_CERT`、`DAYECHO_KEY` 和随机 `DAYECHO_TOKEN`，建议用 `secrets.token_urlsafe(32)` 生成。默认为 127.0.0.1、mock。只有回环地址可省略 TLS。模式 2 和 3 需设置 `DAYECHO_MODE=live`、`DAYECHO_SUMMARY=codex` 或 `api`、`OPENAI_API_KEY`。模式 4 设置 `DAYECHO_MODE=live`、`DAYECHO_SUMMARY=codex` 和 `DAYECHO_AUDIO=0` 即可。手动配置不会自动生成配对文件。
+
+所有请求均需 Bearer 令牌。接口和手机协议保持一致。
+
+| 方法和路径 | 请求 | 结果 |
+|---|---|---|
+| GET /health | 无正文 | mode、summary、audioEnabled（仅 2 和 3 为 true） |
+| POST /v1/transcribe | `audio/mp4`，`X-Clip-ID` 为 UUID。单轨 AAC 的 M4A 最大 24 MB，最长 15 分钟。演示仅接收字节串 `DAYECHO_DEMO_V1` | text |
+| POST /v1/digest | JSON，date 为 yyyy-MM-dd，clips 数组含 id、time（HH:mm）、text，总计最多 3 MB、5000 段 | journal、notes、tasks、plan |
+
+摘要提取的来源 ID 必须能追溯到请求片段。任务日期不确定时允许为空，计划限制为指定日期的次日。请人工核对后再写入日历。

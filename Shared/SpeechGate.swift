@@ -1,0 +1,75 @@
+import Foundation
+
+/// All times are seconds on the captured sample timeline, independent of wall-clock changes.
+struct SpeechGate<Sample> {
+    enum Action {
+        case write(Sample, at: TimeInterval)
+        case close
+    }
+
+    let continuous: Bool
+    let preRoll: TimeInterval
+    let tail: TimeInterval
+    let clipLimit: TimeInterval
+    private var buffered: [(sample: Sample, start: Double, duration: Double)] = []
+    private var speechUntil = -Double.infinity
+    private var clipLength: TimeInterval = 0
+    private(set) var elapsed: TimeInterval = 0
+    private(set) var saved: TimeInterval = 0
+    var writing: Bool { clipLength > 0 }
+
+    init(continuous: Bool, preRoll: Double = 2, tail: Double = 5, clipLimit: Double = 300) {
+        self.continuous = continuous
+        self.preRoll = preRoll
+        self.tail = tail
+        self.clipLimit = clipLimit
+    }
+
+    mutating func push(_ sample: Sample, duration: TimeInterval) -> [Action] {
+        guard duration > 0 && duration.isFinite else { return [] }
+        let start = elapsed
+        elapsed += duration
+        if continuous || start < speechUntil {
+            return write(sample, at: start, duration: duration)
+        }
+        buffered.append((sample, start, duration))
+        while let first = buffered.first, first.start + first.duration <= elapsed - preRoll {
+            buffered.removeFirst()
+        }
+        return close()
+    }
+
+    /// Classification arrives after the analyzer accumulates a window of samples.
+    mutating func detect(end: TimeInterval, confidence: Double) -> [Action] {
+        guard !continuous, confidence >= 0.35, end.isFinite,
+              end >= elapsed - preRoll, end + tail > speechUntil else { return [] }
+        speechUntil = min(end, elapsed) + tail
+        var actions: [Action] = []
+        for packet in buffered {
+            actions += write(packet.sample, at: packet.start, duration: packet.duration)
+        }
+        buffered.removeAll(keepingCapacity: true)
+        return actions
+    }
+
+    mutating func finish() -> [Action] {
+        buffered.removeAll()
+        speechUntil = -Double.infinity
+        return close()
+    }
+
+    private mutating func write(_ sample: Sample, at start: Double, duration: Double) -> [Action] {
+        var actions: [Action] = []
+        if clipLength + duration > clipLimit { actions = close() }
+        clipLength += duration
+        saved += duration
+        actions.append(.write(sample, at: start))
+        return actions
+    }
+
+    private mutating func close() -> [Action] {
+        guard writing else { return [] }
+        clipLength = 0
+        return [.close]
+    }
+}

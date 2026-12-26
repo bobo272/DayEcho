@@ -1,0 +1,328 @@
+"""独立集成测试。仅连接本机临时端口，禁用真实凭据、模型、剪贴板。"""
+
+import concurrent.futures
+import http.client
+import json
+import os
+import secrets
+import ssl
+import subprocess
+import tempfile
+import threading
+import unittest
+import uuid
+import wave
+from pathlib import Path
+from unittest.mock import patch, Mock
+
+import dayecho
+import engine
+import launcher
+import plan_a
+
+
+class DayEchoTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name)
+        env = patch.dict(os.environ, {"DAYECHO_STATE": str(self.path),
+                                      "DAYECHO_TOKEN": secrets.token_urlsafe(32)}, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+        self.uid = str(uuid.uuid4())
+        self.case = {"date": "2026-12-31", "clips": [{"time": "18:00", "id": self.uid, "text": "明天复习。"}]}
+
+    def start(self):
+        _, pin = launcher.credentials(self.path, "127.0.0.1", 8787)
+        cert = os.environ["DAYECHO_CERT"]
+        self.context = ssl.create_default_context(cafile=cert)
+        self.assertEqual(dayecho.sha(ssl.PEM_cert_to_DER_cert(Path(cert).read_text())), pin)
+        self.server = dayecho.Server("127.0.0.1", 0, cert, os.environ["DAYECHO_KEY"])
+        self.addCleanup(self.server.server_close)
+        threading.Thread(target=self.server.serve_forever, args=(0.03,), daemon=True).start()
+        self.addCleanup(self.server.shutdown)
+
+    def request(self, path, body=None, authorize=True):
+        conn = http.client.HTTPSConnection(*self.server.server_address, context=self.context, timeout=10)
+        try:
+            headers = {"Content-Type": "audio/mp4", "X-Clip-ID": self.uid}
+            if authorize:
+                headers["Authorization"] = "Bearer " + os.environ["DAYECHO_TOKEN"]
+            if isinstance(body, dict):
+                headers["Content-Type"] = "application/json"
+                body = engine.compact(body).encode()
+            conn.request("GET" if body is None else "POST", path, body, headers)
+            response = conn.getresponse()
+            return response.status, json.loads(response.read())
+        finally:
+            conn.close()
+
+    def live(self):
+        os.environ.update(DAYECHO_MODE="live", DAYECHO_SUMMARY="codex", OPENAI_API_KEY="test-only")
+
+    def test_default_rejects_remote_plaintext_and_missing_key(self):
+        with self.assertRaises(ValueError):
+            dayecho.Server("0.0.0.0", 0)
+        os.environ.update(DAYECHO_MODE="live", DAYECHO_SUMMARY="codex")
+        with self.assertRaises(ValueError):
+            dayecho.Service()
+        os.environ["DAYECHO_TOKEN"] = "short"
+        with self.assertRaises(ValueError):
+            dayecho.Service()
+
+    def test_tls_demo(self):
+        self.start()
+        with patch("engine.api", side_effect=AssertionError), patch("engine.codex_digest", side_effect=AssertionError):
+            self.assertEqual(self.request("/health", authorize=False)[0], 401)
+            self.assertEqual(self.request("/health"), (200, {"mode": "mock", "summary": "mock", "audioEnabled": False}))
+            self.assertEqual(self.request("/v1/transcribe", b"not a recording")[0], 403)
+            self.assertEqual(self.request("/v1/transcribe", b"DAYECHO_DEMO_V1")[0], 200)
+            self.assertEqual(self.request("/v1/digest", {})[0], 422)
+            status, result = self.request("/v1/digest", self.case)
+            self.assertEqual(status, 200)
+            self.assertEqual(result["plan"][0]["start"], "2027-01-01 09:00")
+            self.assertEqual(result["tasks"][0]["sourceIDs"], [self.uid])
+
+    def test_text_only_live(self):
+        os.environ.update(DAYECHO_MODE="live", DAYECHO_SUMMARY="codex", DAYECHO_AUDIO="0")
+        self.start()
+        self.assertEqual(self.request("/health"), (200, {"mode": "live", "summary": "codex", "audioEnabled": False}))
+        result = engine.digest(self.case, "mock", None)
+        with patch("engine.api") as api, patch("engine.audio_seconds") as parser, \
+                patch("engine.codex_digest", return_value=engine.compact(result)) as cli:
+            for data in (b"DAYECHO_DEMO_V1", b"    ftyp", b""):
+                self.assertEqual(self.request("/v1/transcribe", data)[0], 403)
+            with self.assertRaises(engine.Problem):
+                self.server.service.transcribe(self.uid, b"sample")
+            self.assertEqual(self.request("/v1/digest", self.case), (200, result))
+            api.assert_not_called()
+            parser.assert_not_called()
+            cli.assert_called_once()
+
+    def test_plan_a_job_has_no_credentials(self):
+        os.environ.update(OPENAI_API_KEY="test-key", PATH="/usr/bin:/bin")
+        job = plan_a.job(self.path, "192.168.1.2")
+        self.assertTrue(job["RunAtLoad"])
+        self.assertTrue(job["KeepAlive"])
+        self.assertNotIn("192.168.1.2", str(job))
+        self.assertIn("-i", job["ProgramArguments"])
+        self.assertNotIn("test-key", str(job))
+        self.assertNotIn(os.environ["DAYECHO_TOKEN"], str(job))
+
+    def test_plan_a_forces_subscription(self):
+        os.environ.update(OPENAI_API_KEY="test-key", DAYECHO_HOST="127.0.0.1",
+                          DAYECHO_AUDIO="1", DAYECHO_SUMMARY="api")
+        with patch("plan_a.current_network", side_effect=[None, ("192.168.0.11", "en0"),
+                ("10.0.0.3", "en1"), KeyboardInterrupt]), patch("plan_a.listen") as listen, \
+                patch("dayecho.Server") as server, patch("plan_a.time.sleep"):
+            with self.assertRaises(KeyboardInterrupt):
+                plan_a.serve()
+            self.assertEqual([call.args[0] for call in server.call_args_list], ["192.168.0.11", "10.0.0.3"])
+            self.assertIs(server.call_args_list[0].kwargs["service"], server.call_args_list[1].kwargs["service"])
+            self.assertEqual(listen.call_count, 2)
+        self.assertNotIn("OPENAI_API_KEY", os.environ)
+        service = dayecho.Service()
+        self.assertEqual(service.summary, "codex")
+        self.assertFalse(service.audio_enabled)
+
+    def test_rebind_preserves_identity_and_handles_previous_san(self):
+        os.environ.update(DAYECHO_MODE="live", DAYECHO_SUMMARY="codex", DAYECHO_AUDIO="0")
+        launcher.credentials(self.path, "192.168.1.7", 8787)
+        saved = self.path / "pair.json"
+        before = json.loads(saved.read_text())
+        self.start()
+        host, port = self.server.server_address
+        launcher.credentials(self.path, host, port)
+        self.assertEqual(json.loads(saved.read_text()), dict(before, url=f"https://{host}:{port}"))
+        self.assertTrue(plan_a.health(self.path, host, port))
+        saved.write_text(json.dumps(dict(before, url=f"https://{host}:{port}", pin="0"*64)))
+        with patch("http.client.HTTPSConnection.request") as request:
+            self.assertFalse(plan_a.health(self.path, host, port))
+            request.assert_not_called()
+
+    def test_bonjour_scoped_and_no_token(self):
+        with patch("plan_a.subprocess.Popen") as popen:
+            plan_a.advertise("en2", "10.1.2.3", "a"*64)
+            args = popen.call_args.args[0]
+            self.assertEqual(args[1:], ["-i", "en2", "-R", "DayEcho-"+("a"*16), "_dayecho._tcp.",
+                                       "local.", "8787", "v=1", "addr=10.1.2.3"])
+            self.assertNotIn(os.environ["DAYECHO_TOKEN"], str(popen.call_args))
+
+    def test_bonjour_restarts_and_stops_when_network_lost(self):
+        current = ("10.1.2.3", "en0")
+        beacon = Mock()
+        beacon.poll.return_value = None
+        with patch("plan_a.current_network", side_effect=[current, current, None]), \
+                patch("plan_a.time.monotonic", side_effect=[5, 11, 17]), \
+                patch("plan_a.advertise", side_effect=[Mock(), beacon]) as announce:
+            plan_a.listen(Mock(), current, "a"*64)
+        self.assertEqual(announce.call_count, 2)
+        beacon.terminate.assert_called_once()
+        beacon.wait.assert_called_once()
+
+    def test_plan_a_checks_pin_token_and_mode(self):
+        os.environ.update(DAYECHO_MODE="live", DAYECHO_SUMMARY="codex", DAYECHO_AUDIO="0")
+        self.start()
+        host, port = self.server.server_address
+        saved = self.path / "pair.json"
+        original = json.loads(saved.read_text())
+        original["url"] = f"https://{host}:{port}"
+        saved.write_text(json.dumps(original))
+        self.assertTrue(plan_a.health(self.path, host, port))
+        self.server.service.audio_enabled = True
+        self.assertFalse(plan_a.health(self.path, host, port))
+        self.server.service.audio_enabled = False
+        for field in ("token", "pin"):
+            saved.write_text(json.dumps({**original, field: "bad"}))
+            self.assertFalse(plan_a.health(self.path, host, port))
+
+    def test_plan_a_rejects_public_host(self):
+        with patch("launcher.address", return_value="203.0.113.99"), patch("plan_a.control") as control:
+            with self.assertRaises(ValueError):
+                plan_a.start(self.path)
+            control.assert_not_called()
+
+    def test_new_network_ignores_old_address(self):
+        os.environ["DAYECHO_HOST"] = "10.12.23.45"
+        with patch("launcher.system",side_effect=[b"interface: en4", b"192.168.2.42"]):
+            self.assertEqual(launcher.network(), ("192.168.2.42", "en4"))
+        for host in ["0.0.0.0", "127.0.0.1", "169.254.23.33", "100.65.2.3", "203.0.113.4"]:
+            self.assertFalse(launcher.private_lan(host))
+
+    def test_launcher_text_only(self):
+        os.environ.update(DAYECHO_HOST="127.0.0.1", OPENAI_API_KEY="test-only")
+        with patch("sys.argv", ["launcher.py"]), patch("builtins.input", side_effect=["4", "YES"]), \
+                patch("builtins.print"), patch("launcher.credentials", return_value=("url", "pin")), \
+                patch("launcher.run") as run, \
+                patch("launcher.shutil.which", return_value="codex"), patch("launcher.getpass.getpass") as prompt:
+            launcher.main()
+            run.assert_called_once()
+            prompt.assert_not_called()
+            self.assertNotIn("OPENAI_API_KEY", os.environ)
+            self.assertFalse(dayecho.Service().audio_enabled)
+
+    def test_local_audio_and_duplicate_requests(self):
+        self.live()
+        self.start()
+        self.assertTrue(self.request("/health")[1]["audioEnabled"])
+        with wave.open(str(self.path / "quiet.wav"), "wb") as wav:
+            wav.setparams((1, 2, 16000, 0, "NONE", ""))
+            wav.writeframes(bytes(32000))
+        m4a = self.path / "clip.m4a"
+        subprocess.run(["/usr/bin/afconvert", "-f", "m4af", "-d", "aac",
+                        str(self.path / "quiet.wav"), str(m4a)], check=True)
+        audio = m4a.read_bytes()
+        self.assertEqual(engine.audio_seconds(audio), 1)
+        with patch("engine.api", return_value={"text": "测试"}) as upstream:
+            self.assertEqual(self.request("/v1/transcribe", b"invalid")[0], 422)
+            with concurrent.futures.ThreadPoolExecutor(2) as pool:
+                results = list(pool.map(lambda _: self.request("/v1/transcribe", audio), range(2)))
+            self.assertEqual(results, [(200, {"text": "测试"})] * 2)
+            self.assertEqual(dayecho.Service().transcribe(self.uid, audio)["text"], "测试")
+            upstream.assert_called_once()
+            self.assertEqual(upstream.call_args.args[0], "audio/transcriptions")
+            self.assertIn(b'\r\n\r\ngpt-transcribe\r\n', upstream.call_args.args[1])
+            self.assertIn(audio, upstream.call_args.args[1])
+            with patch("engine.audio_seconds", return_value=1):
+                self.assertEqual(self.request("/v1/transcribe", b"mismatch")[0], 409)
+
+    def test_duration_and_daily_guard(self):
+        self.live()
+        os.environ["DAYECHO_DAILY_MINUTES"] = "1"
+        service = dayecho.Service()
+        with patch("engine.subprocess.check_output",
+                   return_value="Num Tracks: 1\nHz, aac\nestimated duration: 901.0 sec"):
+            with self.assertRaises(engine.Problem):
+                engine.audio_seconds(b"    ftyp")
+        with patch("engine.audio_seconds", return_value=45), patch("engine.api", return_value={"text": "示例"}) as api:
+            service.transcribe(self.uid, b"first")
+            with self.assertRaises(engine.Problem) as failure:
+                service.transcribe(str(uuid.uuid4()), b"second")
+            self.assertEqual(failure.exception.status, 429)
+            api.assert_called_once()
+
+    def test_chunked_summary_source_validation(self):
+        self.case["clips"][0]["text"] = "多" * 90000
+        stub = engine.digest(self.case, "mock", None)
+        calls = []
+
+        def generate(material, validate):
+            calls.append(json.loads(material))
+            return validate(engine.compact(stub))
+
+        result = engine.digest(self.case, "api", generate)
+        self.assertGreaterEqual(len(calls), 4)
+        self.assertIn("summaries", calls[-1])
+        self.assertEqual(result, stub)
+        stub["notes"][0]["sourceIDs"] = ["unknown"]
+        with self.assertRaises(engine.Problem):
+            engine.digest(self.case, "api", generate)
+
+    def test_cli_isolation(self):
+        self.live()
+        with patch("engine.subprocess.check_output", side_effect=["Logged in using ChatGPT", "{}"]) as run:
+            engine.codex_digest("隐私文本")
+            command = run.call_args.args[0]
+            self.assertIn("read-only", command)
+            self.assertIn("shell_tool", command)
+            self.assertIn("--ignore-user-config", command)
+            self.assertIn("--ephemeral", command)
+            self.assertNotIn("隐私文本", " ".join(command))
+            self.assertNotIn("OPENAI_API_KEY", run.call_args.kwargs["env"])
+            self.assertNotIn("DAYECHO_TOKEN", run.call_args.kwargs["env"])
+
+    def test_cli_rejects_unexpected_auth(self):
+        with patch("engine.subprocess.check_output", return_value="Logged in with API key") as run:
+            with self.assertRaises(engine.Problem):
+                engine.codex_digest("不外发")
+            run.assert_called_once()
+
+    def test_cache_in_memory(self):
+        self.live()
+        os.environ["DAYECHO_CACHE_HOURS"] = "0"
+        service = dayecho.Service()
+        text = "验证正文不落盘"
+        with patch("engine.audio_seconds", return_value=30), patch("engine.api", return_value={"text": text}) as api:
+            for _ in range(2):
+                self.assertEqual(service.transcribe(self.uid, b"test"), {"text": text})
+            api.assert_called_once()
+        self.assertNotIn(text.encode(), service.ledger.db.read_bytes())
+
+    def test_broken_digest_not_cached(self):
+        self.live()
+        self.start()
+        expected = engine.digest(self.case, "mock", None)
+        with patch("engine.codex_digest", side_effect=["{}", engine.compact(expected)]) as cli:
+            self.assertEqual(self.request("/v1/digest", self.case)[0], 502)
+            self.assertEqual(self.request("/v1/digest", self.case), (200, expected))
+            self.assertEqual(cli.call_count, 2)
+
+    def test_responses_and_retry(self):
+        self.live()
+        os.environ["DAYECHO_SUMMARY"] = "api"
+        self.start()
+        stub = engine.digest(self.case, "mock", None)
+        response = {"status": "completed", "output": [{"type": "message", "content": [
+            {"type": "output_text", "text": engine.compact(stub)}]}]}
+        with patch("engine.api", return_value=response) as api:
+            self.assertEqual(self.request("/v1/digest", self.case), (200, stub))
+            self.assertEqual(self.request("/v1/digest", self.case), (200, stub))
+            api.assert_called_once()
+            payload = json.loads(api.call_args.args[1])
+            self.assertFalse(payload["store"])
+            self.assertTrue(payload["text"]["format"]["strict"])
+
+    def test_pair_reuse(self):
+        options = launcher.credentials(self.path, "127.0.0.1", 8787)
+        self.assertEqual(options, launcher.credentials(self.path, "127.0.0.1", 8787))
+        file = self.path / "pair.json"
+        self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+        pair = json.loads(file.read_text())
+        self.assertEqual(set(pair), {"url", "pin", "token"})
+        self.assertEqual(pair["pin"], options[1])
+        self.assertNotIn("OPENAI_API_KEY", pair)
+
+
+if __name__ == "__main__":
+    unittest.main()

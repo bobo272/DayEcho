@@ -1,0 +1,61 @@
+import Foundation
+
+@main
+struct GatewayCheck {
+    struct Failed: Error { let stage: String }
+
+    static func main() async {
+        do {
+            let pair = try JSONDecoder().decode(Pairing.self, from: FileHandle.standardInput.readDataToEndOfFile())
+            guard pair.valid, URL(string: pair.url)?.host == "127.0.0.1", !pair.pin.isEmpty else {
+                throw Failed(stage: "只允许回环地址和临时配对信息")
+            }
+            try await check(pair)
+        } catch let failure as Failed {
+            print("失败 · \(failure.stage)")
+            exit(1)
+        } catch {
+            let problem = error as NSError
+            print("失败 · \(problem.domain) \(problem.code)")
+            exit(1)
+        }
+    }
+
+    static func check(_ pair: Pairing) async throws {
+        let client = Gateway(pairing: pair)
+        let health = try await client.health()
+        guard health.mode == "mock", health.summary == "mock", health.audioEnabled == false
+        else { throw Failed(stage: "演示状态不符") }
+        print("通过 · HTTPS 配对和健康检查")
+
+        let wrongPin = Pairing(url: pair.url, token: pair.token, pin: String(repeating: "0", count: 64))
+        do {
+            _ = try await Gateway(pairing: wrongPin).health()
+            throw Failed(stage: "错误的证书指纹被接受")
+        } catch let error as URLError where [.cancelled, .secureConnectionFailed, .serverCertificateUntrusted,
+                                              .userCancelledAuthentication].contains(error.code) {
+            print("通过 · 错误证书指纹被拒绝")
+        }
+        let wrongKey = Pairing(url: pair.url, token: String(repeating: "x", count: 43), pin: pair.pin)
+        do {
+            _ = try await Gateway(pairing: wrongKey).health()
+            throw Failed(stage: "错误的配对令牌被接受")
+        } catch let error as Notice where error.message.contains("配对口令无效") {
+            print("通过 · 错误配对令牌被拒绝")
+        }
+
+        let id = UUID().uuidString
+        let transcript = try await client.transcribe(Data("DAYECHO_DEMO_V1".utf8), id: id)
+        guard transcript.hasPrefix("【演示】"), let start = Clock.parse("2026-12-31 10:00") else {
+            throw Failed(stage: "演示转写文本或时间解析不符")
+        }
+        print("通过 · M4A 占位输入与中文转写响应")
+        let clip = Clip(id: id, start: start, duration: 10, origin: "演示", text: transcript)
+        let digest = try await client.digest(DigestRequest(day: clip.day, clips: [clip]))
+        guard digest.journal.hasPrefix("【演示】"), digest.notes.first?.sourceIDs == [id],
+              digest.tasks.first?.sourceIDs == [id], digest.tasks.first?.due == nil,
+              digest.plan.first?.start == "2027-01-01 09:00", digest.plan.first?.minutes == 30
+        else { throw Failed(stage: "摘要来源、待办或次日计划不符") }
+        print("通过 · 摘要解码、来源关联、待办及跨年次日计划")
+    }
+}

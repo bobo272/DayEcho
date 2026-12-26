@@ -1,0 +1,200 @@
+import AVFoundation
+import SoundAnalysis
+
+/// The m4a file itself is the durable outbox item. Its modification date stores capture start.
+/// Reopening a file on relaunch also detects a clip that was never finalized after a crash.
+struct WatchClip {
+    let id: UUID
+    let startedAt: Date
+    let duration: TimeInterval
+
+    static let directory = URL.applicationSupportDirectory.appending(path: "VoiceOutbox", directoryHint: .isDirectory)
+    var file: URL { Self.directory.appending(path: id.uuidString + ".m4a") }
+    var metadata: [String: Any] {
+        ["id": id.uuidString, "startedAt": startedAt.timeIntervalSince1970, "duration": duration]
+    }
+
+    static func recover(_ file: URL) throws -> WatchClip {
+        guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let audio = try AVAudioFile(forReading: file)
+        let duration = Double(audio.length) / audio.processingFormat.sampleRate
+        guard duration.isFinite, duration > 0 else { throw CocoaError(.fileReadCorruptFile) }
+        let start = try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        return WatchClip(id: id, startedAt: start ?? Date().addingTimeInterval(-duration), duration: duration)
+    }
+}
+
+/// Owns a single tap session. Only `queue` mutates recording state or writes to disk.
+final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
+    enum Event {
+        case progress(elapsed: Double, saved: Double, writing: Bool, level: Double)
+        case closed(WatchClip)
+        case failure(String)
+        case finished
+    }
+    private let queue = DispatchQueue(label: "DayEcho.Audio")
+    private let slots = DispatchSemaphore(value: 24)
+    private let format: AVAudioFormat
+    private let analyzer: SNAudioStreamAnalyzer?
+    private let report: @Sendable (Event) -> Void
+    private var gate: SpeechGate<AVAudioPCMBuffer>
+    private var frame: AVAudioFramePosition = 0
+    private var start: Date?
+    private var lastMeterTime: Double = -1
+    private var segment: (file: AVAudioFile, id: UUID, start: Date, frames: Int64)?
+    private var finishing = false
+    private var finished = false
+
+    init(input: AVAudioFormat, continuous: Bool, report: @escaping @Sendable (Event) -> Void) throws {
+        guard input.sampleRate > 0, input.channelCount > 0, !input.isInterleaved,
+              input.commonFormat == .pcmFormatFloat32,
+              let mono = AVAudioFormat(standardFormatWithSampleRate: input.sampleRate, channels: 1)
+        else { throw CocoaError(.featureUnsupported) }
+        self.format = mono
+        self.report = report
+        gate = SpeechGate(continuous: continuous)
+        analyzer = continuous ? nil : SNAudioStreamAnalyzer(format: mono)
+        super.init()
+        if let analyzer {
+            let request = try SNClassifySoundRequest(classifierIdentifier: .version1)
+            guard request.knownClassifications.contains("speech") else { throw CocoaError(.featureUnsupported) }
+            request.windowDuration = CMTime(seconds: 1, preferredTimescale: 1_000)
+            request.overlapFactor = 0.25
+            try analyzer.add(request, withObserver: self)
+        }
+    }
+
+    func install(on node: AVAudioInputNode) throws {
+        if #available(watchOS 27, *) {
+            try node.installAudioTap(onBus: 0, bufferSize: 4096, format: nil) { [weak self] buffer, _ in
+                self?.receive(AVAudioPCMBuffer(copying: buffer))
+            }
+        } else {
+            node.installTap(onBus: 0, bufferSize: 4096, format: nil) { [weak self] buffer, _ in
+                self?.receive(buffer)
+            }
+        }
+    }
+
+    private func receive(_ source: AVAudioPCMBuffer) {
+        let count = source.frameLength
+        guard count > 0 else { return }
+        // Never retain the engine's recyclable buffer or let a slow classifier exhaust memory.
+        guard source.format.sampleRate == format.sampleRate, !source.format.isInterleaved,
+              let samples = source.floatChannelData?[0],
+              let mono = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count),
+              let destination = mono.floatChannelData?[0], slots.wait(timeout: .now()) == .success else {
+            queue.async { self.fail("音频格式改变或处理超时，请重新开始。") }
+            return
+        }
+        mono.frameLength = count
+        destination.update(from: samples, count: Int(count))
+        let receivedAt = Date()
+        queue.async {
+            defer { self.slots.signal() }
+            guard !self.finishing, !self.finished else { return }
+            let duration = Double(count) / self.format.sampleRate
+            if self.start == nil { self.start = receivedAt.addingTimeInterval(-duration) }
+            self.process(self.gate.push(mono, duration: duration))
+            guard !self.finished else { return }
+            self.analyzer?.analyze(mono, atAudioFramePosition: self.frame)
+            self.frame += Int64(count)
+            if self.gate.elapsed - self.lastMeterTime >= 0.5 {
+                self.lastMeterTime = self.gate.elapsed
+                var peak: Float = 0
+                if let samples = mono.floatChannelData?[0] {
+                    for index in stride(from: 0, to: Int(count), by: 8) {
+                        peak = max(peak, abs(samples[index]))
+                    }
+                }
+                self.progress(level: min(1, sqrt(Double(peak) * 2)))
+            }
+        }
+    }
+
+    func request(_ request: SNRequest, didProduce result: SNResult) {
+        guard let result = result as? SNClassificationResult else { return }
+        let strength = result.classifications.first { $0.identifier == "speech" || $0.identifier == "whispering" }?.confidence ?? 0
+        let end = result.timeRange.end.seconds
+        queue.async {
+            guard !self.finished else { return }
+            self.process(self.gate.detect(end: end, confidence: strength))
+        }
+    }
+
+    func request(_ request: SNRequest, didFailWithError error: Error) {
+        queue.async { self.fail("人声检测不可用，请重新开始或改用连续录音。") }
+    }
+
+    func requestDidComplete(_ request: SNRequest) {
+        queue.async { if self.finishing { self.finishPipeline() } }
+    }
+
+    func finish() {
+        queue.async {
+            guard !self.finishing, !self.finished else { return }
+            self.finishing = true
+            guard let analyzer = self.analyzer else { return self.finishPipeline() }
+            analyzer.completeAnalysis()
+            // A short recording may end before a complete classification window is available.
+            self.queue.asyncAfter(deadline: .now() + 1) { self.finishPipeline() }
+        }
+    }
+
+    private func progress(level: Double) {
+        report(.progress(elapsed: gate.elapsed, saved: gate.saved, writing: gate.writing, level: level))
+    }
+
+    private func process(_ actions: [SpeechGate<AVAudioPCMBuffer>.Action]) {
+        do {
+            for action in actions {
+                switch action {
+                case let .write(buffer, at: offset):
+                    if segment == nil {
+                        let clip = WatchClip(id: UUID(), startedAt: (start ?? Date()).addingTimeInterval(offset), duration: 0)
+                        let file = try AVAudioFile(forWriting: clip.file, settings: [
+                            AVFormatIDKey: kAudioFormatMPEG4AAC,
+                            AVSampleRateKey: format.sampleRate,
+                            AVNumberOfChannelsKey: 1,
+                            AVEncoderBitRateKey: 32_000
+                        ])
+                        segment = (file, clip.id, clip.startedAt, 0)
+                    }
+                    try segment?.file.write(from: buffer)
+                    segment?.frames += Int64(buffer.frameLength)
+                case .close:
+                    closeSegment()
+                }
+            }
+        } catch {
+            fail("录音写入失败，请检查手表可用储存空间。")
+        }
+    }
+
+    private func closeSegment() {
+        guard let current = segment else { return }
+        segment = nil
+        current.file.close()
+        guard current.frames > 0 else { return }
+        let clip = WatchClip(id: current.id, startedAt: current.start, duration: Double(current.frames) / format.sampleRate)
+        try? FileManager.default.setAttributes([.modificationDate: current.start], ofItemAtPath: clip.file.path)
+        report(.closed(clip))
+    }
+
+    private func fail(_ reason: String) {
+        guard !finished else { return }
+        report(.failure(reason))
+        finishPipeline()
+    }
+
+    private func finishPipeline() {
+        guard !finished else { return }
+        finished = true
+        analyzer?.removeAllRequests()
+        process(gate.finish())
+        progress(level: 0)
+        report(.finished)
+    }
+}

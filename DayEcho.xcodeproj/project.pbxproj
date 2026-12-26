@@ -1,0 +1,293 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		DA0000000000000000000001 /* DayEchoWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = DA0000000000000000000022 /* DayEchoWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		DA0000000000000000000091 /* DSWaveformImage in Frameworks */ = {isa = PBXBuildFile; productRef = DA0000000000000000000094; };
+		DA0000000000000000000092 /* DSWaveformImageViews in Frameworks */ = {isa = PBXBuildFile; productRef = DA0000000000000000000095; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		DA0000000000000000000002 /* Watch app target proxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = DA0000000000000000000010 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = DA0000000000000000000042;
+			remoteInfo = DayEchoWatch;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		DA0000000000000000000003 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (DA0000000000000000000001 /* DayEchoWatch.app in Embed Watch Content */, );
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		DA0000000000000000000021 /* DayEcho.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DayEcho.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		DA0000000000000000000022 /* DayEchoWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DayEchoWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		DA0000000000000000000023 /* DayEcho.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = DayEcho.xcconfig; sourceTree = "<group>"; };
+		DA0000000000000000000024 /* Phone-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Phone-Info.plist"; sourceTree = "<group>"; };
+		DA0000000000000000000025 /* Watch-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Watch-Info.plist"; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		DA0000000000000000000031 /* Phone */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Phone; sourceTree = "<group>"; };
+		DA0000000000000000000032 /* Watch */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Watch; sourceTree = "<group>"; };
+		DA0000000000000000000033 /* Shared */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Shared; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		DA0000000000000000000051 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (DA0000000000000000000091, DA0000000000000000000092, ); runOnlyForDeploymentPostprocessing = 0; };
+		DA0000000000000000000052 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		DA0000000000000000000011 = {
+			isa = PBXGroup;
+			children = (
+				DA0000000000000000000031 /* Phone */,
+				DA0000000000000000000032 /* Watch */,
+				DA0000000000000000000033 /* Shared */,
+				DA0000000000000000000012 /* Config */,
+				DA0000000000000000000013 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		DA0000000000000000000012 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				DA0000000000000000000023 /* DayEcho.xcconfig */,
+				DA0000000000000000000024 /* Phone-Info.plist */,
+				DA0000000000000000000025 /* Watch-Info.plist */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+		DA0000000000000000000013 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				DA0000000000000000000021 /* DayEcho.app */,
+				DA0000000000000000000022 /* DayEchoWatch.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		DA0000000000000000000041 /* DayEcho */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DA0000000000000000000071 /* DayEcho */;
+			buildPhases = (
+				DA0000000000000000000053 /* Sources */,
+				DA0000000000000000000051 /* Frameworks */,
+				DA0000000000000000000055 /* Resources */,
+				DA0000000000000000000003 /* Embed Watch Content */,
+			);
+			buildRules = ();
+			dependencies = (DA0000000000000000000004 /* DayEchoWatch */, );
+			fileSystemSynchronizedGroups = (
+				DA0000000000000000000031 /* Phone */,
+				DA0000000000000000000033 /* Shared */,
+			);
+			name = DayEcho;
+			packageProductDependencies = (DA0000000000000000000094, DA0000000000000000000095, );
+			productName = DayEcho;
+			productReference = DA0000000000000000000021 /* DayEcho.app */;
+			productType = "com.apple.product-type.application";
+		};
+		DA0000000000000000000042 /* DayEchoWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DA0000000000000000000072 /* DayEchoWatch */;
+			buildPhases = (
+				DA0000000000000000000054 /* Sources */,
+				DA0000000000000000000052 /* Frameworks */,
+				DA0000000000000000000056 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (
+				DA0000000000000000000032 /* Watch */,
+				DA0000000000000000000033 /* Shared */,
+			);
+			name = DayEchoWatch;
+			productName = DayEchoWatch;
+			productReference = DA0000000000000000000022 /* DayEchoWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		DA0000000000000000000010 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2700;
+				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					DA0000000000000000000041 = {CreatedOnToolsVersion = 27.0; ProvisioningStyle = Automatic; };
+					DA0000000000000000000042 = {CreatedOnToolsVersion = 27.0; ProvisioningStyle = Automatic; };
+				};
+			};
+			buildConfigurationList = DA0000000000000000000070 /* Project */;
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = ("zh-Hans", Base, en, );
+			mainGroup = DA0000000000000000000011;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (DA0000000000000000000093, );
+			preferredProjectObjectVersion = 77;
+			productRefGroup = DA0000000000000000000013 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				DA0000000000000000000041 /* DayEcho */,
+				DA0000000000000000000042 /* DayEchoWatch */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		DA0000000000000000000093 /* DSWaveformImage */ = {isa = XCLocalSwiftPackageReference; relativePath = Vendor/DSWaveformImage; };
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		DA0000000000000000000094 = {isa = XCSwiftPackageProductDependency; productName = DSWaveformImage; };
+		DA0000000000000000000095 = {isa = XCSwiftPackageProductDependency; productName = DSWaveformImageViews; };
+/* End XCSwiftPackageProductDependency section */
+
+/* Begin PBXResourcesBuildPhase section */
+		DA0000000000000000000055 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		DA0000000000000000000056 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		DA0000000000000000000053 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		DA0000000000000000000054 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		DA0000000000000000000004 /* DayEchoWatch */ = {isa = PBXTargetDependency; target = DA0000000000000000000042 /* DayEchoWatch */; targetProxy = DA0000000000000000000002 /* Watch app target proxy */; };
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		DA0000000000000000000060 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = DA0000000000000000000023 /* DayEcho.xcconfig */;
+			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		DA0000000000000000000061 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = DA0000000000000000000023 /* DayEcho.xcconfig */;
+			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		DA0000000000000000000062 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				INFOPLIST_FILE = "Config/Phone-Info.plist";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(DAYECHO_ID)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		DA0000000000000000000063 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				INFOPLIST_FILE = "Config/Phone-Info.plist";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(DAYECHO_ID)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		DA0000000000000000000064 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				INFOPLIST_FILE = "Config/Watch-Info.plist";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(DAYECHO_ID).watchkitapp";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 11.0;
+			};
+			name = Debug;
+		};
+		DA0000000000000000000065 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				INFOPLIST_FILE = "Config/Watch-Info.plist";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(DAYECHO_ID).watchkitapp";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 11.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		DA0000000000000000000070 /* Project */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DA0000000000000000000060 /* Debug */,
+				DA0000000000000000000061 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		DA0000000000000000000071 /* DayEcho */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DA0000000000000000000062 /* Debug */,
+				DA0000000000000000000063 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		DA0000000000000000000072 /* DayEchoWatch */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DA0000000000000000000064 /* Debug */,
+				DA0000000000000000000065 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = DA0000000000000000000010 /* Project object */;
+}

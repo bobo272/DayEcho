@@ -1,0 +1,219 @@
+import Foundation
+import Security
+import CryptoKit
+import Network
+import dnssd
+
+struct Notice: LocalizedError {
+    let message: String
+    init(_ text: String) { message = text }
+    var errorDescription: String? { message }
+}
+
+enum Connection {
+    static let query: [String:Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: Bundle.main.bundleIdentifier ?? "DayEcho",
+        kSecAttrAccount as String: "gateway"
+    ]
+    static func read() -> Pairing? {
+        var q = query
+        q[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data, let p = try? JSONDecoder().decode(Pairing.self, from: data),
+              p.valid else { return nil }
+        return p
+    }
+    static func save(_ p: Pairing) throws {
+        guard p.valid else { throw Notice("服务地址、证书指纹或配对令牌无效。") }
+        let value = try JSONEncoder().encode(p)
+        var q = query
+        q[kSecValueData as String] = value
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        var status = SecItemAdd(q as CFDictionary, nil)
+        if status == errSecDuplicateItem {
+            status = SecItemUpdate(query as CFDictionary, [kSecValueData as String:value] as CFDictionary)
+        }
+        if status != errSecSuccess { throw Notice("无法保存到钥匙串。") }
+    }
+    static func clear() throws {
+        let code = SecItemDelete(query as CFDictionary)
+        if code != errSecSuccess && code != errSecItemNotFound { throw Notice("移除配对失败。") }
+    }
+}
+
+// A pinned endpoint may use the explicit, self-signed certificate paired by the user.
+// No redirects and no trust exceptions for other certificates or hosts.
+private final class SessionPolicy: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    let endpoint: URL
+    let fingerprint: String
+    init(_ url: URL, pin: String) { endpoint = url; fingerprint = pin.lowercased() }
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard !fingerprint.isEmpty else { completionHandler(.performDefaultHandling, nil); return }
+        let space = challenge.protectionSpace
+        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              space.host.lowercased() == endpoint.host?.lowercased(),
+              let trust = space.serverTrust,
+              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+              let cert = chain.first else { completionHandler(.cancelAuthenticationChallenge, nil); return }
+        let hash = SHA256.hash(data: SecCertificateCopyData(cert) as Data).map {String(format: "%02x", $0)}.joined()
+        guard hash == fingerprint else { completionHandler(.cancelAuthenticationChallenge, nil); return }
+        completionHandler(.useCredential, URLCredential(trust: trust))
+    }
+}
+
+// Bonjour announces a possible route. Only the original certificate pin authenticates the Mac.
+private enum MacDiscovery {
+    struct Route: Hashable {
+        let name: String
+        let ip: String
+
+        init?(_ result: NWBrowser.Result) {
+            guard case let .service(name, _, _, _) = result.endpoint,
+                  name.hasPrefix("DayEcho-"), name.count == 24,
+                  name.dropFirst(8).allSatisfy({ $0.isHexDigit }),
+                  case let .bonjour(record) = result.metadata, record["v"] == "1",
+                  let ip = record["addr"], isPrivate(ip) else { return nil }
+            self.name = name
+            self.ip = ip
+        }
+    }
+
+    static func isPrivate(_ text: String) -> Bool {
+        guard let address = IPv4Address(text), address.interface == nil else { return false }
+        let octets = [UInt8](address.rawValue)
+        guard octets.map(String.init).joined(separator: ".") == text else { return false }
+        return octets[0] == 10 || (octets[0] == 172 && (16...31).contains(octets[1]))
+            || (octets[0] == 192 && octets[1] == 168)
+    }
+
+    static func browse(name: String? = nil, excluding oldIP: String? = nil) async throws -> [Route] {
+        try Task.checkCancellation()
+        let parameters = NWParameters.tcp
+        parameters.prohibitedInterfaceTypes = [.cellular]
+        let browser = NWBrowser(for: .bonjourWithTXTRecord(type: "_dayecho._tcp", domain: "local."),
+                                using: parameters)
+        let queue = DispatchQueue(label: "DayEcho.Bonjour")
+        let results = AsyncThrowingStream<[Route], Error>(bufferingPolicy: .bufferingNewest(1)) { events in
+            browser.stateUpdateHandler = { state in
+                switch state {
+                case .waiting(.dns(Int32(kDNSServiceErr_PolicyDenied))), .failed(.dns(Int32(kDNSServiceErr_PolicyDenied))):
+                    events.finish(throwing: Notice("请在系统设置中允许拾声访问本地网络。"))
+                case .failed:
+                    events.finish(throwing: URLError(.cannotFindHost))
+                case .cancelled: events.finish()
+                default: break
+                }
+            }
+            browser.browseResultsChangedHandler = { all, _ in
+                let routes = all.compactMap(Route.init).filter {
+                    (name == nil || name == $0.name) && $0.ip != oldIP
+                }
+                if !routes.isEmpty { events.yield(routes) }
+            }
+            queue.asyncAfter(deadline: .now() + 4) { events.finish() }
+        }
+        browser.start(queue: queue)
+        defer { browser.cancel() }
+        for try await routes in results {
+            try Task.checkCancellation()
+            return Array(Set(routes))
+        }
+        try Task.checkCancellation()
+        return []
+    }
+}
+
+struct Gateway {
+    let pairing: Pairing
+    struct Health: Decodable { let mode, summary: String; let audioEnabled: Bool? }
+    struct Transcript: Decodable { let text: String }
+    struct ErrorReply: Decodable { let error: String }
+
+    func health() async throws -> Health { try await call("health", timeout: 10) }
+
+    /// Read-only hints for the pairing screen. No credential is sent during browsing.
+    static func discover() async throws -> [String] {
+        let routes = try await MacDiscovery.browse()
+        return Set(routes.map(\.name)).sorted()
+    }
+
+    /// Retry only the idempotent health check. A POST always goes to a single verified endpoint.
+    func resolve() async throws -> (Pairing, Health) {
+        guard pairing.valid, !pairing.pin.isEmpty, let url = URL(string: pairing.url),
+              url.port == 8787, let host = url.host, MacDiscovery.isPrivate(host) else {
+            return (pairing, try await health())
+        }
+        do {
+            return (pairing, try await call("health", timeout: 3))
+        } catch let original as URLError {
+            try Task.checkCancellation()
+            let name = "DayEcho-" + pairing.pin.lowercased().prefix(16)
+            let routes = try await MacDiscovery.browse(name: String(name), excluding: host)
+            var reason: Error = original
+            for route in routes.prefix(2) {
+                try Task.checkCancellation()
+                let updated = Pairing(url: "https://\(route.ip):8787", token: pairing.token, pin: pairing.pin)
+                do {
+                    let status: Health = try await Gateway(pairing: updated).call("health", timeout: 3)
+                    return (updated, status)
+                } catch let error as URLError {
+                    try Task.checkCancellation()
+                    reason = error
+                }
+            }
+            if (reason as? URLError)?.code == .cancelled {
+                throw Notice("无法确认 Mac 的证书，未发送资料。请核对配对信息。")
+            }
+            throw reason
+        }
+    }
+
+    func transcribe(_ data: Data, id: String) async throws -> String {
+        let value: Transcript = try await call("v1/transcribe", body: data, id: id)
+        let result = value.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !result.isEmpty else { throw Notice("未识别到文字，可手动编辑或重新尝试。") }
+        return result
+    }
+    func digest(_ input: DigestRequest) async throws -> Digest {
+        let result: Digest = try await call("v1/digest", body: JSONEncoder().encode(input), timeout: 900)
+        guard !result.journal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Notice("没有生成正文。") }
+        return result.vetted(against: input)
+    }
+
+    private func call<T:Decodable>(_ path: String, body: Data? = nil, id: String? = nil,
+                                    timeout: TimeInterval = 180) async throws -> T {
+        try Task.checkCancellation()
+        guard pairing.valid, let url = URL(string: pairing.url) else { throw Notice("请先完成服务配对。") }
+        let policy = SessionPolicy(url, pin: pairing.pin)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.urlCredentialStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.timeoutIntervalForResource = timeout
+        let session = URLSession(configuration: configuration, delegate: policy, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        var request = URLRequest(url: url.appendingPathComponent(path), timeoutInterval: timeout)
+        request.setValue("Bearer \(pairing.token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            request.httpMethod = "POST"
+            request.setValue(id == nil ? "application/json" : "audio/mp4", forHTTPHeaderField: "Content-Type")
+            request.setValue(id, forHTTPHeaderField: "X-Clip-ID")
+            request.httpBody = body
+        }
+        let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard 200..<300 ~= code else {
+            let message = (try? JSONDecoder().decode(ErrorReply.self, from: data))?.error
+            throw Notice(message ?? "服务请求失败（\(code)）。")
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+}

@@ -1,0 +1,145 @@
+import SwiftUI
+
+struct TimelinePage: View {
+    @EnvironmentObject var book: JournalStore
+    @Binding var detail: Clip?
+    @Binding var adding: Bool
+    @Binding var files: Bool
+    let namespace: Namespace.ID
+    @State private var showingSessions = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let rows = book.rows
+        let sessions = (book.archive.sessions ?? []).filter { $0.day == book.key }
+        LazyVStack(alignment: .leading, spacing: 18) {
+            if !book.demo && book.waitingForMac {
+                VStack(alignment: .leading, spacing: 9) {
+                    Label("暂时连不上 Mac", systemImage: "wifi.slash").font(.headline)
+                    Text("录音已留在手机。连接恢复后可重试。").font(.subheadline).foregroundStyle(.secondary)
+                    Button("现在重连") { book.reconnect() }.buttonStyle(.glass).disabled(book.busy)
+                }.paperPanel()
+            }
+            if rows.isEmpty {
+                welcome
+            } else {
+                LazyVStack(spacing: 0) {
+                    ForEach(rows) { row in
+                        Button { detail = row } label: {
+                            ClipRow(clip: row, working: book.activeID == row.id)
+                        }
+                        .buttonStyle(RowPress())
+                        .matchedTransitionSource(id: row.id, in: namespace)
+                        if row.id != rows.last?.id { Divider().padding(.leading, typeSize.isAccessibilitySize ? 16 : 65) }
+                    }
+                }
+                .background(Palette.surface, in: .rect(cornerRadius: 26))
+                if book.entry == nil && rows.contains(where: \.ready) {
+                    Button { book.tab = 1 } label: {
+                        Label("整理这一天", systemImage: "book.pages")
+                            .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
+                    }.buttonStyle(.glassProminent).controlSize(.large)
+                }
+            }
+            if !book.demo && !sessions.isEmpty {
+                DisclosureGroup(isExpanded: $showingSessions) {
+                    ForEach(sessions, id: \.id) { session in
+                        DisclosureGroup {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("开启 \(Clock.duration(session.elapsed))  ·  保存 \(Clock.duration(session.saved))")
+                                if let reduction = session.reduction { Text("跳过约 \(reduction)% 的音频时长") }
+                                if let a = session.startPercent, let b = session.endPercent { Text("手表电量  \(a)% → \(b)%") }
+                                if let rate = session.drainPerHour {
+                                    Text(String(format: "整表平均每小时下降 %.1f 个百分点", rate))
+                                }
+                            }.frame(maxWidth: .infinity, alignment: .leading).font(.footnote).foregroundStyle(.secondary)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("\(Clock.time(session.startedAt))  \(session.continuous ? "完整录音" : "人声筛选")")
+                                Text(session.reason).foregroundStyle(session.reason == "手动结束" ? Color.secondary : Color.orange)
+                            }.font(.subheadline)
+                        }.padding(.top, 10)
+                    }
+                } label: {
+                    Label("录音与耗电", systemImage: "applewatch").font(.headline)
+                }.paperPanel()
+            }
+        }
+    }
+
+    private var welcome: some View {
+        VStack(spacing: 18) {
+            VStack(spacing: 9) {
+                Image(systemName: "applewatch.radiowaves.left.and.right")
+                    .symbolRenderingMode(.hierarchical).font(.system(size: 45, weight: .medium)).foregroundStyle(.tint)
+                    .padding(.bottom, 5).accessibilityHidden(true)
+                Text(Calendar.current.isDateInToday(book.day) ? "今天还没有记录" : "这一天还没有记录").font(.title3.weight(.semibold))
+                Text("在 Apple Watch 上打开「拾声」并开始记录。\n保存的片段会自动同步到这里。")
+                    .font(.subheadline).lineSpacing(4).foregroundStyle(.primary.opacity(0.68))
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            }
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
+            layout {
+                Button("写手记", systemImage: "square.and.pencil") { adding = true }
+                    .buttonStyle(.glassProminent)
+                Button("导入录音", systemImage: "square.and.arrow.down") { files = true }
+                    .buttonStyle(.glass).accessibilityHint("选择 M4A 文件")
+            }.font(.subheadline.weight(.semibold)).controlSize(.large)
+            Button("查看示例日记") { book.demo = true; book.tab = 1 }.font(.subheadline)
+        }.frame(maxWidth: .infinity).padding(.vertical, 26)
+    }
+}
+
+struct RowPress: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(.primary.opacity(configuration.isPressed ? 0.045 : 0), in: .rect(cornerRadius: 22))
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.982 : 1)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: configuration.isPressed)
+    }
+}
+
+private struct ClipRow: View {
+    let clip: Clip
+    let working: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var note: Bool { clip.origin == "手记" }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 13) {
+            if !typeSize.isAccessibilitySize {
+                Image(systemName: note ? "pencil.line" : clip.origin == "文件导入" ? "doc.waveform" : "waveform")
+                    .font(.system(size: 17,weight: .semibold))
+                    .foregroundStyle(note ? Color.orange : Palette.ink)
+                    .frame(width: 36, height: 36)
+                    .background((note ? Color.orange : Palette.ink).opacity(0.10), in: Circle())
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 7) {
+                    Text(Clock.time(clip.start)).font(.system(.headline,design: .rounded)).monospacedDigit()
+                        .layoutPriority(1)
+                    Text(clip.origin).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if clip.duration > 0 {
+                        Text(Clock.duration(clip.duration)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                }
+                if clip.ready {
+                    Text(clip.text).font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                        .lineSpacing(3).foregroundStyle(.primary.opacity(0.73))
+                } else if let issue = clip.problem {
+                    Text(issue).font(.subheadline).foregroundStyle(.orange)
+                } else {
+                    HStack(spacing: 6) {
+                        if working { ProgressView().controlSize(.small) }
+                        Text(working ? "正在转写" : clip.pendingNetwork == true ? "等待连接 Mac" : "等待转写")
+                    }.font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+        }.padding(.vertical, 17).padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+    }
+}

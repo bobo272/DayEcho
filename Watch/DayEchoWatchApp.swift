@@ -1,0 +1,285 @@
+import SwiftUI
+import WatchKit
+
+@main
+struct DayEchoWatchApp: App {
+    @StateObject private var recorder = WatchRecorder()
+    var body: some Scene {
+        WindowGroup { WatchFace(recorder: recorder) }
+            .backgroundTask(.watchConnectivity) { [recorder] in
+                await recorder.handleConnectivityWake()
+            }
+    }
+}
+
+private struct WatchFace: View {
+    private enum Panel: String, Identifiable {
+        case settings = "录音设置", sync = "记录与同步"
+        var id: Self { self }
+    }
+
+    @ObservedObject var recorder: WatchRecorder
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.isLuminanceReduced) private var dimmed
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("batteryGuard") private var batteryGuard = true
+    @State private var continuous = false
+    @State private var confirm = false
+    @State private var panel: Panel?
+
+    private let ice = Color(red: 0.40, green: 0.83, blue: 1)
+    private let red = Color(red: 1, green: 0.25, blue: 0.17)
+    private var busy: Bool { recorder.status == "正在准备" || recorder.status == "正在保存" }
+    private var quiet: Bool { dimmed || phase != .active || ProcessInfo.processInfo.isLowPowerModeEnabled }
+    private var animate: Bool { !quiet && !reduceMotion }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let height = geometry.size.height
+            let buttonSize = max(44, min(68, height * 0.33, width - 88))
+            VStack(spacing: 0) {
+                HStack(spacing: 5) {
+                    Circle().fill(recorder.recording ? red : ice).frame(width: 6, height: 6)
+                    Text(recorder.status)
+                        .foregroundStyle(recorder.recording ? .white : ice)
+                        .font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
+                }
+                .frame(height: height * 0.115)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(recorder.recording ? "录音中，\(recorder.status)" : recorder.status)
+
+                Text(clock(recorder.elapsed))
+                    .font(.system(size: min(width * 0.22, height * 0.205), weight: .medium, design: .rounded))
+                    .monospacedDigit().minimumScaleFactor(0.7).lineLimit(1)
+                    .frame(height: height * 0.25)
+                    .accessibilityLabel("记录时长 \(clock(recorder.elapsed))")
+
+                LevelStrip(active: recorder.recording, level: recorder.level, elapsed: recorder.elapsed,
+                           live: !quiet && panel == nil, glow: animate && !reduceTransparency)
+                    .padding(.vertical, height * 0.018).padding(.horizontal, width * 0.035)
+                    .accessibilityHidden(true)
+
+                HStack(spacing: 0) {
+                    accessory(.settings, symbol: "slider.horizontal.3", size: buttonSize)
+                    recordButton(size: buttonSize)
+                    accessory(.sync, symbol: "arrow.triangle.2.circlepath", size: buttonSize)
+                }
+                .frame(height: buttonSize)
+                if height >= 138 {
+                    Text(footer)
+                        .font(.caption2).monospacedDigit().foregroundStyle(.white.opacity(0.68))
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                        .frame(height: height * 0.125)
+                }
+            }
+            .frame(width: width, height: height)
+            .opacity(dimmed ? 0.62 : 1)
+        }
+        .background(Color.black.ignoresSafeArea())
+        .sheet(item: $panel) { page in
+            NavigationStack {
+                List {
+                    switch page {
+                    case .settings: settings
+                    case .sync: sync
+                    }
+                }
+                .navigationTitle(page.rawValue)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭", systemImage: "xmark") { panel = nil }
+                    }
+                }
+            }
+            .alert("拾声", isPresented: errorShown(in: page)) {
+                Button("知道了", role: .cancel) {}
+            } message: { Text(recorder.errorMessage ?? "") }
+        }
+        .alert("确认开始录音？", isPresented: $confirm) {
+            Button("已获许可，开始") {
+                guard !busy, !recorder.recording, recorder.errorMessage == nil else { return }
+                recorder.start(continuous: continuous, protect: batteryGuard)
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(continuous
+                 ? "完整录音会保留静音。请先告知参与者并获得许可。"
+                 : "检测人声时麦克风会持续开启。请先告知参与者并获得许可。")
+        }
+        .alert("拾声", isPresented: errorShown(in: nil)) {
+            Button("知道了", role: .cancel) {}
+        } message: { Text(recorder.errorMessage ?? "") }
+        .onChange(of: recorder.recording) { _, running in
+            if running { WKInterfaceDevice.current().play(.start) }
+        }
+    }
+
+    private var footer: String {
+        if !recorder.recording && recorder.elapsed == 0 {
+            return continuous ? "完整录音模式" : "人声检测模式"
+        }
+        return "已保存  \(clock(recorder.saved))"
+    }
+
+    private func recordButton(size: CGFloat) -> some View {
+        let side = size * (recorder.recording ? 0.41 : 0.80)
+        return Button {
+            guard !busy else { return }
+            if recorder.recording {
+                recorder.stop()
+                WKInterfaceDevice.current().play(.stop)
+            } else {
+                confirm = true
+            }
+        } label: {
+            ZStack {
+                Circle().strokeBorder(.white.opacity(0.56), lineWidth: 2)
+                if busy {
+                    ProgressView().controlSize(.small).tint(ice)
+                } else {
+                    RoundedRectangle(cornerRadius: recorder.recording ? side * 0.19 : side / 2,
+                                     style: .continuous)
+                        .fill(red.gradient)
+                        .frame(width: side, height: side)
+                        .animation(animate ? .smooth(duration: 0.22) : nil, value: recorder.recording)
+                }
+            }
+            .frame(width: size, height: size)
+            .contentShape(Circle())
+        }
+        .buttonStyle(RecordPress(animated: animate))
+        .disabled(busy)
+        .accessibilityLabel(busy ? recorder.status : recorder.recording ? "停止录音" : "开始记录")
+        .accessibilityHint(recorder.recording || busy ? "" : "确认许可后开始")
+    }
+
+    private func accessory(_ page: Panel, symbol: String, size: CGFloat) -> some View {
+        let diameter = min(42, max(34, size * 0.66))
+        return Button { panel = page } label: {
+            Image(systemName: symbol)
+                .font(.system(size: diameter * 0.43, weight: .medium))
+                .frame(width: diameter, height: diameter)
+                .background {
+                    if #available(watchOS 26, *), !quiet, !reduceTransparency {
+                        Circle().fill(.white.opacity(0.06))
+                            .glassEffect(.regular.interactive(!reduceMotion), in: Circle())
+                    } else {
+                        Circle().fill(Color(white: 0.14))
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if page == .sync && recorder.pending > 0 {
+                        Text(recorder.pending > 99 ? "99+" : "\(recorder.pending)")
+                            .font(.system(size: 10, weight: .bold).monospacedDigit())
+                            .padding(.horizontal, 3).frame(minWidth: 16, minHeight: 16)
+                            .background(Color(red: 0.06, green: 0.45, blue: 0.96), in: Capsule())
+                            .offset(x: 3, y: -3)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(page.rawValue)
+        .accessibilityValue(page == .sync ? "\(recorder.pending) 段待确认" : continuous ? "完整录音" : "人声检测")
+    }
+
+    @ViewBuilder private var settings: some View {
+        Section {
+            Toggle("完整录音", isOn: $continuous)
+        } footer: {
+            Text(continuous ? "保留静音时段，适合课堂。" : "只保存人声片段。安静时麦克风仍在使用。")
+        }
+        .disabled(recorder.recording || busy)
+        Section {
+            Toggle("低电量保护", isOn: $batteryGuard)
+        } footer: {
+            Text("开启后，未充电且电量降至 15% 或以下时停止录音。")
+            if recorder.recording || busy { Text("停止录音后可修改设置。") }
+        }
+        .disabled(recorder.recording || busy)
+    }
+
+    @ViewBuilder private var sync: some View {
+        Section {
+            LabeledContent("总时长", value: clock(recorder.elapsed))
+            LabeledContent("已保存", value: clock(recorder.saved))
+        }
+        .font(.caption.monospacedDigit())
+        Section {
+            Button {
+                recorder.retry()
+                WKInterfaceDevice.current().play(.click)
+            } label: {
+                Label(recorder.pending == 0 ? "暂无待传片段" : "重试同步 · \(recorder.pending) 段",
+                      systemImage: "arrow.triangle.2.circlepath")
+            }
+            .disabled(recorder.pending == 0)
+        } footer: {
+            Text("iPhone 确认收到后，手表才会删除对应片段。")
+        }
+    }
+
+    private func errorShown(in page: Panel?) -> Binding<Bool> {
+        Binding(get: { panel == page && recorder.errorMessage != nil },
+                set: { if !$0 && panel == page { recorder.errorMessage = nil } })
+    }
+
+    private func clock(_ seconds: Double) -> String {
+        let t = Int(seconds)
+        return String(format: "%02d:%02d:%02d", t / 3600, t / 60 % 60, t % 60)
+    }
+}
+
+private struct RecordPress: ButtonStyle {
+    let animated: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && animated ? 0.92 : 1)
+            .opacity(configuration.isPressed ? 0.76 : 1)
+            .animation(animated ? .easeOut(duration: 0.12) : nil, value: configuration.isPressed)
+    }
+}
+
+/// The idle silhouette is decorative. Once running, use the real input peaks, newest at center.
+/// No display link or independent timer runs while the watch is asleep.
+private struct LevelStrip: View {
+    let active: Bool
+    let level, elapsed: Double
+    let live, glow: Bool
+    @State private var peaks: [CGFloat] = []
+
+    private let idle: [CGFloat] = [0.93, 0.45, 0.69, 0.28, 0.51, 0.75, 0.41, 0.22, 0.32,
+                                   0.17, 0.48, 0.31, 0.18, 0.28, 0.15, 0.09, 0.15, 0.06]
+    var body: some View {
+        Canvas { context, size in
+            let pitch = size.width / CGFloat(idle.count * 2 - 1)
+            let thickness = max(1.5, pitch * 0.52)
+            var bars = Path()
+            for i in -(idle.count - 1)..<idle.count {
+                let age = abs(i)
+                let value = peaks.indices.contains(age) ? peaks[age] : 0
+                let sample = active ? (live ? value : 0) : idle[age]
+                let h = max(thickness, size.height * sample)
+                let x = size.width / 2 + CGFloat(i) * pitch
+                bars.addRoundedRect(in: CGRect(x: x - thickness / 2, y: (size.height - h) / 2,
+                                               width: thickness, height: h),
+                                    cornerSize: CGSize(width: thickness / 2, height: thickness / 2))
+            }
+            if glow { context.addFilter(.shadow(color: .cyan.opacity(0.35), radius: 3)) }
+            let blue = Color(red: 0.06, green: 0.45, blue: 0.96)
+            context.fill(bars, with: .linearGradient(
+                Gradient(colors: [blue.opacity(0.42), blue, Color(red: 0.50, green: 0.93, blue: 1), blue, blue.opacity(0.42)]),
+                startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0)))
+        }
+        .onChange(of: active) { _, _ in peaks.removeAll() }
+        .onChange(of: live) { _, _ in peaks.removeAll() }
+        .onChange(of: elapsed) { _, _ in
+            guard active, live else { return }
+            peaks.insert(CGFloat(min(1, max(0, level))), at: 0)
+            if peaks.count > idle.count { peaks.removeLast() }
+        }
+    }
+}

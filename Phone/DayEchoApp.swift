@@ -1,0 +1,220 @@
+import SwiftUI
+import BackgroundTasks
+import UniformTypeIdentifiers
+
+@main
+struct DayEchoApp: App {
+    @StateObject private var store: JournalStore
+    @Environment(\.scenePhase) private var phase
+    init() {
+        let model = JournalStore()
+        _store = StateObject(wrappedValue: model)
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: JournalStore.taskID, using: .main) { task in
+            let operation = Task { @MainActor in
+                model.schedule()
+                await model.catchUp()
+                task.setTaskCompleted(success: !Task.isCancelled && model.message == nil)
+            }
+            task.expirationHandler = {
+                operation.cancel()
+                Task { @MainActor in model.cancelBackground() }
+            }
+        }
+    }
+    var body: some Scene {
+        WindowGroup {
+            Root().environmentObject(store).tint(Palette.ink)
+                .task(id: phase == .active && store.connected && !store.demo) {
+                    guard phase == .active, store.connected, !store.demo else { return }
+                    await store.monitorMac()
+                }
+                .onChange(of: phase, initial: true) { _, status in
+                    if status == .active {
+                        store.ingest()
+                        Task { await store.catchUp() }
+                    } else if status == .background { store.schedule() }
+                }
+        }
+    }
+}
+
+struct Root: View {
+    @EnvironmentObject var book: JournalStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var detail: Clip?
+    @State private var adding = false
+    @State private var files = false
+    @State private var picker = false
+    @State private var results = false
+    @State private var draftDay = Date()
+    @Namespace private var clips
+
+    var body: some View {
+        TabView(selection: $book.tab) {
+            Tab("时间线", systemImage: "waveform", value: 0) { screen(false) }
+            Tab("日志", systemImage: "book.pages", value: 1) { screen(true) }
+            Tab("设置", systemImage: "gearshape", value: 2) { Preferences() }
+        }
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .sheet(item: $detail) { row in
+            if !reduceMotion, book.tab == 0 {
+                ClipEditor(clip: row).navigationTransition(.zoom(sourceID: row.id, in: clips))
+            } else {
+                ClipEditor(clip: row)
+            }
+        }
+        .sheet(isPresented: $adding) { ClipEditor(clip: nil) }
+        .sheet(isPresented: $results) { RecordSearch() }
+        .sheet(isPresented: $picker) {
+            NavigationStack {
+                DatePicker("选择日期", selection: $draftDay, displayedComponents: .date)
+                    .datePickerStyle(.graphical).padding(.horizontal).frame(maxHeight: .infinity, alignment: .top)
+                    .environment(\.locale, Locale(identifier: "zh_CN"))
+                    .navigationTitle("选择日期").navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("取消", systemImage: "xmark") { picker = false }
+                        }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成", systemImage: "checkmark") { book.day = draftDay; picker = false }
+                        }
+                    }
+            }
+            .presentationDetents([.height(470), .large])
+            .presentationBackground(.regularMaterial)
+            .presentationDragIndicator(.visible)
+        }
+        .fileImporter(isPresented: $files, allowedContentTypes: [.mpeg4Audio]) {
+            do { book.importAudio(try $0.get()) } catch { book.message = error.localizedDescription }
+        }
+        .alert("拾声", isPresented: Binding(get: {book.message != nil}, set: { if !$0 {book.message = nil} })) {
+            Button("好") { book.message = nil }
+        } message: { Text(book.message ?? "") }
+    }
+
+    private func screen(_ journal: Bool) -> some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 0) {
+                    DayHeading(journal: journal)
+                    dayControls(journal)
+                    Group {
+                        if journal { DigestPage(detail: $detail) }
+                        else {
+                            TimelinePage(detail: $detail, adding: $adding, files: $files, namespace: clips)
+                        }
+                    }
+                    .padding(.horizontal, 18).padding(.bottom, 24)
+                    .id(book.key)
+                    .transition(.opacity)
+                }
+                .frame(maxWidth: 680).frame(maxWidth: .infinity)
+            }
+            .scrollIndicators(.hidden)
+            .background(Palette.paper)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        draftDay = book.day
+                        picker = true
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "calendar").font(.subheadline)
+                            Text(Clock.format(book.day, "M月d日") + (typeSize.isAccessibilitySize ? "" : " " + weekday))
+                                .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                            Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(.secondary)
+                        }.padding(.horizontal, 13)
+                    }
+                    .tint(Palette.title)
+                    .accessibilityLabel("选择日期").accessibilityValue(Clock.format(book.day, "yyyy年M月d日"))
+                }
+                if book.demo {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("退出示例") { book.demo = false }.font(.subheadline.weight(.medium)).tint(Palette.title)
+                    }
+                } else {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        Button("查找记录", systemImage: "magnifyingglass") { results = true }.tint(Palette.title)
+                        Menu {
+                            Button("添加手记", systemImage: "square.and.pencil") { adding = true }
+                            Button("导入 M4A", systemImage: "square.and.arrow.down") { files = true }
+                        } label: { Image(systemName: "plus") }.tint(Palette.title).accessibilityLabel("添加记录")
+                    }
+                }
+            }
+            .sensoryFeedback(.selection, trigger: book.key)
+        }
+    }
+
+    private var weekday: String {
+        book.day.formatted(.dateTime.weekday(.abbreviated).locale(Locale(identifier: "zh_CN")))
+    }
+
+    private func dayControls(_ journal: Bool) -> some View {
+        HStack(spacing: 10) {
+            Text(journal ? "一天回顾" : "时间线").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 3)
+            if !Calendar.current.isDateInToday(book.day) {
+                Button("今天") { changeDay(.now) }
+                    .font(.subheadline.weight(.medium))
+            }
+            GlassEffectContainer(spacing: 4) {
+                HStack(spacing: 9) {
+                    ForEach([-1,1], id: \.self) { n in
+                        Button {
+                            changeDay(Calendar.current.date(byAdding: .day, value: n, to: book.day) ?? book.day)
+                        } label: {
+                            Image(systemName: n > 0 ? "chevron.right" : "chevron.left")
+                                .font(.subheadline.bold()).frame(width: 44, height: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(!reduceMotion), in: .circle)
+                        .accessibilityLabel(n > 0 ? "后一天" : "前一天")
+                    }
+                }
+            }
+            .foregroundStyle(.primary)
+        }.padding(.leading, 23).padding(.trailing, 17).padding(.bottom, 12)
+    }
+
+    private func changeDay(_ day: Date) {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.32)) { book.day = day }
+    }
+}
+
+private struct RecordSearch: View {
+    @EnvironmentObject var book: JournalStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+
+    var body: some View {
+        let rows = book.archive.clips.filter {
+            search.isEmpty || $0.text.localizedCaseInsensitiveContains(search) || $0.day.contains(search)
+        }.sorted { $0.start > $1.start }
+        NavigationStack {
+            List(rows) { row in
+                Button {
+                    book.day = row.start
+                    book.tab = 0
+                    dismiss()
+                } label: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(Clock.format(row.start, "yyyy年M月d日  HH:mm")).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Text(row.ready ? row.text : row.origin).lineLimit(2)
+                    }.padding(.vertical, 5).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                }.buttonStyle(.plain)
+            }
+            .overlay {
+                if rows.isEmpty {
+                    if search.isEmpty { ContentUnavailableView("还没有记录", systemImage: "waveform") }
+                    else { ContentUnavailableView.search(text: search) }
+                }
+            }
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索原文或日期")
+            .navigationTitle("查找记录")
+            .toolbar { Button("完成", systemImage: "xmark") { dismiss() } }
+        }
+    }
+}

@@ -1,0 +1,4 @@
+// 复制为 Config/Local.xcconfig，然后填写个人包名和开发团队 ID。切勿提交本机副本。
+// 包名须唯一，同一个人续签时保持不变。手表包名会自动附加 .watchkitapp。
+DAYECHO_ID = com.example.youralias.dayecho
+// DEVELOPMENT_TEAM = YOUR_TEAM_ID

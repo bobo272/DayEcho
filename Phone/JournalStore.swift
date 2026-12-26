@@ -1,0 +1,329 @@
+import SwiftUI
+import AVFoundation
+import BackgroundTasks
+
+@MainActor
+final class JournalStore: ObservableObject {
+    @Published var archive = Archive()
+    @Published var day = Date.now
+    @Published var message: String?
+    @Published var watch = "等待配对"
+    @Published var activeID: String?
+    @Published var writingDay: String?
+    @Published var service = Connection.read()
+    @Published var model = "检查普通话模型…"
+    @Published var demo = false {
+        didSet { if demo { processing?.cancel() } else { enqueue() } }
+    }
+    @Published var tab = 0
+    @Published var health: Gateway.Health?
+    @Published var connectionIssue: String?
+    @Published var checkingMac = false
+    var routeCheck: Task<(Pairing, Gateway.Health), Error>?
+    var routeRevision = UUID()
+    var approvedSummary: String {
+        get { UserDefaults.standard.string(forKey: "summaryRoute") ?? "codex" }
+        set { UserDefaults.standard.set(newValue, forKey: "summaryRoute") }
+    }
+    @Published var uploading: Bool = UserDefaults.standard.bool(forKey: "audio") {
+        didSet {
+            UserDefaults.standard.set(uploading, forKey: "audio")
+            if !uploading && ready {
+                // A user can withdraw approval between any two queued uploads.
+                var value = archive
+                for index in value.clips.indices where !value.clips[index].ready {
+                    value.clips[index].cloudAllowed = false
+                    value.clips[index].pendingNetwork = nil
+                }
+                do { try commit(value); enqueue() } catch { message = error.localizedDescription }
+            }
+        }
+    }
+    @Published var autoJournal: Bool = UserDefaults.standard.bool(forKey: "evening") {
+        didSet { UserDefaults.standard.set(autoJournal, forKey: "evening"); schedule() }
+    }
+    @Published var cloudText: Bool = UserDefaults.standard.bool(forKey: "text") {
+        didSet {
+            UserDefaults.standard.set(cloudText, forKey: "text")
+            if !cloudText { autoJournal = false }
+        }
+    }
+    private var ready = false
+    private let inbox = Inbox()
+    private var processing: Task<Void,Never>?
+    func cancelBackground() { processing?.cancel() }
+    static let taskID = (Bundle.main.bundleIdentifier ?? "DayEcho") + ".evening"
+    var key: String { Clock.day(day) }
+    var rows: [Clip] { demo ? Sample.clips(day) : archive.clips(on: key) }
+    var entry: JournalEntry? { demo ? Sample.entry(day) : archive.entries[key] }
+    var busy: Bool { activeID != nil || writingDay != nil }
+    var connected: Bool { service != nil }
+
+    init() {
+        do {
+            archive = try Files.load()
+            ready = true
+        } catch {
+            message = "无法读取本机资料。请检查空间并重新打开，旧文件不会被覆盖。"
+        }
+        inbox.received = { [weak self] in self?.ingest() }
+        inbox.sessionInfo = { [weak self] record in
+            guard let self else { return }
+            var next = archive
+            next.addSession(record)
+            do { try commit(next) } catch { self.message = "本次耗电数据保存失败。" }
+        }
+        inbox.status = { [weak self] in self?.watch = $0 }
+
+        #if DEBUG && targetEnvironment(simulator)
+        demo = ProcessInfo.processInfo.arguments.contains("-example")
+        if ProcessInfo.processInfo.arguments.contains("-journal") { tab = 1 }
+        if ProcessInfo.processInfo.arguments.contains("-settings") { tab = 2 }
+        #endif
+        if ready { inbox.activate(); ingest() }
+    }
+
+    private func commit(_ updated: Archive) throws {
+        guard ready else { throw Notice("本机存储暂不可用。") }
+        try Files.save(updated)
+        archive = updated
+    }
+
+    func ingest() {
+        guard ready, let files = try? Files.fm.contentsOfDirectory(at: Files.incoming, includingPropertiesForKeys: nil) else { return }
+        for index in files where index.pathExtension == "json" {
+            let part = index.deletingPathExtension().appendingPathExtension("m4a")
+            do {
+                var clip = try JSONDecoder().decode(Clip.self, from: Data(contentsOf: index))
+                guard UUID(uuidString: clip.id) != nil else { continue }
+                if !archive.knows(clip.id) {
+                    _ = try AVAudioFile(forReading: part)
+                    try Files.safeCopy(part, to: Files.audio(clip.id))
+                    var next = archive
+                    clip.cloudAllowed = uploading
+                    next.clips.append(clip)
+                    try commit(next)
+                }
+                if inbox.acknowledge(clip.id) {
+                    try? Files.fm.removeItem(at: index)
+                    try? Files.fm.removeItem(at: part)
+                }
+            } catch { message = "有录音未能接收，原件仍保留在手表上。" }
+        }
+        enqueue()
+    }
+
+    func importAudio(_ url: URL) {
+        let granted = url.startAccessingSecurityScopedResource()
+        defer { if granted { url.stopAccessingSecurityScopedResource() } }
+        do {
+            guard url.pathExtension.lowercased() == "m4a" else { throw Notice("请选择 M4A 录音。") }
+            let info = try AVAudioFile(forReading: url)
+            let duration = Double(info.length) / info.processingFormat.sampleRate
+            guard duration.isFinite && duration > 0 else { throw Notice("无法读取录音时长。") }
+            let clip = Clip(id: UUID().uuidString, start: .now, duration: duration, origin: "文件导入", cloudAllowed: uploading)
+            let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            if uploading && (duration > 900 || bytes > 24_000_000) {
+                throw Notice("云端单段上限为 15 分钟和 24 MB，请先拆分或关闭云端转写。")
+            }
+            let dest = Files.audio(clip.id)
+            try Files.safeCopy(url, to: dest)
+            var next = archive
+            next.clips.append(clip)
+            do { try commit(next) } catch { try? Files.fm.removeItem(at: dest); throw error }
+            day = clip.start
+            enqueue()
+        } catch { message = error.localizedDescription }
+    }
+
+    func saveText(_ text: String, for clip: Clip?, date: Date) throws {
+        let result = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !demo && !result.isEmpty else { throw Notice("请先退出示例并填写内容。") }
+        var next = archive
+        if let clip {
+            guard let index = next.clips.firstIndex(where: { $0.id == clip.id }) else { throw Notice("该记录已移除。") }
+            next.clips[index].text = result
+            next.clips[index].problem = nil
+            next.entries[clip.day]?.outdated = true
+        } else {
+            next.clips.append(Clip(id: UUID().uuidString, start: date, duration: 0, origin: "手记", hasAudio: false, text: result))
+            day = date
+        }
+        try commit(next)
+    }
+
+    func delete(_ clip: Clip, audioOnly: Bool) {
+        guard !demo, activeID != clip.id else { return }
+        var next = archive
+        if audioOnly {
+            guard clip.ready, let i = next.clips.firstIndex(where: { $0.id == clip.id }) else { return }
+            next.clips[i].hasAudio = false
+        } else { next.remove(clip.id) }
+        do {
+            try commit(next)
+            if clip.hasAudio && Files.fm.fileExists(atPath: Files.audio(clip.id).path) {
+                try Files.fm.removeItem(at: Files.audio(clip.id))
+            }
+        } catch { message = "删除未完整执行。\(error.localizedDescription)" }
+    }
+
+    func retry(_ id: String? = nil) {
+        var next = archive
+        for i in next.clips.indices where (id == nil && next.clips[i].problem != nil) || id == next.clips[i].id {
+            next.clips[i].problem = nil
+            next.clips[i].pendingNetwork = nil
+            next.clips[i].cloudAllowed = uploading
+        }
+        do { try commit(next); enqueue() } catch { message = error.localizedDescription }
+    }
+
+    @Published var waitingForMac = false
+    private var lastFailure: Date?
+    func reconnect() {
+        lastFailure = nil
+        enqueue()
+    }
+    func enqueue() {
+        guard processing == nil, ready, !demo else { return }
+        processing = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.activeID = nil
+                self.processing = nil
+            }
+            if !uploading || (lastFailure?.timeIntervalSinceNow ?? -90) <= -60 { waitingForMac = false }
+            while !demo, !Task.isCancelled, let clip = archive.clips.first(where: {
+                $0.hasAudio && !$0.ready && $0.problem == nil && !(self.waitingForMac && $0.canUpload(enabled: self.uploading))
+            }) {
+                activeID = clip.id
+                let file = Files.audio(clip.id)
+                var result = clip
+                do {
+                    result.pendingNetwork = nil
+                    if clip.canUpload(enabled: uploading) {
+                        guard let service else { throw Notice("请先配对 Mac，或切回本地转写。") }
+                        let mode: Gateway.Health
+                        let endpoint: Pairing
+                        do { (endpoint, mode) = try await verifiedMac() }
+                        catch let issue as URLError where [.notConnectedToInternet,.timedOut,.cannotConnectToHost,
+                            .cannotFindHost,.networkConnectionLost,.dnsLookupFailed].contains(issue.code) {
+                            guard !Task.isCancelled, uploading else { break }
+                            lastFailure = .now
+                            waitingForMac = true
+                            var deferred = archive
+                            for i in deferred.clips.indices where deferred.clips[i].canUpload(enabled: true) {
+                                deferred.clips[i].pendingNetwork = true
+                            }
+                            try commit(deferred)
+                            break
+                        }
+                        try Task.checkCancellation()
+                        guard mode.mode == "live", mode.audioEnabled != false, uploading, !demo, self.service?.token == service.token else {
+                            throw Notice("未开启正式转写服务，录音留在手机。")
+                        }
+                        result.text = try await Gateway(pairing: endpoint).transcribe(Data(contentsOf: file), id: clip.id)
+                    } else {
+                        result.text = try await LocalTranscriber.transcribe(file)
+                    }
+                } catch {
+                    if Task.isCancelled { break }
+                    result.problem = error.localizedDescription
+                }
+                var next = archive
+                guard let i = next.clips.firstIndex(where: { $0.id == clip.id }) else { continue }
+                next.clips[i] = result
+                do { try commit(next) } catch { message = "未能保存转写，请检查存储空间。"; break }
+            }
+        }
+    }
+
+    func makeDigest(_ forDay: String) async {
+        guard !demo, cloudText, let service, writingDay == nil else { return }
+        let input = DigestRequest(day: forDay, clips: archive.clips)
+        guard !input.clips.isEmpty else { return }
+        writingDay = forDay
+        defer { writingDay = nil }
+        do {
+            let (endpoint, status) = try await verifiedMac()
+            let client = Gateway(pairing: endpoint)
+            try Task.checkCancellation()
+            guard !demo, status.mode == "live", cloudText, self.service?.token == service.token else {
+                throw Notice("演示服务不接收个人资料，请开启正式模式。")
+            }
+            guard status.summary == approvedSummary else {
+                throw Notice("Mac 汇总方式已改变，请在设置中重新确认。")
+            }
+            let value = try await client.digest(input)
+            guard !Task.isCancelled, cloudText,
+                  input.clips.allSatisfy({ line in archive.clips.contains { $0.id == line.id && $0.text == line.text } })
+            else { return }
+            var next = archive
+            let old = next.entries[forDay]
+            var entry = JournalEntry(digest: value, ids: input.clips.map(\.id))
+            if let old {
+                for i in value.tasks.indices where old.completed.contains(where: { old.digest.tasks[$0] == value.tasks[i] }) {
+                    entry.completed.insert(i)
+                }
+                for i in value.plan.indices where old.scheduled.contains(where: { old.digest.plan[$0] == value.plan[i] }) {
+                    entry.scheduled.insert(i)
+                }
+            }
+            next.entries[forDay] = entry
+            try commit(next)
+        } catch {
+            if !Task.isCancelled && !demo { message = "汇总未完成，已保留原文。\n\(error.localizedDescription)" }
+        }
+    }
+    func toggle(_ index: Int, plan: Bool, at date: String) {
+        var next = archive
+        guard var entry = next.entries[date] else { return }
+        if plan {
+            guard entry.digest.plan.indices.contains(index) else { return }
+            entry.scheduled.insert(index)
+        } else if entry.digest.tasks.indices.contains(index) {
+            if entry.completed.contains(index) { entry.completed.remove(index) } else { entry.completed.insert(index) }
+        }
+        next.entries[date] = entry
+        do { try commit(next) } catch { message = error.localizedDescription }
+    }
+    func pair(_ p: Pairing) async throws {
+        guard !busy else { throw Notice("当前正在处理录音或日志，请稍后配对。") }
+        let (verified, status) = try await Gateway(pairing: p).resolve()
+        try Task.checkCancellation()
+        guard !demo, !busy else { throw Notice("请先退出示例，等当前任务完成后再配对。") }
+        guard ["live","mock"].contains(status.mode) else { throw Notice("服务模式无效。") }
+        try Connection.save(verified)
+        resetRoute()
+        uploading = false; cloudText = false
+        service = verified; health = status
+    }
+    func forget() {
+        do {
+            try Connection.clear()
+            resetRoute()
+            uploading = false; cloudText = false
+            service = nil; health = nil
+        } catch { message = error.localizedDescription }
+    }
+
+    func schedule() {
+        let scheduler = BGTaskScheduler.shared
+        scheduler.cancel(taskRequestWithIdentifier: Self.taskID)
+        guard autoJournal && cloudText else { return }
+        let job = BGProcessingTaskRequest(identifier: Self.taskID)
+        job.requiresNetworkConnectivity = true
+        let tonight = Calendar.current.date(bySettingHour: 21, minute: 30, second: 0, of: Date.now) ?? .now
+        job.earliestBeginDate = tonight > Date.now ? tonight : .now.addingTimeInterval(3600)
+        do { try scheduler.submit(job) } catch { watch = "定时任务受限，打开 App 后补做" }
+    }
+    func catchUp() async {
+        enqueue()
+        await processing?.value
+        guard autoJournal && cloudText && !demo && !Task.isCancelled else { return }
+        let todo = archive.pendingDigests(now: .now).suffix(3)
+        for date in todo {
+            guard !demo && !Task.isCancelled && autoJournal && !waitingForMac else { break }
+            await makeDigest(date)
+        }
+    }
+}
