@@ -7,7 +7,7 @@ import WatchKit
 final class WatchRecorder: NSObject, ObservableObject {
     @Published private(set) var recording = false
     private(set) var limit: RecordingLimit = .manual
-    @Published private(set) var detectingSpeech = false
+    private var meterMode: RecordingMeter.Mode = .background
     @Published private(set) var elapsed: TimeInterval = 0
     @Published private(set) var saved: TimeInterval = 0
     @Published private(set) var pending = 0
@@ -130,6 +130,7 @@ final class WatchRecorder: NSObject, ObservableObject {
                 let capture = try AudioPipeline(input: input.outputFormat(forBus: 0), continuous: continuous, limit: limit) { [weak self] event in
                     DispatchQueue.main.async { [weak self] in self?.handle(event) }
                 }
+                capture.setMeterMode(meterMode)
                 try capture.install(on: input)
                 engine = source
                 pipeline = capture
@@ -160,6 +161,12 @@ final class WatchRecorder: NSObject, ObservableObject {
         }
     }
 
+    func setMeterMode(_ mode: RecordingMeter.Mode) {
+        guard mode != meterMode else { return }
+        meterMode = mode
+        pipeline?.setMeterMode(mode)
+    }
+
     func mark() {
         guard recording else { return }
         pipeline?.mark()
@@ -183,7 +190,6 @@ final class WatchRecorder: NSObject, ObservableObject {
         engine = nil
         try? AVAudioSession.sharedInstance().setActive(false)
         recording = false
-        detectingSpeech = false
         level = 0
     }
 
@@ -259,11 +265,11 @@ final class WatchRecorder: NSObject, ObservableObject {
         case let .progress(time, written, writing, amplitude):
             elapsed = time
             if markHint != nil, time >= markHintUntil { markHint = nil }
-            saved = written
+            if saved != written { saved = written }
             guard recording else { return }
-            detectingSpeech = !continuous && writing
-            level = amplitude
-            status = continuous ? "连续录音" : (writing ? "正在保存人声" : "检测人声")
+            if level != amplitude { level = amplitude }
+            let next = continuous ? "连续录音" : (writing ? "正在保存人声" : "检测人声")
+            if status != next { status = next }
         case let .mark(issue):
             guard recording else { return }
             if issue == nil { markCount += 1 }

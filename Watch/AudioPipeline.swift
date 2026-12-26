@@ -72,7 +72,7 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
     private var frame: AVAudioFramePosition = 0
     private var writtenFrames: AVAudioFramePosition = 0
     private var start: Date?
-    private var lastMeterTime: Double = -1
+    private var meter = RecordingMeter()
     private var segment: (file: AVAudioFile, id: UUID, day: RecordingDay, frames: Int64, previous: UUID?)?
     private var marks = [Int]()
     private var finishing = false
@@ -97,6 +97,10 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
             request.overlapFactor = 0.25
             try analyzer.add(request, withObserver: self)
         }
+    }
+
+    func setMeterMode(_ mode: RecordingMeter.Mode) {
+        queue.async { self.meter.select(mode) }
     }
 
     func install(on node: AVAudioInputNode) throws {
@@ -148,15 +152,17 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
             guard !self.finished else { return }
             self.analyzer?.analyze(mono, atAudioFramePosition: self.frame)
             self.frame += Int64(accepted)
-            if self.gate.elapsed - self.lastMeterTime >= 0.5 {
-                self.lastMeterTime = self.gate.elapsed
+            let time = Double(self.frame) / self.format.sampleRate
+            if let level = self.meter.level(at: time, measuring: {
                 var peak: Float = 0
                 if let samples = mono.floatChannelData?[0] {
                     for index in stride(from: 0, to: Int(accepted), by: 8) {
                         peak = max(peak, abs(samples[index]))
                     }
                 }
-                self.progress(level: min(1, sqrt(Double(peak) * 2)))
+                return min(1, sqrt(Double(peak) * 2))
+            }) {
+                self.progress(level: level)
             }
             if self.frame == self.window.end { self.report(.limitReached) }
         }
@@ -212,7 +218,7 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
     }
 
     private func progress(level: Double) {
-        let elapsed = frame == window.end ? Double(frame) / format.sampleRate : gate.elapsed
+        let elapsed = Double(frame) / format.sampleRate
         report(.progress(elapsed: elapsed, saved: Double(writtenFrames) / format.sampleRate,
                          writing: gate.writing, level: level))
     }

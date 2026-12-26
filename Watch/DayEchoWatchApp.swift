@@ -34,6 +34,9 @@ private struct WatchFace: View {
     private var busy: Bool { recorder.status == "正在准备" || recorder.status == "正在保存" }
     private var quiet: Bool { dimmed || phase != .active || ProcessInfo.processInfo.isLowPowerModeEnabled }
     private var animate: Bool { !quiet && !reduceMotion }
+    private var meterMode: RecordingMeter.Mode {
+        .init(visible: phase == .active && !dimmed, showWaveform: animate && panel == nil)
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -58,7 +61,7 @@ private struct WatchFace: View {
                     .accessibilityLabel("记录时长 \(clock(recorder.elapsed))")
 
                 LevelStrip(active: recorder.recording, level: recorder.level, elapsed: recorder.elapsed,
-                           live: !quiet && panel == nil, glow: animate && !reduceTransparency)
+                           live: meterMode == .waveform, glow: animate && !reduceTransparency)
                     .padding(.vertical, height * 0.018).padding(.horizontal, width * 0.035)
                     .accessibilityHidden(true)
 
@@ -112,6 +115,7 @@ private struct WatchFace: View {
         .alert("拾声", isPresented: errorShown(in: nil)) {
             Button("知道了", role: .cancel) {}
         } message: { Text(recorder.errorMessage ?? "") }
+        .onChange(of: meterMode, initial: true) { _, mode in recorder.setMeterMode(mode) }
         .onChange(of: phase) { _, next in
             if next == .active { recorder.resumeSync() }
         }
