@@ -9,6 +9,7 @@ struct ClipEditor: View {
     @State private var text = ""
     @State private var date = Date()
     @State private var draftID = UUID()
+    @State private var includeText = true
     @State private var initialized = false
     @State private var closing = false
     @State private var draftFailed = false
@@ -27,7 +28,7 @@ struct ClipEditor: View {
     private var transcribing: Bool { clip != nil && book.activeID == clip?.id }
     private var draft: NoteDraft? {
         guard clip == nil, !book.demo, book.canStoreDraft, initialized, !closing else { return nil }
-        return NoteDraft(id: draftID, date: date, text: text)
+        return NoteDraft(id: draftID, date: date, text: text, excludedFromSummary: includeText ? nil : true)
     }
     private var hasChanges: Bool {
         !book.demo && (text != (current?.text ?? "") || (clip == nil && book.draft?.id == draftID))
@@ -50,6 +51,19 @@ struct ClipEditor: View {
                                 .foregroundStyle(.secondary)
                         }
                         .font(.subheadline)
+                    }
+                    if !book.demo {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Toggle("文字参与整理", isOn: participation)
+                                .font(.subheadline.weight(.medium))
+                                .accessibilityIdentifier("clipParticipation")
+                            if !participation.wrappedValue {
+                                Text(clip == nil ? "保留在本机和备份中，不参与日记或批量导出。" :
+                                     "不用于之后的日记、待办和当天原文导出。已生成的日志和转写设置保持不变。")
+                                    .font(.footnote).foregroundStyle(Palette.detail)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
                     }
                     Divider()
                     editor
@@ -107,6 +121,7 @@ struct ClipEditor: View {
                 draftID = note.id
                 text = note.text
                 date = note.date
+                includeText = note.excludedFromSummary != true
             } else {
                 text = current?.text ?? ""
                 if let seconds = current?.resumeAt {
@@ -284,7 +299,7 @@ struct ClipEditor: View {
                 .focused($editing)
                 .font(.body).lineSpacing(6)
                 .scrollContentBackground(.hidden)
-                .frame(minHeight: 260)
+                .frame(minHeight: clip == nil && editing ? 150 : 260)
                 .disabled(book.demo || transcribing)
                 .accessibilityLabel(clip == nil ? "手记" : "原文")
                 .overlay(alignment: .topLeading) {
@@ -303,7 +318,7 @@ struct ClipEditor: View {
         Button("删除…", systemImage: "trash", role: .destructive) { deletion = true }
             .font(.subheadline).frame(minHeight: 44)
             .disabled(book.activeID == row.id || book.writingDay != nil)
-            .confirmationDialog("删除整条会一并移除当天日志。已加入系统日历的事件不会删除。", isPresented: $deletion, titleVisibility: .visible) {
+            .confirmationDialog("删除整条会一并移除引用它的日志。已加入系统日历的事件不会删除。", isPresented: $deletion, titleVisibility: .visible) {
                 if row.hasAudio && row.ready {
                     Button("只删除本机录音，保留原文", role: .destructive) {
                         stop(); book.delete(row, audioOnly: true); dismiss()
@@ -312,6 +327,14 @@ struct ClipEditor: View {
                 Button("删除整条记录", role: .destructive) { stop(); book.delete(row, audioOnly: false); dismiss() }
                 Button("取消", role: .cancel) {}
             }
+    }
+
+    private var participation: Binding<Bool> {
+        Binding(get: { current?.participates ?? includeText }, set: { include in
+            guard let row = current else { includeText = include; return }
+            do { try book.setParticipation(include, ids: [row.id], day: row.day) }
+            catch { self.error = error.localizedDescription }
+        })
     }
 
     private func persistDraft(_ value: NoteDraft) {
@@ -330,7 +353,7 @@ struct ClipEditor: View {
 
     private func save() {
         do {
-            try book.saveText(text, for: current, date: date, draftID: clip == nil ? draftID : nil)
+            try book.saveText(text, for: current, date: date, draftID: clip == nil ? draftID : nil, includeText: includeText)
             closing = true
             dismiss()
         }

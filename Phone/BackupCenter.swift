@@ -43,7 +43,7 @@ struct BackupCenter: View {
                 }.disabled(count == nil || count == 0 || book.demo)
                     .accessibilityIdentifier("createTextBackup")
             } footer: {
-                Text("包含已保存的手记、转写、收藏、日志和待办进度。录音、未转写的片段、草稿和配对信息不会写入备份。")
+                Text("包含手记、转写、收藏、日志和待办进度，包括不参与整理的文字。录音、未转写的片段、草稿和配对信息不会写入备份。")
                     .foregroundStyle(Palette.detail)
             }
 
@@ -55,7 +55,7 @@ struct BackupCenter: View {
                     .accessibilityIdentifier("chooseTextBackup")
                 if !issue.isEmpty { Text(issue).foregroundStyle(.red).font(.footnote) }
             } footer: {
-                Text("选择 .dayecho 文件后可先预览。恢复只补充缺少的内容，保留本机的编辑和删除记录。")
+                Text("选择 .dayecho 文件后可先预览。保留本机的编辑和删除记录，相同文字采用更严格的整理范围。")
                     .foregroundStyle(Palette.detail)
             }
         }
@@ -185,6 +185,9 @@ private struct BackupSheet: View {
             LabeledContent("备份时间", value: Clock.format(value.created, "yyyy年M月d日 HH:mm"))
             LabeledContent("新增文字", value: "\(value.clips.count) 条")
             LabeledContent("新增日志", value: "\(value.entries.count) 篇")
+            if !value.newExclusions.isEmpty {
+                LabeledContent("本机记录改为不参与整理", value: "\(value.newExclusions.count) 条")
+            }
             if value.duplicates > 0 { LabeledContent("内容相同", value: "跳过 \(value.duplicates) 条") }
             if value.conflicts > 0 { LabeledContent("本机已修改或删除", value: "跳过 \(value.conflicts) 条") }
             if value.skippedJournals > 0 { LabeledContent("已有日志或来源不符", value: "跳过 \(value.skippedJournals) 篇") }
@@ -197,12 +200,15 @@ private struct BackupSheet: View {
                 Text("没有需要补充的内容。")
             } else {
                 if value.cancelledRequests > 0 {
-                    Text("因文字变化，\(value.cancelledRequests) 个等待整理的请求将取消。")
+                    Text("因文字或范围变化，\(value.cancelledRequests) 个等待整理的请求将取消。")
                 }
                 Button("确认恢复") {
                     do {
                         try book.restoreBackup(value)
                         success = "已补充 \(value.clips.count) 条文字、\(value.entries.count) 篇日志。可在时间线按日期查看。"
+                        if !value.newExclusions.isEmpty {
+                            success += "另有 \(value.newExclusions.count) 条本机记录已排除。"
+                        }
                         preview = nil
                     } catch { issue = "未能恢复。请检查存储空间并重新预览。" }
                 }.disabled(book.busy || book.demo)
@@ -210,7 +216,7 @@ private struct BackupSheet: View {
                 if book.busy { Text("请等待正在处理的录音或日志完成。") }
             }
         } footer: {
-            Text("恢复不会写入系统日历或发送资料。含恢复文字的日期会跳过每晚自动汇总，仍可手动整理。")
+            Text("相同文字保留更严格的整理范围。恢复不会写入日历或发送资料。新增恢复文字的日期会跳过每晚汇总。")
         }
     }
 

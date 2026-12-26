@@ -15,8 +15,8 @@ struct Preferences: View {
         var info: String {
             switch self {
             case .audio: "新录音和主动重试的片段将经配对的 Mac 发给 OpenAI 转写，使用 API 额度，额度不足可能使用付费余额。请确认已获相关人员许可。"
-            case .text: "生成日志时，当天手记和转写将经配对的 Mac 发给 OpenAI。由 Mac 所选的 Codex 或 API 计费。请确认有权分享这些文字。"
-            case .evening: "每天 21:30 后尝试发送当天文字。设备休眠或离线时，系统会延后执行。再次打开可补做最近三个未完成的日期，包括历史记录。"
+            case .text: "生成日志时，纳入整理范围的文字将经配对的 Mac 发给 OpenAI。由 Mac 所选的 Codex 或 API 计费。请确认有权分享这些文字。"
+            case .evening: "每天 21:30 后尝试发送整理范围内的文字。设备休眠或离线时，系统会延后执行。再次打开可补做最近三个未完成的日期，包括历史记录。"
             case .forget: "会移除手机上的配对信息并关闭上传。已保存的本机记录不受影响。"
             }
         }
@@ -137,8 +137,8 @@ struct Preferences: View {
                 }
             let info = item == .text
                 ? (proposedSummary == "codex"
-                   ? "生成日志时，只将手记和转写文字经 Mac 发给 OpenAI，使用 Codex 订阅额度。额度不足时停止，不会自动改用付费 API。"
-                   : "生成日志时，手记和转写文字会经 Mac 发给 OpenAI，使用单独计费的 API 额度。")
+                   ? "生成日志时，只将整理范围内的文字经 Mac 发给 OpenAI，使用 Codex 订阅额度。额度不足时停止，不会自动改用付费 API。"
+                   : "生成日志时，整理范围内的文字会经 Mac 发给 OpenAI，使用单独计费的 API 额度。")
                 : item.info
             return Alert(title: Text(item.rawValue), message: Text(info),
                          primaryButton: confirm, secondaryButton: .cancel(Text("取消")))

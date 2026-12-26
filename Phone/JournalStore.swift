@@ -230,7 +230,7 @@ final class JournalStore: ObservableObject {
         return true
     }
 
-    func importAudio(_ file: AudioImport, at start: Date, cloud: Bool) async throws {
+    func importAudio(_ file: AudioImport, at start: Date, cloud: Bool, includeText: Bool = true) async throws {
         let route = routeRevision, consent = audioRevision
         func allowed() -> Bool {
             ready && !demo && (!cloud || (uploading && file.supportsCloud &&
@@ -238,7 +238,7 @@ final class JournalStore: ObservableObject {
         }
         guard allowed() else { throw AudioImport.Failure.cloudUnavailable }
         let row = Clip(id: UUID().uuidString, start: start, duration: file.duration, origin: "文件导入",
-                       cloudAllowed: cloud, localOnly: !cloud)
+                       cloudAllowed: cloud, localOnly: !cloud, excludedFromSummary: includeText ? nil : true)
         let destination = Files.audio(row.id)
         try Task.checkCancellation()
         let copy = Task.detached(priority: .userInitiated) { try file.copy(to: destination) }
@@ -278,7 +278,7 @@ final class JournalStore: ObservableObject {
         draft = nil
     }
 
-    func saveText(_ text: String, for clip: Clip?, date: Date, draftID: UUID? = nil) throws {
+    func saveText(_ text: String, for clip: Clip?, date: Date, draftID: UUID? = nil, includeText: Bool = true) throws {
         let result = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !demo && !result.isEmpty else { throw Notice("请先退出示例并填写内容。") }
         var next = archive
@@ -286,11 +286,14 @@ final class JournalStore: ObservableObject {
             guard let index = next.clips.firstIndex(where: { $0.id == clip.id }) else { throw Notice("该记录已移除。") }
             next.clips[index].text = result
             next.clips[index].problem = nil
-            next.entries[clip.day]?.outdated = true
+            for day in next.entries.keys where next.entries[day]?.ids.contains(clip.id) == true {
+                next.entries[day]?.outdated = true
+            }
         } else {
             let id = (draftID ?? UUID()).uuidString
             guard !next.knows(id) else { throw Notice("这条手记已处理，请返回时间线查看。") }
-            next.clips.append(Clip(id: id, start: date, duration: 0, origin: "手记", hasAudio: false, text: result))
+            next.clips.append(Clip(id: id, start: date, duration: 0, origin: "手记", hasAudio: false,
+                                   text: result, excludedFromSummary: includeText ? nil : true))
         }
         try commit(next)
         if clip == nil {
@@ -299,6 +302,28 @@ final class JournalStore: ObservableObject {
                 do { try discardDraft(draftID) }
                 catch { draft = nil; message = "手记已保存，旧草稿将在下次启动时清理。" }
             }
+        }
+    }
+
+    /// Only act on the records the user saw. Newly arrived clips are never selected by a stale sheet.
+    func setParticipation(_ include: Bool, ids: Set<String>, day: String) throws {
+        guard ready, !demo, !ids.isEmpty else { throw Notice("当前无法更改整理范围。") }
+        var next = archive
+        let indexes = next.clips.indices.filter { i in
+            ids.contains(next.clips[i].id) && next.clips[i].day == day
+        }
+        guard indexes.count == ids.count else { throw Notice("记录已变化，请重新选择。") }
+        guard indexes.contains(where: { next.clips[$0].participates != include }) else { return }
+        for i in indexes { next.clips[i].excludedFromSummary = include ? nil : true }
+        // Even an immediate re-enable must not accept a previously revoked response.
+        if writingDay == day { textRevision = UUID() }
+        do { try commit(next) }
+        catch {
+            if !include && cloudText {
+                cloudText = false
+                throw Notice("保存失败，已关闭文字整理和每晚自动汇总。请检查存储空间，再重新选择。")
+            }
+            throw Notice("更改未保存。请检查存储空间，再重新选择。")
         }
     }
 
@@ -458,7 +483,7 @@ final class JournalStore: ObservableObject {
 
     enum SummaryTrigger: Equatable { case manual, automatic, queued(UUID) }
 
-    func makeDigest(_ forDay: String, trigger: SummaryTrigger = .manual) async {
+    func makeDigest(_ forDay: String, trigger: SummaryTrigger = .manual, reviewed: DigestRequest? = nil) async {
         let automatic = trigger == .automatic
         guard !demo, cloudText, connected, writingDay == nil, !automatic || autoJournal else { return }
         if automatic && archive.clips(on: forDay).contains(where: { $0.restored != nil }) { return }
@@ -472,6 +497,10 @@ final class JournalStore: ObservableObject {
             (!automatic || (autoJournal && evening == eveningRevision))
         }
         let input = DigestRequest(day: forDay, clips: archive.clips)
+        if let reviewed, reviewed.date != forDay || reviewed.clips != input.clips {
+            message = "记录或整理范围发生变化，请重新核对。"
+            return
+        }
         guard !input.clips.isEmpty else { return }
         writingDay = forDay
         defer { writingDay = nil }

@@ -13,6 +13,7 @@ struct ImportReview: View {
     @State private var item: AudioImport?
     @State private var date: Date
     @State private var cloud = false
+    @State private var includeText = true
     @State private var error = ""
     @State private var copying: Task<Void, Never>?
 
@@ -60,8 +61,14 @@ struct ImportReview: View {
                             } else if !item.supportsCloud {
                                 Text("云端仅支持 15 分钟且 24 MB 以内的 AAC 录音。这份录音仅在本机转写，重试时也不会上传音频。")
                             } else {
-                                Text("录音仅在本机转写，重试时也不会上传音频。文字汇总遵循设置中的授权。")
+                                Text("录音仅在本机转写，重试时也不会上传音频。")
                             }
+                        }
+                        Section {
+                            Toggle("转写文字参与整理", isOn: $includeText)
+                                .accessibilityIdentifier("includeImport")
+                        } footer: {
+                            Text(includeText ? "文字整理仍需单独授权。" : "不参与日记、待办和当天原文导出。转写方式保持不变。")
                         }
                         if !error.isEmpty {
                             Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red)
@@ -117,11 +124,11 @@ struct ImportReview: View {
     private func save() {
         guard let item, copying == nil else { return }
         error = ""
-        let start = date, useCloud = cloud
+        let start = date, useCloud = cloud, allowText = includeText
         copying = Task { @MainActor in
             defer { copying = nil }
             do {
-                try await book.importAudio(item, at: start, cloud: useCloud)
+                try await book.importAudio(item, at: start, cloud: useCloud, includeText: allowText)
                 dismiss()
             } catch is CancellationError {
                 dismiss()
