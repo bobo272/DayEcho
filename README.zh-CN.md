@@ -50,6 +50,16 @@
 
 免费个人开发团队的描述文件有效期为 7 天。续签时保留原开发团队和包名，覆盖安装前先导出重要记录。参阅 [Apple 开发者账户说明](https://developer.apple.com/cn/help/account/basics/about-your-developer-account/) 和 [设备配对说明](https://developer.apple.com/documentation/xcode/managing-your-simulated-and-physical-devices-in-device-hub/)。
 
+### 使用前检查
+
+在空白时间线或「设置」中打开「使用前检查」。只有 iPhone 时，可以直接写手记、导入录音。
+
+- **手表录音**　看到「等待手表安装」，在 iPhone 的 [Watch App](https://support.apple.com/zh-cn/109023) 打开「我的手表 → App」，在「可用 App」中找到拾声并点「安装」。装好后，先征得同意，试录一小段，停止后在手机上回听，确认同步成功。
+- **手机转写**　查看普通话模型状态。需要时点「准备本地中文模型」。不支持时也可保留录音、手动补写文字。
+- **整理日志**　确认 Mac 连接和处理方式。页面会区分 Codex 单次整理、持续授权和按量计费的 API。打开检查页不会开始录音，也不会开启上传。
+
+[等待安装](Screenshots/SetupGuide.png) · [可以单次整理](Screenshots/SetupReady.png)　模拟器演示状态。
+
 ## 查找和回听
 
 退出示例，在「时间线」打开录音。轻点波形或拖动进度条定位，点箭头前进或后退 10 秒，也可选择 0.75× 到 2× 的播放速度。点右上角的星标可收藏记录。

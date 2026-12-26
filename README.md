@@ -50,6 +50,16 @@ You'll need an iPhone running iOS 26 or later and a paired Apple Watch running w
 
 Provisioning profiles for a free Personal Team expire after seven days. Keep the same team and bundle identifiers when you renew. Export important records before installing the new build over the existing one. See Apple's [developer account overview](https://developer.apple.com/help/account/basics/about-your-developer-account/) and [device pairing guide](https://developer.apple.com/documentation/xcode/managing-your-simulated-and-physical-devices-in-device-hub/).
 
+### First use
+
+Open **使用前检查** on an empty timeline or in Settings. You can start with a typed note or import a recording on iPhone alone.
+
+- **Watch.** If installation is pending, use the paired iPhone’s [Watch app](https://support.apple.com/en-us/109023). Check **My Watch → Apps → Available Apps**, then tap **Install** beside DayEcho. Once installed, try a short recording with consent. Stop it and play it back on iPhone to verify the transfer.
+- **Transcription.** Check the Mandarin model and download it if offered. You can keep the audio and enter text manually if the model is unavailable.
+- **Journal.** Check the Mac connection and the processing method before sending text. The checklist distinguishes a single Codex request, ongoing access and metered API processing. Opening the checklist does not start recording or grant upload permission.
+
+[Pending installation](Screenshots/SetupGuide.png) · [Ready for one Codex request](Screenshots/SetupReady.png) · Simulated states.
+
 ## Find and replay a passage
 
 Exit the demo and open a recording in **时间线**. Tap the waveform or drag the slider to seek, skip 10 seconds in either direction, or choose a playback speed from 0.75× to 2×. Tap the star to save the recording to **收藏** (Favorites).
