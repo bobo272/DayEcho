@@ -273,6 +273,10 @@
 
 <p align="center">模拟器中的合成报告</p>
 
+### 说完就停止
+
+人声筛选模式下，短句说完就停止，分类器可能还来不及识别最后一个词。现在会给待判断的声音补齐最后一个分析窗口，录音文件只保留实际采集的声音。总录音不足一秒时，首页显示「<1 秒」。嘈杂环境中仍有漏掉人声的可能。重要课程可选择完整录音。
+
 ### 减少息屏期间的界面更新
 
 - 只有实时波形可见时才测量振幅。屏幕变暗或应用退到后台时，约每 4 秒更新一次进度。抬腕后，收到下一包音频就能更新显示。
@@ -391,9 +395,12 @@ swift test --scratch-path "$(mktemp -d)"
 (cd Server && python3 -B -m unittest -v)
 ./Server/ShowPairing.command --self-test
 python3 -B Verification/check.py
+python3 -B Verification/audio_check.py
 xcodebuild -project DayEcho.xcodeproj -scheme DayEcho -configuration Release \
   -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
+
+录音检查在 Mac 的临时目录使用合成采样，检查最后的分析窗口。为稳定验证写入流程，其中一组在真实分类回调时指定为人声，并核对跨午夜的 AAC 文件时长。无需麦克风或下载语音包。
 
 [GitHub Actions](.github/workflows/checks.yml) 会执行基础文件检查、Swift 和 Python 测试、跨端 HTTPS 验证及两端未签名构建。可从 [Phone](Phone)、[Watch](Watch)、[Shared](Shared) 和 [Server](Server) 查看各端实现。
 

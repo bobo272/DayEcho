@@ -273,6 +273,10 @@ The timeline shows today's last report if the Watch was recording or awaiting re
 
 <p align="center">Simulated Watch data in the iPhone simulator</p>
 
+### When you stop after a short word
+
+In speech mode, the last word can end before the classifier has enough input for a decision. DayEcho now gives the classifier one final window when samples are still waiting. The encoder receives only the recorded audio. Recordings under one second are labeled **<1 秒** on the timeline header. Speech detection can still miss a word, particularly in noise. Choose continuous recording when every word matters.
+
 ### Fewer updates while the Watch display rests
 
 - The recorder measures the waveform only when it is visible. When the screen dims or the app leaves the foreground, it updates the progress display about once every four seconds. Raising your wrist brings back the live display on the next audio packet.
@@ -391,9 +395,12 @@ swift test --scratch-path "$(mktemp -d)"
 (cd Server && python3 -B -m unittest -v)
 ./Server/ShowPairing.command --self-test
 python3 -B Verification/check.py
+python3 -B Verification/audio_check.py
 xcodebuild -project DayEcho.xcodeproj -scheme DayEcho -configuration Release \
   -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
+
+The audio check feeds synthetic PCM into a temporary copy of the Watch pipeline on macOS. It checks the final classification window, injects a positive decision in one case, and verifies AAC duration across midnight. It uses no microphone or downloaded voices.
 
 [GitHub Actions](.github/workflows/checks.yml) checks tracked files, runs the Swift and Python tests, verifies HTTPS communication between the client and server, and builds both apps without signing. Explore the implementation in [Phone](Phone), [Watch](Watch), [Shared](Shared), and [Server](Server).
 
