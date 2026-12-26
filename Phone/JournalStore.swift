@@ -267,7 +267,9 @@ final class JournalStore: ObservableObject {
                 if next.deleted.contains(clip.id) || previous?.refusesAudioCopy == true {
                     try AudioCopies.removeIfPresent(file.part)
                 } else {
-                    if file.copyNeeded {
+                    // All copies were inspected against the same snapshot. Once a copy
+                    // succeeds in this batch, keep its bytes and collect every receipt.
+                    if file.copyNeeded && receipts[clip.id] == nil {
                         let destination = Files.audio(clip.id)
                         try Files.safeCopy(file.part, to: destination)
                         guard Files.fm.contentsEqual(atPath: file.part.path, andPath: destination.path) else { continue }

@@ -30,7 +30,7 @@ enum AudioCopies {
     static func inspect(_ index: URL, root: URL, archive: Archive) throws -> Candidate? {
         let record = try JSONDecoder().decode(StagedRecording.self, from: Data(contentsOf: index))
         let row = record.row
-        guard UUID(uuidString: row.id) != nil else { return nil }
+        guard JournalIndex.validID(row.id) else { return nil }
         let previous = archive.clips.first { $0.id == row.id }
         let file = root.appending(path: row.id + ".m4a")
         let duration = previous?.duration ?? row.duration
@@ -51,7 +51,7 @@ enum AudioCopies {
             do {
                 try requireFile(pending)
                 let row = try JSONDecoder().decode(Clip.self, from: Data(contentsOf: pending))
-                guard UUID(uuidString: row.id) != nil else { throw CocoaError(.fileReadCorruptFile) }
+                guard JournalIndex.validID(row.id) else { throw CocoaError(.fileReadCorruptFile) }
                 let audio = base.appendingPathExtension("m4a")
                 guard fm.fileExists(atPath: audio.path) else {
                     // No audio was committed, so leave it to the Watch to retry without an ACK.

@@ -81,6 +81,21 @@ extension AudioCopiesTests {
         return base
     }
 
+    func testInconsistentFileIDsRemainUnacknowledged() throws {
+        let dir = try directory()
+        let id = "12345678-90ab-cdef-1234-567890abcdef"
+        let base = try stage(in: dir, id: id)
+        let pending = base.appendingPathExtension("pending")
+        let audio = base.appendingPathExtension("m4a")
+        XCTAssertThrowsError(try AudioCopies.recoverPending(in: dir))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: pending.path))
+        let index = base.appendingPathExtension("json")
+        try JSONEncoder().encode(Clip(id: id, start: .now, duration: 1, origin: "Apple Watch")).write(to: index)
+        let archive = Archive(deleted: [id])
+        XCTAssertNil(try AudioCopies.inspect(index, root: dir, archive: archive))
+        XCTAssertEqual(try Data(contentsOf: audio), Data([1, 2, 3]))
+    }
+
     func testRestartPublishesOnlyInterruptedCopiesAndStillChecksAudio() throws {
         let dir = try directory()
         let base = try stage(in: dir)
