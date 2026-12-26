@@ -535,8 +535,12 @@ class DayEchoTests(unittest.TestCase):
 
     def test_cli_isolation(self):
         self.live()
-        with patch("engine.subprocess.check_output", side_effect=["Logged in using ChatGPT", "{}"]) as run:
-            engine.codex_digest("隐私文本")
+        with patch("engine.subprocess.check_output", side_effect=["Logged in using ChatGPT", '{"notes":[],"tasks":[]}']) as run:
+            self.case["clips"][0]["text"] = "隐私文本"
+            engine.codex_digest(engine.compact(self.case))
+            self.assertIn("隐私文本", run.call_args.kwargs["input"])
+            self.assertNotIn(self.uid, run.call_args.kwargs["input"])
+            self.assertIn('"id":"S1"', run.call_args.kwargs["input"])
             command = run.call_args.args[0]
             self.assertIn("read-only", command)
             self.assertIn("shell_tool", command)
@@ -549,7 +553,7 @@ class DayEchoTests(unittest.TestCase):
     def test_cli_rejects_unexpected_auth(self):
         with patch("engine.subprocess.check_output", return_value="Logged in with API key") as run:
             with self.assertRaises(engine.Problem):
-                engine.codex_digest("不外发")
+                engine.codex_digest(engine.compact(self.case))
             run.assert_called_once()
 
     def test_cache_in_memory(self):
@@ -591,14 +595,152 @@ class DayEchoTests(unittest.TestCase):
         self.start()
         stub = engine.digest(self.case, "mock", None)
         response = {"status": "completed", "output": [{"type": "message", "content": [
-            {"type": "output_text", "text": engine.compact(stub)}]}]}
+            {"type": "output_text", "text": engine.compact(stub).replace(self.uid, "S1")}]}]}
         with patch("engine.api", return_value=response) as api:
             self.assertEqual(self.request("/v1/digest", self.case, summary="api"), (200, stub))
             self.assertEqual(self.request("/v1/digest", self.case, summary="api"), (200, stub))
             api.assert_called_once()
             payload = json.loads(api.call_args.args[1])
             self.assertFalse(payload["store"])
+            self.assertNotIn(self.uid, payload["input"])
+            self.assertEqual(json.loads(payload["input"])["clips"][0]["id"], "S1")
             self.assertTrue(payload["text"]["format"]["strict"])
+
+    def test_short_labels_only_change_references(self):
+        other = str(uuid.uuid4()).upper()
+        text = "原话有 S2，不能替换它。"
+        clip = self.case["clips"][0]
+        packet = {"clips": [clip, dict(clip, id=other, text=text), clip]}
+        short, restore = engine.model_material(engine.compact(packet))
+        sent = json.loads(short)["clips"]
+        self.assertEqual([c["id"] for c in sent], ["S1", "S2", "S1"])
+        self.assertEqual(sent[1]["text"], text)
+        self.assertNotIn(other, short)
+        self.assertNotIn(self.uid, short)
+        proposal = {"journal": text, "notes": [{"title": text, "body": text, "sourceIDs": ["S2", "S1"]}],
+                    "tasks": [{"title": "核对", "due": None, "sourceIDs": ["S2"]}], "plan": []}
+        result = json.loads(restore(engine.compact(proposal)))
+        self.assertEqual(result["notes"][0]["sourceIDs"], [other, self.uid])
+        self.assertEqual(result["notes"][0]["body"], text)
+        self.assertEqual(result["tasks"][0]["sourceIDs"], [other])
+        self.assertEqual(result["journal"], text)
+        again, read_back = engine.model_material(engine.compact({"summaries": [result]}))
+        self.assertNotIn(other, again)
+        self.assertNotIn(self.uid, again)
+        summary = json.loads(again)["summaries"][0]
+        self.assertEqual(summary["notes"][0]["sourceIDs"], ["S1", "S2"])
+        self.assertEqual(json.loads(read_back(engine.compact(summary))), result)
+        self.assertLessEqual(len(engine.compact(summary)), engine.model_size(result, "summaries"))
+
+    def test_wrong_group_and_non_list_labels_are_rejected(self):
+        _, restore = engine.model_material(engine.compact(self.case))
+        for bad in (["S2"], ["s1"], [self.uid], "S1", [None], [["S1"]]):
+            with self.assertRaises((TypeError, ValueError, KeyError)):
+                restore(engine.compact({"notes": [], "tasks": [{"sourceIDs": bad}]}))
+
+    def test_reference_table_is_scoped_to_one_call_and_works_at_limit(self):
+        original = self.case["clips"][0]
+        for batch in (0, 1):
+            clips = [dict(original, id=f"sample_{batch}_{i}") for i in range(5000)]
+            material, restore = engine.model_material(engine.compact({"clips": clips}))
+            sent = json.loads(material)["clips"]
+            self.assertEqual(sent[-1]["id"], "S5000")
+            self.assertEqual(len(set(c["id"] for c in sent)), 5000)
+            self.assertEqual(len(engine.compact(sent[-1])), engine.model_size(clips[-1], "clips"))
+            body = restore(engine.compact({"notes": [], "tasks": [{"sourceIDs": ["S1", "S5000"]}]}))
+            self.assertEqual(json.loads(body)["tasks"][0]["sourceIDs"], [clips[0]["id"], clips[-1]["id"]])
+
+    def test_cached_long_journal_survives_changed_model_batch_size(self):
+        self.live()
+        first = dayecho.Service()
+        data = {"date": self.case["date"], "clips": [
+            {"id": str(uuid.uuid4()), "time": "12:00", "text": "甲" * 90} for _ in range(300)]}
+
+        def previous(material):
+            batch = json.loads(material)
+            if "clips" in batch:
+                uid = batch["clips"][0]["id"]
+            else:
+                uid = batch["summaries"][0]["notes"][0]["sourceIDs"][0]
+            return engine.compact({"journal": "观测", "tasks": [], "plan": [],
+                                   "notes": [{"title": "课", "body": "星图", "sourceIDs": [uid]}]})
+
+        with patch("engine.codex_digest", side_effect=previous) as cli:
+            prior = engine.digest(data, "codex", first.summarize, first.check_layer,
+                                  item_size=lambda item, _: len(engine.compact(item)))
+            self.assertEqual(cli.call_count, 3)
+            service = dayecho.Service()
+            service.calls = 0
+            self.assertEqual(service.digest(data), prior)
+            data["clips"][-1]["text"] = "订正"
+            with self.assertRaises(engine.Problem) as refused:
+                service.digest(data)
+            self.assertEqual(refused.exception.status, 429)
+            self.assertEqual(cli.call_count, 3)
+            service.calls = 4
+            self.assertEqual(service.digest(data), prior)
+            self.assertEqual(cli.call_count, 4)
+            self.assertEqual(service.digest(data), prior)
+            self.assertEqual(cli.call_count, 4)
+
+    def test_provider_references_restore_across_chunks_and_codex_merge(self):
+        self.live()
+        service = dayecho.Service()
+        clips = [dict(self.case["clips"][0], id=str(uuid.uuid4()), text="月" * 220) for _ in range(300)]
+        seen = []
+
+        def invoke(cmd, **kwargs):
+            if cmd == ["codex", "login", "status"]:
+                return "Logged in using ChatGPT"
+            material = kwargs["input"].split("\n材料 JSON\n", 1)[1]
+            self.assertFalse(any(c["id"] in material for c in clips))
+            packet = json.loads(material)
+            seen.append(packet)
+            if "clips" in packet:
+                labels = [c["id"] for c in packet["clips"]]
+            else:
+                labels = [key for d in packet["summaries"] for key in d["notes"][0]["sourceIDs"]]
+            return engine.compact({"journal": "归纳", "notes": [{"title": "月相", "body": "观测",
+                                   "sourceIDs": [labels[0], labels[-1]]}], "tasks": [], "plan": []})
+
+        data = {"date": self.case["date"], "clips": clips}
+        with patch("engine.subprocess.check_output", side_effect=invoke):
+            result = service.digest(data)
+            self.assertEqual(result["notes"][0]["sourceIDs"], [clips[0]["id"], clips[-1]["id"]])
+            self.assertIn("summaries", seen[-1])
+            self.assertEqual(len(seen), 3)
+            self.assertEqual(service.digest(data), result)
+            self.assertEqual(len(seen), 3)
+
+    def test_invalid_due_date_keeps_text_but_does_not_relax_source_checks(self):
+        result = engine.digest(self.case, "mock", None)
+        task = result["tasks"][0]
+        for due in (None, "", "2027-02-29 16:00", "2027-02-28 24:00", "明早", 0, "2028-02-29 09:00"):
+            task["due"] = due
+            checked = engine.checked(result, {self.uid}, "2027-01-01")
+            self.assertEqual(checked["tasks"][0]["due"], due if due == "2028-02-29 09:00" else None)
+            self.assertEqual(checked["tasks"][0]["title"], task["title"])
+            self.assertEqual(checked["journal"], result["journal"])
+        task.update(due="明早", sourceIDs=["unknown"])
+        with self.assertRaises(ValueError):
+            engine.checked(result, {self.uid}, "2027-01-01")
+
+    def test_forged_alias_does_not_reach_the_cache(self):
+        self.live()
+        service = dayecho.Service()
+        result = engine.digest(self.case, "mock", None)
+        valid = engine.compact(result).replace(self.uid, "S1")
+        invalid = valid.replace("S1", "S2")
+        with patch("engine.subprocess.check_output",
+                   side_effect=["Logged in with ChatGPT", invalid, "Logged in with ChatGPT", valid]) as calls:
+            with self.assertRaises(engine.Problem) as failed:
+                service.digest(self.case)
+            self.assertEqual(failed.exception.status, 502)
+            self.assertEqual(service.ledger.budget(5)["used"], 1)
+            self.assertEqual(service.digest(self.case), result)
+            self.assertEqual(service.digest(self.case), result)
+            self.assertEqual(calls.call_count, 4)
+            self.assertEqual(service.ledger.budget(5)["used"], 2)
 
     def test_clipboard_only_allows_expected_private_fields(self):
         launcher.credentials(self.path, "192.168.40.3", 8787)

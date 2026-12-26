@@ -33,6 +33,10 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+class CacheMiss(Exception):
+    pass
+
+
 class Ledger:
     """本机单进程串行化付费调用，先登记预算，再提交请求。"""
     def __init__(self, path):
@@ -51,6 +55,10 @@ class Ledger:
             """)
             self.db.chmod(0o600)
         self.cleanup()
+        # Only pre-existing disk entries can use the older, full-ID grouping.
+        with closing(sqlite3.connect(self.db)) as db:
+            previous = self.ttl and db.execute("SELECT 1 FROM cache LIMIT 1").fetchone()
+        self.compat_until = time.monotonic() + self.ttl if previous else 0
 
     def cleanup(self):
         with self.lock, closing(sqlite3.connect(self.db)) as db:
@@ -142,7 +150,22 @@ class Service:
             return engine.digest(data, self.summary, None)
         # 同一 Mac 的两次整理不能靠同一份剩余次数同时通过检查。
         with self.digest_lock:
+            # Replay a complete earlier result without invoking a provider or reserving budget.
+            if time.monotonic() < self.ledger.compat_until:
+                try:
+                    return engine.digest(data, self.summary, self.cached_summary,
+                                         item_size=lambda item, _: len(compact(item)))
+                except (CacheMiss, Problem):
+                    pass  # Apply normal validation and preflight to the new layout.
             return engine.digest(data, self.summary, self.summarize, self.check_layer)
+
+    def cached_summary(self, material, validate):
+        fingerprint = sha(material.encode())
+        with self.ledger.lock, closing(sqlite3.connect(self.ledger.db)) as db:
+            cached = self.ledger.cached(db, self.summary + ":" + fingerprint)
+        if not cached or cached[0] != fingerprint:
+            raise CacheMiss
+        return validate(cached[1])
 
     def check_layer(self, materials):
         keys = [self.summary + ":" + sha(material.encode()) for material in materials]
