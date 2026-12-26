@@ -7,6 +7,9 @@ struct TimelinePage: View {
     @Binding var files: Bool
     let namespace: Namespace.ID
     @State private var showingSessions = false
+    @State private var period = DayTimeline.Period.day
+    @State private var filter = RecordFilter.all
+    @AppStorage("timelineNewestFirst") private var newestFirst = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var watchActivity: WatchStatus? {
@@ -16,8 +19,12 @@ struct TimelinePage: View {
     }
 
     var body: some View {
-        let rows = book.rows
-        let sessions = (book.archive.sessions ?? []).filter { $0.day == book.key }
+        let timeline = book.timeline
+        let rows = timeline.rows
+        let selected = period != .day || filter != .all
+        let visible = timeline.visible(period: period, filter: filter, newestFirst: !book.demo && newestFirst)
+        let key = book.key
+        let sessions = book.demo ? [] : (book.archive.sessions ?? []).filter { $0.day == key }
         LazyVStack(alignment: .leading, spacing: 18) {
             if let report = watchActivity {
                 NavigationLink {
@@ -52,10 +59,10 @@ struct TimelinePage: View {
                     }.paperPanel().accessibilityIdentifier("waitingForLocalModel")
                 }
             }
-            if !book.demo && book.waitingForMac {
+            if !book.demo, book.uploading, book.waitingForMac, timeline.waitingForMac > 0 {
                 VStack(alignment: .leading, spacing: 9) {
                     Label("暂时连不上 Mac", systemImage: "wifi.slash").font(.headline)
-                    Text("录音已留在手机，连接恢复后继续转写。").font(.subheadline).foregroundStyle(Palette.detail)
+                    Text("当天有 \(timeline.waitingForMac) 段录音留在手机，连接恢复后继续转写。").font(.subheadline).foregroundStyle(Palette.detail)
                     if let reason = book.connectionIssue {
                         Text(reason).font(.footnote).foregroundStyle(Palette.detail)
                     }
@@ -80,8 +87,15 @@ struct TimelinePage: View {
             if rows.isEmpty {
                 welcome
             } else {
+                if !book.demo && (rows.count > 1 || selected) {
+                    TimelineControls(timeline: timeline, period: $period, filter: $filter, newestFirst: $newestFirst)
+                }
+                if visible.isEmpty {
+                    ContentUnavailableView("没有符合条件的记录", systemImage: "line.3.horizontal.decrease",
+                                           description: Text("换个时段或点「重置」查看这一天。"))
+                }
                 LazyVStack(spacing: 0) {
-                    ForEach(rows) { row in
+                    ForEach(visible) { row in
                         Button { detail = row } label: {
                             ClipRow(clip: row, working: book.activeID == row.id,
                                     progress: book.activeID == row.id ? book.transcriptProgress : nil,
@@ -103,11 +117,12 @@ struct TimelinePage: View {
                             }
                         }
                         .matchedTransitionSource(id: row.id, in: namespace)
-                        if row.id != rows.last?.id { Divider().padding(.leading, typeSize.isAccessibilitySize ? 16 : 65) }
+                        .id(row.id)
+                        if row.id != visible.last?.id { Divider().padding(.leading, typeSize.isAccessibilitySize ? 16 : 65) }
                     }
                 }
                 .background(Palette.surface, in: .rect(cornerRadius: 26))
-                if book.entry == nil && rows.contains(where: \.ready) {
+                if !selected && book.entry == nil && rows.contains(where: \.summaryReady) {
                     Button { book.tab = 1 } label: {
                         Label("整理这一天", systemImage: "book.pages")
                             .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
@@ -136,6 +151,13 @@ struct TimelinePage: View {
                 } label: {
                     Label("录音与耗电", systemImage: "applewatch").font(.headline)
                 }.paperPanel()
+            }
+        }
+        .onChange(of: book.demo) { _, _ in period = .day; filter = .all }
+        .onChange(of: book.lastManualInsert) { _, id in
+            if selected, let id, !visible.contains(where: { $0.id == id }) {
+                period = .day
+                filter = .all
             }
         }
     }
@@ -210,12 +232,22 @@ private struct ClipRow: View {
                     if clip.favorite == true {
                         Image(systemName: "star.fill").font(.caption).foregroundStyle(.orange).accessibilityLabel("已收藏")
                     }
-                    Text(clip.origin).font(.caption).foregroundStyle(Palette.detail).lineLimit(1)
-                    Spacer(minLength: 0)
-                    if clip.duration > 0 {
-                        Text(Clock.duration(clip.duration)).font(.caption).foregroundStyle(Palette.detail).lineLimit(1)
+                    if !typeSize.isAccessibilitySize {
+                        Text(clip.origin).font(.caption).foregroundStyle(Palette.detail).lineLimit(1)
+                        Spacer(minLength: 0)
+                        if clip.duration > 0 {
+                            Text(Clock.duration(clip.duration)).font(.caption).foregroundStyle(Palette.detail).lineLimit(1)
+                        }
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                     }
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                }
+                if typeSize.isAccessibilitySize {
+                    Text(clip.origin + (clip.duration > 0 ? " · " + Clock.duration(clip.duration) : ""))
+                        .font(.caption).foregroundStyle(Palette.detail)
+                }
+                if let second = clip.resumeAt {
+                    Label("续听 " + AudioMarks.time(second), systemImage: "play.circle")
+                        .font(.footnote.weight(.medium)).monospacedDigit().foregroundStyle(Palette.ink)
                 }
                 if clip.ready {
                     Text(clip.preview()).font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
