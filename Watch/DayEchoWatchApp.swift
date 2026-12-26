@@ -111,6 +111,9 @@ private struct WatchFace: View {
         .alert("拾声", isPresented: errorShown(in: nil)) {
             Button("知道了", role: .cancel) {}
         } message: { Text(recorder.errorMessage ?? "") }
+        .onChange(of: phase) { _, next in
+            if next == .active { recorder.resumeSync() }
+        }
         .onChange(of: recorder.recording) { _, running in
             if running { WKInterfaceDevice.current().play(.start) }
         }
@@ -188,7 +191,15 @@ private struct WatchFace: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(marking ? "标记重点" : page.rawValue)
-        .accessibilityValue(marking ? "\(recorder.markCount) 处重点" : page == .sync ? "\(recorder.pending) 段待确认" : continuous ? "完整录音" : "人声检测")
+        .accessibilityValue(marking ? "\(recorder.markCount) 处重点" : page == .sync ? syncValue : continuous ? "完整录音" : "人声检测")
+    }
+
+    private var syncValue: String {
+        if recorder.restoringOutbox { return "正在核对录音" }
+        var value = "\(recorder.pending) 段待确认"
+        if recorder.pendingReports > 0 { value += "，\(recorder.pendingReports) 份耗电统计待传" }
+        if recorder.unreadable > 0 { value += "，\(recorder.unreadable) 段无法读取" }
+        return value
     }
 
     @ViewBuilder private var settings: some View {
@@ -215,20 +226,33 @@ private struct WatchFace: View {
         }
         .font(.caption.monospacedDigit())
         Section {
-            Button {
-                recorder.retry()
-                WKInterfaceDevice.current().play(.click)
-            } label: {
-                Label(recorder.pending > 0 ? "重试同步 · \(recorder.pending) 段" :
-                        (recorder.pendingReports > 0 ? "重试同步统计" : "暂无待传片段"),
-                      systemImage: "arrow.triangle.2.circlepath")
+            if recorder.restoringOutbox {
+                Label("正在核对录音", systemImage: "hourglass")
+            } else {
+                Button {
+                    recorder.retry()
+                    WKInterfaceDevice.current().play(.click)
+                } label: {
+                    Label(recorder.pending > 0 ? "重试同步 · \(recorder.pending) 段" :
+                            (recorder.pendingReports > 0 ? "重试同步统计" : "暂无可传片段"),
+                          systemImage: "arrow.triangle.2.circlepath")
+                }
+                .disabled(recorder.pending == 0 && recorder.pendingReports == 0)
             }
-            .disabled(recorder.pending == 0 && recorder.pendingReports == 0)
+            if recorder.unreadable > 0 {
+                Text("\(recorder.unreadable) 段无法读取，原件已保留。").font(.footnote)
+            }
             if recorder.pendingReports > 0 {
                 Text("待传耗电统计 · \(recorder.pendingReports) 次").font(.footnote).foregroundStyle(.secondary)
             }
         } footer: {
-            Text("iPhone 确认收到后，手表才会删除对应片段。")
+            if recorder.connectionPending {
+                Text("正在等待 iPhone 连接。录音会留在手表上。")
+            } else if recorder.syncDelayed {
+                Text("传输暂时中断，已保留待传内容。稍后会重试，也可以手动重试。")
+            } else {
+                Text("iPhone 确认收到后，手表才会删除对应片段。")
+            }
         }
     }
 
