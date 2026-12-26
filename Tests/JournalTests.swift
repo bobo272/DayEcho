@@ -182,6 +182,39 @@ extension JournalTests {
         XCTAssertTrue(archive.clips.isEmpty)
     }
 
+    func testChineseKeyboardTimeAndDateQueries() {
+        let archive = Archive(clips: [a, b])
+        XCTAssertEqual(archive.search("１２：１０", filter: .all), [b])
+        XCTAssertEqual(archive.search("２０２６－１２－２６ １０：００", filter: .all), [a])
+        XCTAssertEqual(archive.search("2026年12月26日 12：10", filter: .all), [b])
+        XCTAssertTrue(archive.search("2027年12月26日", filter: .all).isEmpty)
+    }
+
+    func testCalendarResultFollowsOriginalPlanAfterReordering() {
+        let first = Digest.Plan(title: "讨论", start: "2026-12-27 09:00", minutes: 30)
+        let second = Digest.Plan(title: "总结", start: "2026-12-27 15:00", minutes: 30)
+        var entry = JournalEntry(digest: Digest(journal: "课程", notes: [], tasks: [], plan: [second, first]), ids: [a.id])
+        XCTAssertTrue(entry.markScheduled(first))
+        XCTAssertEqual(entry.scheduled, [1])
+        var revised = second
+        revised.minutes = 45
+        XCTAssertFalse(entry.markScheduled(revised))
+        XCTAssertEqual(entry.scheduled, [1])
+    }
+
+    func testPlanIsChronologicalAndStaysWithinTomorrow() {
+        let items: [Digest.Plan] = [
+            .init(title: "课后", start: "2026-12-27 09:30", minutes: 30),
+            .init(title: "课程", start: "2026-12-27 09:00", minutes: 30),
+            .init(title: "冲突", start: "2026-12-27 09:20", minutes: 20),
+            .init(title: "跨日", start: "2026-12-27 23:30", minutes: 31),
+            .init(title: "复盘", start: "2026-12-27 23:45", minutes: 15)]
+        let d = Digest(journal: "原日志", notes: [], tasks: [], plan: items + [items[1]])
+            .vetted(against: .init(day: a.day, clips: [a]))
+        XCTAssertEqual(d.plan, [items[1], items[0], items[4]])
+        XCTAssertEqual(d.journal, "原日志")
+    }
+
     func testExportPreservesCompletionCalendarAndYearBoundary() {
         let plans: [Digest.Plan] = [
             .init(title: "第一项",start: "2027-01-01 08:00", minutes: 30),

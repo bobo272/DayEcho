@@ -91,11 +91,18 @@ struct Digest: Codable, Equatable {
             let due = $0.due.flatMap { Clock.parse($0) == nil ? nil : $0 }
             return valid.isEmpty ? nil : Todo(title: $0.title, due: due, sourceIDs: valid)
         }
-        let tomorrow = Clock.interval(input.date).map { Clock.day($0.end) }
-        result.plan = plan.filter { item in
-            guard let start = Clock.parse(item.start), (1...480).contains(item.minutes),
-                  !item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-            return Clock.day(start) == tomorrow
+        result.plan = []
+        guard let today = Clock.interval(input.date),
+              let tomorrow = Clock.interval(Clock.day(today.end)) else { return result }
+        var available = tomorrow.start
+        for item in plan.sorted(by: { $0.start < $1.start }) {
+            guard let start = Clock.parse(item.start), start >= available,
+                  (1...480).contains(item.minutes),
+                  !item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            let end = start.addingTimeInterval(Double(item.minutes) * 60)
+            guard end <= tomorrow.end else { continue }
+            result.plan.append(item)
+            available = end
         }
         return result
     }
@@ -125,6 +132,13 @@ struct JournalEntry: Codable {
     var generated: Date = .now
     var outdated: Bool?
     var markdown: String { digest.markdown(completed: completed, scheduled: scheduled) }
+
+    // A replacement digest may arrive while the system calendar sheet is open.
+    mutating func markScheduled(_ item: Digest.Plan) -> Bool {
+        guard let index = digest.plan.firstIndex(of: item) else { return false }
+        scheduled.insert(index)
+        return true
+    }
 
     mutating func restoreProgress(from old: JournalEntry) {
         for i in digest.tasks.indices where old.digest.tasks.indices.contains(where: {
@@ -161,9 +175,31 @@ enum RecordFilter: String, CaseIterable {
     }
 }
 
+private struct SearchTerm {
+    let word: String
+    let date, time: Bool
+    let chineseDateFormat: String?
+    init(_ part: Substring) {
+        word = String(part).folding(options: .widthInsensitive, locale: .current)
+        date = word.allSatisfy { $0.isNumber || $0 == "-" }
+        time = word.allSatisfy { $0.isNumber || $0 == ":" }
+        chineseDateFormat = word.allSatisfy { $0.isNumber || "年月日".contains($0) }
+            ? (word.contains("年") ? "yyyy年M月d日" : "M月d日") : nil
+    }
+
+    func matches(_ row: Clip) -> Bool {
+        // Avoid three date formatter calls per row for ordinary text queries.
+        (date && row.day.contains(word)) ||
+        (time && Clock.time(row.start).contains(word)) ||
+        (chineseDateFormat.map { Clock.format(row.start, $0).contains(word) } == true) ||
+        row.text.localizedStandardContains(word) || row.origin.localizedStandardContains(word)
+    }
+}
+
 struct Archive: Codable {
     var clips = [Clip]()
     var entries = [String:JournalEntry]()
+    var queuedSummaries: [String:QueuedSummary]?
     var sessions: [RecordingSession]?
     mutating func addSession(_ item: RecordingSession) {
         guard item.valid, sessions?.contains(where: { $0.id == item.id }) != true else { return }
@@ -183,14 +219,13 @@ struct Archive: Codable {
         }
     }
     func search(_ query: String, filter: RecordFilter) -> [Clip] {
-        let words = query.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-        return clips.filter { row in
-            filter.contains(row) && words.allSatisfy { word in
-                row.text.localizedStandardContains(word) || row.origin.localizedStandardContains(word)
-                || row.day.contains(word) || Clock.time(row.start).contains(word)
-                || Clock.format(row.start, "M月d日").contains(word)
-            }
-        }.sorted { $0.start > $1.start }
+        let terms = query.split(whereSeparator: { $0.isWhitespace }).map(SearchTerm.init)
+        var matches = [Clip]()
+        for (index, row) in clips.enumerated() {
+            if index % 64 == 0 && Task.isCancelled { return [] }
+            if filter.contains(row) && terms.allSatisfy({ $0.matches(row) }) { matches.append(row) }
+        }
+        return matches.sorted { $0.start > $1.start }
     }
     func knows(_ id: String) -> Bool { deleted.contains(id) || clips.contains { $0.id == id } }
     mutating func remove(_ id: String) {
@@ -227,7 +262,7 @@ struct Archive: Codable {
             else if clip.problem == nil && clip.pendingNetwork != true { blocked.insert(day) }
         }
         return ready.compactMap { day, ids in
-            guard !blocked.contains(day) else { return nil }
+            guard !blocked.contains(day), queuedSummaries?[day] == nil else { return nil }
             let needsUpdate = entries[day]?.outdated == true || Set(entries[day]?.ids ?? []) != ids
             return needsUpdate ? day : nil
         }.sorted()
