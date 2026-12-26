@@ -118,7 +118,8 @@ final class Inbox: NSObject, WCSessionDelegate {
             let stage = Files.incoming.appending(path: UUID().uuidString)
             let marks = AudioMarks.valid(info[AudioMarks.key] as? [Int], duration: duration)
             let clip = Clip(id: id, start: Date(timeIntervalSince1970: epoch), duration: duration, origin: "Apple Watch",
-                            marks: marks.isEmpty ? nil : marks)
+                            marks: marks.isEmpty ? nil : marks,
+                            previousClipID: AudioLink.read(info[AudioLink.key], for: id))
             try Files.stage(file.fileURL, clip: clip, at: stage)
             Task { @MainActor in self.received?() }
         } catch {

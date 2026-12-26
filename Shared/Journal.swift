@@ -59,6 +59,7 @@ struct Clip: Codable, Identifiable, Equatable {
     var resumeSeconds: Int?
     var cues: [TranscriptCue]?
     var marks: [Int]?
+    var previousClipID: UUID?
     var markedSeconds: [Int] { hasAudio ? AudioMarks.valid(marks, duration: duration) : [] }
     // Text backups never grant permission to send text or audio.
     enum Restored: String, Codable { case text, awaitingWatchAudio }

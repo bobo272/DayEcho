@@ -126,6 +126,7 @@ extension Clip {
         if restored == .awaitingWatchAudio { restored = .text }
         resumeSeconds = nil
         marks = nil
+        previousClipID = nil
         cues = nil
         cloudAllowed = nil
         pendingNetwork = nil

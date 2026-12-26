@@ -258,6 +258,7 @@ final class JournalStore: ObservableObject {
                         next.clips[i].hasAudio = true
                         next.clips[i].restored = .text
                         next.clips[i].marks = clip.marks
+                        next.clips[i].previousClipID = clip.previousClipID
                         attached = true
                     }
                 }
