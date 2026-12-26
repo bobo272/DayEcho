@@ -94,6 +94,11 @@ struct Preferences: View {
                 }
                 Section {
                     NavigationLink {
+                        AudioStoragePage()
+                    } label: {
+                        setting("录音空间", "internaldrive", .indigo)
+                    }.accessibilityIdentifier("audioStorage").disabled(book.demo)
+                    NavigationLink {
                         BackupCenter()
                     } label: {
                         setting("文字备份与恢复", "lock.doc", Palette.ink)
