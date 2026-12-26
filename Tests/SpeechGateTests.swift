@@ -68,6 +68,41 @@ final class SpeechGateTests: XCTestCase {
         XCTAssertEqual(encoded(gate.detect(end: 1, confidence: 1)), ["0@0"])
     }
 
+    func testMidnightAtFourSampleRatesAndFractionalFrames() throws {
+        let calendar = Calendar(identifier: .gregorian)
+        let midnight = try XCTUnwrap(calendar.date(from: DateComponents(year: 2027, month: 1, day: 1)))
+        for rate in [16000.0, 24000.0, 44100.0, 48000.0] {
+            let first = try XCTUnwrap(RecordingDay(start: midnight.addingTimeInterval(-0.45), rate: rate))
+            XCTAssertEqual(first.frames, Int64((0.45 * rate).rounded()))
+            let next = try XCTUnwrap(RecordingDay(start: midnight.addingTimeInterval(-0.1 / rate), rate: rate))
+            XCTAssertEqual(next.start, midnight)
+            XCTAssertGreaterThan(next.frames, Int64(rate * 3600))
+        }
+        XCTAssertNil(RecordingDay(start: midnight, rate: .nan))
+        XCTAssertNil(RecordingDay(start: midnight, rate: 0))
+    }
+
+    func testLongDayNarrowsOnlyTheCurrentPacket() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let day = try XCTUnwrap(RecordingDay(start: Date(timeIntervalSince1970: 0), rate: 48000, calendar: calendar))
+        XCTAssertEqual(day.frames, 4_147_200_000)
+        XCTAssertEqual(day.packetCount(after: 0, available: 4096), 4096)
+        XCTAssertEqual(day.packetCount(after: day.frames - 22, available: 4096), 22)
+        XCTAssertEqual(day.packetCount(after: day.frames, available: 4096), 0)
+        XCTAssertNil(RecordingDay(start: Date(), rate: .greatestFiniteMagnitude))
+    }
+
+    func testCalendarDayUsesActualLengthAcrossClockChanges() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        for (month, day, hours) in [(3, 8, 23), (11, 1, 25)] {
+            let date = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: month, day: day)))
+            let limit = try XCTUnwrap(RecordingDay(start: date, rate: 16000, calendar: calendar))
+            XCTAssertEqual(limit.frames, Int64(hours * 3600 * 16000))
+        }
+    }
+
     func testNoPrerollStillAllowsFutureSpeech() {
         var gate = SpeechGate<Int>(continuous: false, preRoll: 0, tail: 1)
         XCTAssertTrue(gate.push(0, duration: 1).isEmpty)

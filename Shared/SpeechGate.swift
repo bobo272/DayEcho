@@ -75,3 +75,31 @@ struct SpeechGate<Sample> {
         return [.close]
     }
 }
+
+/// Limit a file to the current local day, even if a single audio packet straddles midnight.
+struct RecordingDay {
+    let start: Date
+    let frames: Int64
+
+    init?(start: Date, rate: Double, calendar: Calendar = Calendar(identifier: .gregorian)) {
+        guard rate.isFinite, rate > 0,
+              let day = calendar.dateInterval(of: .day, for: start) else { return nil }
+        guard let remaining = Int64(exactly: (day.end.timeIntervalSince(start) * rate).rounded()) else { return nil }
+        if remaining > 0 {
+            self.start = start
+            frames = remaining
+        } else {
+            // Roundoff can put the first sample of the next day a fraction of a frame early.
+            guard let next = calendar.dateInterval(of: .day, for: day.end),
+                  let count = Int64(exactly: (next.duration * rate).rounded()), count > 0 else { return nil }
+            self.start = day.end
+            frames = count
+        }
+    }
+
+    func packetCount(after written: Int64, available: Int) -> Int {
+        // On arm64_32 a day's frames can exceed Int.max. Narrow only the bounded packet.
+        guard written >= 0, written < frames, available > 0 else { return 0 }
+        return Int(min(Int64(available), frames - written))
+    }
+}

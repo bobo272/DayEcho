@@ -44,7 +44,7 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
     private var writtenFrames: AVAudioFramePosition = 0
     private var start: Date?
     private var lastMeterTime: Double = -1
-    private var segment: (file: AVAudioFile, id: UUID, start: Date, frames: Int64)?
+    private var segment: (file: AVAudioFile, id: UUID, day: RecordingDay, frames: Int64)?
     private var finishing = false
     private var finished = false
 
@@ -165,20 +165,7 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
             for action in actions {
                 switch action {
                 case let .write(buffer, at: offset):
-                    if segment == nil {
-                        let clip = WatchClip(id: UUID(), startedAt: (start ?? Date()).addingTimeInterval(offset), duration: 0)
-                        let file = try AVAudioFile(forWriting: clip.file, settings: [
-                            AVFormatIDKey: kAudioFormatMPEG4AAC,
-                            AVSampleRateKey: format.sampleRate,
-                            AVNumberOfChannelsKey: 1,
-                            AVEncoderBitRateKey: 32_000
-                        ])
-                        segment = (file, clip.id, clip.startedAt, 0)
-                    }
-                    guard let file = segment?.file else { throw CocoaError(.fileWriteUnknown) }
-                    try file.write(from: buffer)
-                    writtenFrames += Int64(buffer.frameLength)
-                    segment?.frames += Int64(buffer.frameLength)
+                    try append(buffer, at: offset)
                 case .close:
                     closeSegment()
                 }
@@ -188,13 +175,54 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
         }
     }
 
+    private func append(_ buffer: AVAudioPCMBuffer, at offset: Double) throws {
+        var used = 0
+        let total = Int(buffer.frameLength)
+        while used < total {
+            if segment == nil {
+                let time = (start ?? Date()).addingTimeInterval(offset + Double(used) / format.sampleRate)
+                guard let day = RecordingDay(start: time, rate: format.sampleRate) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                let clip = WatchClip(id: UUID(), startedAt: day.start, duration: 0)
+                let file = try AVAudioFile(forWriting: clip.file, settings: [
+                    AVFormatIDKey: kAudioFormatMPEG4AAC,
+                    AVSampleRateKey: format.sampleRate,
+                    AVNumberOfChannelsKey: 1,
+                    AVEncoderBitRateKey: 32_000
+                ])
+                segment = (file, clip.id, day, 0)
+            }
+            guard let current = segment else { throw CocoaError(.fileWriteUnknown) }
+            let left = current.day.frames - current.frames
+            let count = current.day.packetCount(after: current.frames, available: total - used)
+            guard count > 0 else { throw CocoaError(.fileWriteUnknown) }
+            if count == total {
+                try current.file.write(from: buffer)
+            } else {
+                // Only the midnight packet needs copies. The classifier still owns the original.
+                guard let part = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
+                      let src = buffer.floatChannelData?[0], let dst = part.floatChannelData?[0] else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                part.frameLength = AVAudioFrameCount(count)
+                dst.update(from: src.advanced(by: used), count: count)
+                try current.file.write(from: part)
+            }
+            writtenFrames += Int64(count)
+            segment?.frames += Int64(count)
+            used += count
+            if Int64(count) == left { closeSegment() }
+        }
+    }
+
     private func closeSegment() {
         guard let current = segment else { return }
         segment = nil
         current.file.close()
         guard current.frames > 0 else { return }
-        let clip = WatchClip(id: current.id, startedAt: current.start, duration: Double(current.frames) / format.sampleRate)
-        try? FileManager.default.setAttributes([.modificationDate: current.start], ofItemAtPath: clip.file.path)
+        let clip = WatchClip(id: current.id, startedAt: current.day.start, duration: Double(current.frames) / format.sampleRate)
+        try? FileManager.default.setAttributes([.modificationDate: current.day.start], ofItemAtPath: clip.file.path)
         report(.closed(clip))
     }
 

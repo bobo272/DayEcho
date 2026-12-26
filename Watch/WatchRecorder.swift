@@ -10,6 +10,9 @@ final class WatchRecorder: NSObject, ObservableObject {
     @Published private(set) var elapsed: TimeInterval = 0
     @Published private(set) var saved: TimeInterval = 0
     @Published private(set) var pending = 0
+    @Published private(set) var pendingReports = 0
+    private let reports = SessionOutbox(file: WatchClip.directory.appending(path: "sessions.json"))
+    private var sendingReports = Set<String>()
     @Published private(set) var level = 0.0
     @Published private(set) var status = "准备就绪"
     @Published var errorMessage: String?
@@ -107,7 +110,8 @@ final class WatchRecorder: NSObject, ObservableObject {
                 elapsed = 0
                 saved = 0
                 currentSession = RecordingSession(startedAt: .now, elapsed: 0, saved: 0, continuous: continuous,
-                                                  startPercent: lastPercent, reason: "手动结束")
+                                                  startPercent: lastPercent, reason: "手动结束",
+                                                  batteryOnly: WKInterfaceDevice.current().batteryState == .unplugged)
                 recording = true
                 UserDefaults.standard.set(true, forKey: activeKey)
                 status = continuous ? "连续录音" : "检测人声"
@@ -158,6 +162,9 @@ final class WatchRecorder: NSObject, ObservableObject {
                     self.errorMessage = "麦克风已停止，请重新开始。"
                     WKInterfaceDevice.current().play(.failure)
                     return
+                }
+                if WKInterfaceDevice.current().batteryState != .unplugged {
+                    self.currentSession?.batteryOnly = false
                 }
                 if self.batteryTooLow {
                     self.stop("低电量保护")
@@ -222,9 +229,9 @@ final class WatchRecorder: NSObject, ObservableObject {
                 summary.elapsed = elapsed
                 summary.saved = saved
                 summary.endPercent = lastPercent
-                if let data = try? JSONEncoder().encode(summary), session?.activationState == .activated {
-                    session?.transferUserInfo(["recordingSession": data])
-                }
+                if WKInterfaceDevice.current().batteryState != .unplugged { summary.batteryOnly = false }
+                do { try reports.append(summary); syncReports() }
+                catch { errorMessage = "未能暂存本次耗电统计，已保存的录音不受影响。" }
             }
             WKInterfaceDevice.current().isBatteryMonitoringEnabled = false
             let noSpeech = currentSession?.reason == "手动结束" && !continuous && elapsed > 0 && saved == 0
@@ -235,10 +242,28 @@ final class WatchRecorder: NSObject, ObservableObject {
         }
     }
 
+    func syncReports() {
+        do {
+            let waiting = try reports.load()
+            pendingReports = waiting.count
+            guard !waiting.isEmpty, let session, session.activationState == .activated else { return }
+            // The system may remove a whole batch before delivering its individual callbacks.
+            sendingReports.formUnion(session.outstandingUserInfoTransfers.compactMap { $0.userInfo["reportID"] as? String })
+            let available = max(0, 4 - sendingReports.count)
+            let next = waiting.reversed().filter { !sendingReports.contains($0.id.uuidString) }
+            for item in next.prefix(available) {
+                let data = try JSONEncoder().encode(item)
+                sendingReports.insert(item.id.uuidString)
+                session.transferUserInfo(["reportID": item.id.uuidString, "recordingSession": data])
+            }
+        } catch { errorMessage = "无法读取待传耗电统计，录音同步不受影响。" }
+    }
+
     func retry() {
         guard let session else { return }
         if session.activationState == .notActivated { session.activate() }
         retryAfter.removeAll()
+        syncReports()
         flush()
     }
 
@@ -251,6 +276,7 @@ final class WatchRecorder: NSObject, ObservableObject {
             try? await Task.sleep(for: .milliseconds(100))
         }
         await Task.yield()
+        syncReports()
         flush()
     }
 
@@ -300,12 +326,24 @@ extension WatchRecorder: WCSessionDelegate {
         let failed = error != nil
         Task { @MainActor in
             if failed { errorMessage = "手机连接尚未激活，录音将暂存在手表。" }
+            syncReports()
             flush()
         }
     }
 
     nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
-        Task { @MainActor in flush() }
+        Task { @MainActor in syncReports(); flush() }
+    }
+
+    nonisolated func session(_ session: WCSession, didFinish transfer: WCSessionUserInfoTransfer, error: Error?) {
+        guard let raw = transfer.userInfo["reportID"] as? String, let id = UUID(uuidString: raw) else { return }
+        let failed = error != nil
+        Task { @MainActor in
+            sendingReports.remove(raw)
+            guard !failed else { return }
+            do { try reports.remove(id); syncReports() }
+            catch { errorMessage = "统计已同步，暂时无法清理手表副本。" }
+        }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {

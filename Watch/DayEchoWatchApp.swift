@@ -214,10 +214,14 @@ private struct WatchFace: View {
                 recorder.retry()
                 WKInterfaceDevice.current().play(.click)
             } label: {
-                Label(recorder.pending == 0 ? "暂无待传片段" : "重试同步 · \(recorder.pending) 段",
+                Label(recorder.pending > 0 ? "重试同步 · \(recorder.pending) 段" :
+                        (recorder.pendingReports > 0 ? "重试同步统计" : "暂无待传片段"),
                       systemImage: "arrow.triangle.2.circlepath")
             }
-            .disabled(recorder.pending == 0)
+            .disabled(recorder.pending == 0 && recorder.pendingReports == 0)
+            if recorder.pendingReports > 0 {
+                Text("待传耗电统计 · \(recorder.pendingReports) 次").font(.footnote).foregroundStyle(.secondary)
+            }
         } footer: {
             Text("iPhone 确认收到后，手表才会删除对应片段。")
         }
