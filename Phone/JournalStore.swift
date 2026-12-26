@@ -20,7 +20,12 @@ final class JournalStore: ObservableObject {
     @Published private(set) var draft: NoteDraft?
     private let draftStore = NoteDraftStore(file: Files.root.appending(path: "note-draft.json"))
     private(set) var canStoreDraft = false
-    @Published var watch = "等待配对"
+    @Published private(set) var watchConnection = WatchConnection.starting
+    var watch: String { watchConnection.rawValue }
+    func checkWatch() {
+        guard !demo, ready else { return }
+        inbox.recheck()
+    }
     @Published private var lastReport: WatchStatus?
     var watchReport: WatchStatus? {
         guard !demo, let lastReport, lastReport.valid(now: .now) else { return nil }
@@ -138,7 +143,10 @@ final class JournalStore: ObservableObject {
                 return false
             }
         }
-        inbox.status = { [weak self] in self?.watch = $0 }
+        inbox.status = { [weak self] next in
+            guard let self, self.watchConnection != next else { return }
+            self.watchConnection = next
+        }
         inbox.watchReport = { [weak self] item in
             guard let self else { return }
             if let item {

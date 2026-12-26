@@ -70,26 +70,43 @@ final class Inbox: NSObject, WCSessionDelegate {
             session.transferUserInfo(["reportAck": record.id.uuidString])
         }
     }
-    var status: (@MainActor (String) -> Void)?
+    var status: (@MainActor (WatchConnection) -> Void)?
     var watchReport: (@MainActor (WatchStatus?) -> Void)?
     func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
         guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled,
               let item = WatchStatus.read(applicationContext[WatchStatus.contextKey] as? Data) else { return }
         Task { @MainActor in self.watchReport?(item) }
     }
-    func activate() {
-        if WCSession.isSupported() {
-            WCSession.default.delegate = self
-            WCSession.default.activate()
+    @MainActor func activate() {
+        guard WCSession.isSupported() else { status?(.unsupported); return }
+        WCSession.default.delegate = self
+        WCSession.default.activate()
+    }
+
+    @MainActor func recheck() {
+        guard WCSession.isSupported() else { status?(.unsupported); return }
+        let session = WCSession.default
+        if session.activationState == .notActivated {
+            status?(.starting)
+            activate()
+        } else {
+            status?(connection(session))
         }
     }
-    func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {
-        update(session)
+
+    private func connection(_ session: WCSession) -> WatchConnection {
+        guard session.activationState == .activated else {
+            return session.activationState == .inactive ? .switching : .starting
+        }
+        return .active(paired: session.isPaired, installed: session.isWatchAppInstalled)
     }
-    private func update(_ session: WCSession) {
-        let message = session.activationState != .activated ? "连接准备中" :
-            !session.isPaired ? "尚未配对手表" : !session.isWatchAppInstalled ? "等待手表安装" : "手表已配对"
-        let installed = session.activationState == .activated && session.isPaired && session.isWatchAppInstalled
+
+    func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {
+        update(session, failed: error != nil)
+    }
+    private func update(_ session: WCSession, failed: Bool = false) {
+        let state = failed ? WatchConnection.failed : connection(session)
+        let installed = state == .installed
         if installed, session.applicationContext["reportReceipts"] as? Bool != true {
             var context = session.applicationContext
             context["reportReceipts"] = true
@@ -97,14 +114,14 @@ final class Inbox: NSObject, WCSessionDelegate {
         }
         let latest = installed ? WatchStatus.read(session.receivedApplicationContext[WatchStatus.contextKey] as? Data) : nil
         Task { @MainActor in
-            self.status?(message)
+            self.status?(state)
             if latest != nil || !installed { self.watchReport?(latest) }
             self.received?()
         }
     }
     func sessionWatchStateDidChange(_ session: WCSession) { update(session) }
     func sessionDidBecomeInactive(_ session: WCSession) {
-        Task { @MainActor in self.watchReport?(nil); self.status?("正在切换手表") }
+        Task { @MainActor in self.watchReport?(nil); self.status?(.switching) }
     }
     func sessionDidDeactivate(_ session: WCSession) { session.activate() }
     // The OS removes fileURL when this delegate method returns. Stage both files synchronously.
@@ -121,9 +138,10 @@ final class Inbox: NSObject, WCSessionDelegate {
                             marks: marks.isEmpty ? nil : marks,
                             previousClipID: AudioLink.read(info[AudioLink.key], for: id))
             try Files.stage(file.fileURL, clip: clip, at: stage)
-            Task { @MainActor in self.received?() }
+            let current = connection(session)
+            Task { @MainActor in self.status?(current); self.received?() }
         } catch {
-            Task { @MainActor in self.status?("接收失败，请检查存储空间并重试") }
+            Task { @MainActor in self.status?(.storage) }
         }
     }
     func acknowledge(_ id: String) -> Bool {
