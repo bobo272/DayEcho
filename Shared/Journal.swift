@@ -366,17 +366,27 @@ extension Pairing {
               fields.count == 3, let url = fields["url"], let token = fields["token"],
               let pin = fields["pin"] else { return nil }
         let pair = Pairing(url: url, token: token, pin: pin)
-        guard pair.valid, pair.pin.utf8.count == 64,
-              (32...128).contains(pair.token.utf8.count), Set(pair.token.utf8).count >= 10,
-              pair.token.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0)
+        return pair.launcherPort == nil ? nil : pair
+    }
+
+    /// An address change may retain grants only for the same pinned, private service.
+    func matchesService(_ previous: Pairing?) -> Bool {
+        guard let previous, let port = launcherPort, port == previous.launcherPort else { return false }
+        return pin.lowercased() == previous.pin.lowercased() && token == previous.token
+    }
+
+    private var launcherPort: Int? {
+        guard self.valid, self.pin.utf8.count == 64,
+              (32...128).contains(self.token.utf8.count), Set(self.token.utf8).count >= 10,
+              self.token.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0)
                   || (97...122).contains($0) || $0 == 45 || $0 == 95 }),
-              let components = URLComponents(string: pair.url), let host = components.host,
+              let components = URLComponents(string: self.url), let host = components.host,
               let port = components.port, (1...65535).contains(port),
-              pair.url == "https://\(host):\(port)" else { return nil }
+              self.url == "https://\(host):\(port)" else { return nil }
         let bytes = host.split(separator: ".").compactMap { UInt8($0) }
         guard bytes.count == 4, bytes.map(String.init).joined(separator: ".") == host,
               bytes[0] == 10 || (bytes[0] == 172 && (16...31).contains(bytes[1]))
               || (bytes[0] == 192 && bytes[1] == 168) else { return nil }
-        return pair
+        return port
     }
 }

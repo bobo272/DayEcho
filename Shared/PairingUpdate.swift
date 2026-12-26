@@ -1,0 +1,38 @@
+#if !os(watchOS)
+import Foundation
+
+enum PairingUpdate: Equatable {
+    case first, refresh, replace
+
+    /// Recheck after the health request. A different service or a changed grant needs a new decision.
+    func accepts(_ candidate: Pairing, replacing previous: Pairing?, health: ServiceHealth,
+                 text: Bool, summary: String, audio: Bool) -> Bool {
+        guard candidate.valid, health.mode == "live" || health.mode == "mock" else { return false }
+        switch self {
+        case .first: return previous == nil
+        case .replace: return previous != nil
+        case .refresh:
+            return candidate.matchesService(previous) && health.mode == "live" &&
+                (!text || (["api", "codex"].contains(summary) && summary == health.summary)) &&
+                (!audio || health.audioEnabled == true)
+        }
+    }
+}
+
+/// The sheet owns this one-shot intent. It never stores the pairing credential.
+struct PairingReturn {
+    private var pending: (action: PairingUpdate, revision: UUID, date: Date)?
+
+    mutating func arm(_ action: PairingUpdate?, revision: UUID, now: Date = .now) {
+        guard let action, action != .replace else { pending = nil; return }
+        pending = (action, revision, now)
+    }
+
+    mutating func take(revision: UUID, now: Date = .now) -> PairingUpdate? {
+        defer { pending = nil }
+        guard let pending, pending.revision == revision,
+              (0...180).contains(now.timeIntervalSince(pending.date)) else { return nil }
+        return pending.action
+    }
+}
+#endif
