@@ -139,6 +139,14 @@ Recording, on-device transcription, editing, and export work without a Mac servi
 4. Check for **已连接** (Connected) and **汇总方式 → Codex 订阅** (Codex subscription) in Settings. You can change text sharing later under **允许 AI 整理文字**. First try a day containing only a fictional note. Open **日志** and tap **生成日记和计划** (Generate Journal and Plan). Review suggested events before adding them to your calendar.
 5. Optionally enable **每晚自动汇总** (Nightly summaries). iOS chooses when to run the task after 9:30 PM. Reopening the app can process up to three recent unfinished days, including earlier records. The Mac can sleep while you record. It must be awake, signed in, online, and reachable for summaries.
 
+### What counts as one call?
+
+On your iPhone, [Mac service settings](Screenshots/Budget.png) show how many summary calls DayEcho recorded on that Mac today. You can also run [CheckMac.command](Server/CheckMac.command). The counter resets at midnight on the Mac. It cannot tell you how much of a Codex subscription or API credit balance remains.
+
+- A short journal usually takes one call. A long lecture may take several calls plus a final merge. Before each round, the service checks for cached results and estimates how many new calls it needs. It stops early if that estimate exceeds the remaining allowance. Further rounds depend on the length of the intermediate summaries.
+- The default limit is 24 model calls per day. Failed calls count. At the [daily limit](Screenshots/BudgetLimit.png), you can still try to retrieve a cached result, narrow the selection or export the selected text. Requests are limited to 5,000 records and 3 MB of encoded JSON.
+- With nightly summaries enabled, the phone makes at most one nightly submission per source date per local day. A queued submission on that day also prevents a duplicate nightly submission. A failed connection check does not count. Manual retries remain available.
+
 ### Summarize when the Mac is back
 
 If your paired Mac is offline and you have enabled Codex summaries, choose **连接后整理** in **日志**. Review the date and number of text entries, then confirm. DayEcho can send that text once within 24 hours when the app is open and the Mac is reachable. The request contains no audio. You can cancel it from the journal or **设置 → 等待 Mac 整理**. A change to the text or the sharing permission invalidates the request. If the request was sent and the response was lost, check the journal before retrying manually. Nightly summaries have a separate setting.
