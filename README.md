@@ -50,22 +50,35 @@ You'll need an iPhone running iOS 26 or later and a paired Apple Watch running w
 
 Provisioning profiles for a free Personal Team expire after seven days. Keep the same team and bundle identifiers when you renew. Export important records before installing the new build over the existing one. See Apple's [developer account overview](https://developer.apple.com/help/account/basics/about-your-developer-account/) and [device pairing guide](https://developer.apple.com/documentation/xcode/managing-your-simulated-and-physical-devices-in-device-hub/).
 
+## Find and replay a passage
+
+Exit the demo and open a recording in **时间线**. Tap the waveform or drag the slider to seek, skip 10 seconds in either direction, or choose a playback speed from 0.75× to 2×. Tap the star to save the recording to **收藏** (Favorites).
+
+Use the magnifying glass to search across dates. Separate keywords with spaces to match all of them, for example `天文学 14:30`. Narrow the results to favorites, recordings, written notes, or recordings awaiting transcription. Tap a result to open it directly.
+
+In **日志**, tap **导出当天原文** to share the available text for the selected day. This works offline, with or without an AI summary.
+
 ## Summarize your day with Codex
 
 Recording, on-device transcription, editing, and export work without a Mac service. For summaries, install the Codex CLI on your Mac and sign in with your ChatGPT account. Plan A uses that account's Codex allowance. It requires no OpenAI API key and never switches to paid API calls when you reach your limit.
 
-1. Connect the Mac and iPhone to a trusted local network that allows devices to communicate. Run these commands from the repository root, in order. The first registers a login item for the current Mac user. Press Return to leave it running in the background. The second copies the pairing details to the clipboard.
+1. Connect your Mac and iPhone to the same trusted local network. From the repository root, run the first command and press Return to leave the service running under your Mac account. The second command opens a private QR code on the Mac for 60 seconds.
 
    ```sh
    ./Server/PlanA.command
-   ./Server/Pair.command
+   ./Server/ShowPairing.command
    ```
 
-2. On the iPhone, exit the demo and open **拾声 → 设置 → 配对 Mac 服务** (Settings → Pair Mac Service). Use Universal Clipboard to paste the pairing details. Check the address and certificate fingerprint against the Mac, allow local network access, and tap **验证并保存** (Verify and Save). Copy some ordinary text to clear the pairing details from the clipboard.
-3. Leave **使用 OpenAI 转写** (OpenAI transcription) off. If you have permission to share the text, turn on **允许 AI 整理文字** (Allow AI summaries). Try a fictional note first. Open **日志** and tap **生成日记和计划** (Generate Journal and Plan). Review suggested events before adding them to your calendar.
-4. Optionally enable **每晚自动汇总** (Nightly summaries). DayEcho asks iOS to schedule the task after 9:30 PM. iOS decides when it runs. For summaries, the Mac must be awake, online, and reachable, with your user account signed in.
+2. Exit the demo and go to **拾声 → 设置 → 配对 Mac 服务** (Settings → Pair Mac Service) on your iPhone. Allow local network access. Tap **扫描 Mac 配对码** (Scan Mac Code) and allow camera access. If you prefer to paste the details, run `./Server/Pair.command` on the Mac and use Universal Clipboard in **粘贴配对信息**. Copy ordinary text afterward to replace the clipboard contents.
+3. Compare the certificate fingerprint shown on both screens. If it matches, tap **验证并保存** (Verify and Save). In Settings, check for **已连接** (Connected) and **汇总方式 → Codex 订阅** (Codex subscription). Keep **使用 OpenAI 转写** (OpenAI transcription) off.
+4. Pairing leaves text sharing off. If you have permission to share the day's notes and transcripts with OpenAI, enable **允许 AI 整理文字** (Allow AI summaries). First try a day containing only a fictional note. Open **日志** and tap **生成日记和计划** (Generate Journal and Plan). Review suggested events before adding them to your calendar.
+5. Optionally enable **每晚自动汇总** (Nightly summaries). iOS chooses when to run the task after 9:30 PM. Reopening the app can process up to three recent unfinished days, including earlier records. The Mac can sleep while you record. It must be awake, signed in, online, and reachable for summaries.
 
-When you switch Wi-Fi networks, the Mac updates its local address. Your iPhone can rediscover the paired service through Bonjour and verify its identity against the full certificate fingerprint saved during pairing. If a guest network blocks device communication or multicast, switch to a network that allows both. Pair again if you change Macs, replace the certificate, or reset the token.
+### Connection problems
+
+- **Pairing fails.** Check Local Network access for DayEcho on the iPhone, the Mac firewall prompt, and whether the network allows devices to communicate. Use **重新查找** (Search Again) during setup or **检查连接** (Check Connection) after pairing.
+- **Wi-Fi changed.** Open DayEcho on the new network. Plan A updates the Mac's address. The iPhone uses Bonjour to find it and verifies the full certificate fingerprint. If multicast is blocked but direct connections work, choose **更新配对** (Update Pairing) and scan or paste the latest details.
+- **Cloud controls are unavailable.** Exit the demo and check for a live connection to Plan A. Pair again if you change Macs, replace the certificate, or reset the token. Review your sharing settings after pairing again or switching summary providers. Plan A disables audio uploads.
 
 To stop the service and remove its login item, run the following command.
 
@@ -73,11 +86,11 @@ To stop the service and remove its login item, run the following command.
 ./Server/PlanA.command stop
 ```
 
-Cloud audio transcription and API-based summaries require your own API key and may incur charges. Read the [Mac service, caching, and usage guide](Server/README.md) (in Chinese) before enabling either option.
+Cloud audio transcription and API-based summaries require your own API key and may incur charges. For API summaries, update the phone and server to 1.3 or later. The server checks the selected provider before starting a paid summary. Read the [Mac service, caching, and usage guide](Server/README.md) (in Chinese) before enabling either option.
 
 ## Privacy and maintenance
 
-- Pairing details contain an access token. Keep pairing details, recordings, journals, credentials, and signing files out of commits, issues, and screenshots.
+- The QR code and clipboard data contain an access token. Closing the window does not revoke it. Keep pairing details, recordings, journals, credentials, and signing files out of commits, issues, and screenshots.
 - Plan A sends text to OpenAI over the network. By default, the Mac caches successful results locally for 24 hours to avoid duplicate requests. Stop the service before joining an untrusted network. Keep the service port off the public internet.
 - Git ignores `Config/Local.xcconfig`. If you select a team directly in Xcode, check the project file for local signing changes before committing.
 
@@ -88,6 +101,7 @@ Run these checks on macOS. They use temporary certificates, mock responses, and 
 ```sh
 swift test --build-system native
 (cd Server && python3 -B -m unittest -v)
+./Server/ShowPairing.command --self-test
 python3 -B Verification/check.py
 xcodebuild -project DayEcho.xcodeproj -scheme DayEcho -configuration Release \
   -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
