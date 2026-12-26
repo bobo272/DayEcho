@@ -22,6 +22,31 @@ final class SpeechGateTests: XCTestCase {
         XCTAssertEqual(gate.elapsed, 100)
     }
 
+    func testFinalWindowCanKeepAShortWordWithoutExtendingTheRecording() {
+        var gate = SpeechGate<Int>(continuous: false)
+        XCTAssertFalse(gate.hasPendingAudio)
+        XCTAssertTrue(gate.push(5, duration: 0.285).isEmpty)
+        XCTAssertTrue(gate.hasPendingAudio)
+        XCTAssertEqual(encoded(gate.detect(end: 1, confidence: 0.7)), ["5@0"])
+        XCTAssertFalse(gate.hasPendingAudio)
+        XCTAssertTrue(gate.detect(end: 1.25, confidence: 0.8).isEmpty)
+        XCTAssertEqual(encoded(gate.finish()), ["close"])
+        XCTAssertEqual(gate.elapsed, 0.285, accuracy: 0.00001)
+        XCTAssertEqual(gate.saved, gate.elapsed)
+    }
+
+    func testFinalWindowOnlyNeededForBufferedAudio() {
+        var all = SpeechGate<Int>(continuous: true)
+        _ = all.push(0, duration: 0.25)
+        XCTAssertFalse(all.hasPendingAudio)
+        var quiet = SpeechGate<Int>(continuous: false)
+        _ = quiet.push(0, duration: 0.25)
+        XCTAssertTrue(quiet.detect(end: 1, confidence: 0.1).isEmpty)
+        XCTAssertTrue(quiet.finish().isEmpty)
+        XCTAssertEqual(quiet.saved, 0)
+        XCTAssertFalse(quiet.hasPendingAudio)
+    }
+
     func testDelayedTriggerIncludesPrerollOnlyOnceAndKeepsTail() {
         var gate = SpeechGate<Int>(continuous: false, tail: 2)
         for i in 0..<5 { _ = gate.push(i, duration: 1) }

@@ -62,6 +62,7 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
         case limitReached
         case finished
     }
+    private static let analysisWindow: TimeInterval = 1
     private let queue = DispatchQueue(label: "DayEcho.Audio")
     private let slots = DispatchSemaphore(value: 24)
     private let format: AVAudioFormat
@@ -93,7 +94,7 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
         if let analyzer {
             let request = try SNClassifySoundRequest(classifierIdentifier: .version1)
             guard request.knownClassifications.contains("speech") else { throw CocoaError(.featureUnsupported) }
-            request.windowDuration = CMTime(seconds: 1, preferredTimescale: 1_000)
+            request.windowDuration = CMTime(seconds: Self.analysisWindow, preferredTimescale: 1_000)
             request.overlapFactor = 0.25
             try analyzer.add(request, withObserver: self)
         }
@@ -211,10 +212,23 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
             guard !self.finishing, !self.finished else { return }
             self.finishing = true
             guard let analyzer = self.analyzer else { return self.finishPipeline() }
+            self.completeLastWindow(using: analyzer)
             analyzer.completeAnalysis()
-            // A short recording may end before a complete classification window is available.
+            // Keep stopping bounded if the analyzer never calls requestDidComplete.
             self.queue.asyncAfter(deadline: .now() + 1) { self.finishPipeline() }
         }
+    }
+
+    /// The classifier can skip a partial final window. Pad only its input.
+    /// The gate, duration counters and encoder see only captured samples.
+    private func completeLastWindow(using analyzer: SNAudioStreamAnalyzer) {
+        guard gate.hasPendingAudio,
+              let count = AVAudioFrameCount(exactly: (format.sampleRate * Self.analysisWindow).rounded(.up)),
+              let silence = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count),
+              let samples = silence.floatChannelData?[0] else { return }
+        silence.frameLength = count
+        samples.initialize(repeating: 0, count: Int(count))
+        analyzer.analyze(silence, atAudioFramePosition: frame)
     }
 
     private func progress(level: Double) {

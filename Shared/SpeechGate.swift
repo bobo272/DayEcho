@@ -18,6 +18,7 @@ struct SpeechGate<Sample> {
     private(set) var elapsed: TimeInterval = 0
     private(set) var saved: TimeInterval = 0
     var writing: Bool { clipLength > 0 }
+    var hasPendingAudio: Bool { !buffered.isEmpty }
 
     init(continuous: Bool, preRoll: Double = 2, tail: Double = 5, clipLimit: Double = 300) {
         self.continuous = continuous
