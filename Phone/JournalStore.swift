@@ -401,15 +401,30 @@ final class JournalStore: ObservableObject {
         do { try commit(next) } catch { message = "收藏未能保存，请检查存储空间。" }
     }
 
+    func removeReviewedAudio(_ review: AudioStorage.Review, revision: UInt) async throws {
+        guard ready, !demo, !busy, revision == archiveRevision else { throw AudioStorage.Failure.changed }
+        let root = Files.root, incoming = Files.incoming
+        try await Task.detached(priority: .userInitiated) { try review.verify(at: root) }.value
+        try Task.checkCancellation()
+        guard !demo, !busy, revision == archiveRevision else { throw AudioStorage.Failure.changed }
+        let next = try review.applying(to: archive)
+        // Commit the refusal of later Watch copies before removing any audio. Startup
+        // retries this cleanup if iOS terminates the app between these two steps.
+        try commit(next)
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try AudioCopies.remove(review.ids, root: root, incoming: incoming)
+            }.value
+        } catch { throw AudioStorage.Failure.incomplete }
+    }
+
     func delete(_ clip: Clip, audioOnly: Bool) {
         guard !demo, activeID != clip.id else { return }
         var next = archive
         if audioOnly {
-            guard clip.ready, let i = next.clips.firstIndex(where: { $0.id == clip.id }) else { return }
-            next.clips[i].hasAudio = false
-            next.clips[i].resumeSeconds = nil
-            next.clips[i].cues = nil
-            next.clips[i].marks = nil
+            guard let i = next.clips.firstIndex(where: { $0.id == clip.id }),
+                  next.clips[i].ready, next.clips[i].hasAudio else { return }
+            next.clips[i].discardAudio()
         } else { next.remove(clip.id) }
         do {
             try commit(next)
