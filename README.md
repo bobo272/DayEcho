@@ -72,6 +72,15 @@ When the timeline has more than one item, tap **全天** to choose a time of day
 
 [Morning recordings](Screenshots/TimelineResume.png) · [Resume across dates](Screenshots/SearchResume.png) · Sample data.
 
+### Listen across the parts of a class
+
+On Apple Watch, DayEcho splits long recordings into files of up to about five minutes. On iPhone, open a linked recording and tap **连续片段** to see the parts in order, with transcript previews, bookmarks and resume positions. Pick a part, then tap play in the detail screen.
+
+- Enable **播完接下一段** to continue at the start of the next part when the current one finishes. This switch is off by default. Closing the detail screen, editing the transcript or an audio interruption turns it off. New arrivals stay outside the current playback queue.
+- Only new recordings with explicit split information can link. A silence that closes the recording, a date boundary, a missing part or a separate recording breaks the sequence. Earlier recordings and imported files stay separate. Each recording keeps its own sharing preferences.
+
+[All parts](Screenshots/LessonParts.png) · [Resume a part](Screenshots/LessonResume.png) · Sample data.
+
 ### Mark a passage during class
 
 Tap the orange bookmark on the Watch while audio is being saved. The Watch marks the most recent audio in that clip. A tap during silence in speech mode leaves the microphone mode and the saved audio unchanged. If no audio is being saved yet, wait until you see **正在保存人声**.
