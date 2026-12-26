@@ -162,6 +162,15 @@ In **日志** (Journal), tap the checklist in the top bar. **待办与日程** c
   <img src="Screenshots/Agenda-Dark.png" width="240" alt="Dark appearance with larger text">
 </p>
 
+### Reschedule a draft
+
+Use **改期** in the journal or agenda when a draft's start time has passed. Pick a new date and time, then select **在日历中确认** to review it in the system editor. You can cancel at either step. The suggested time is the next quarter hour. DayEcho does not check your availability or read existing events.
+
+- Future drafts still open the system editor directly. If a source was corrected or excluded, regenerate the journal before adding the draft.
+- After a confirmed save, DayEcho keeps the original draft time and marks it **已加入日历**. Check Calendar for the actual time.
+
+[Choose a new time](Screenshots/ChangeTime.png) · [Draft states](Screenshots/PlanStatus.png) · Sample data.
+
 ### Search summaries and manage tasks
 
 In **查找记录** (Search), choose **全部** (All) to include journal entries and tasks. Open **日志与纪要** to find a phrase from a class summary or a proposed plan. **待办事项** shows unfinished tasks in order of due date, followed by undated and completed items. Tap the circle to change a task's status or the title to open its source journal.
