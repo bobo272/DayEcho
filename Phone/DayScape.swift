@@ -43,6 +43,7 @@ struct DayHeading: View {
         let rows = book.rows
         let duration = max(0, Int(exactly: rows.reduce(0) { $0 + $1.duration }.rounded()) ?? 0)
         let ready = rows.filter(\.ready).count
+        let summaryCount = rows.filter(\.summaryReady).count
         let hasNotes = rows.contains { $0.origin == "手记" }
         VStack(alignment: .leading, spacing: 7) {
             if journal {
@@ -51,7 +52,7 @@ struct DayHeading: View {
                 Text(today ? "今天的日志" : "这一天的日志")
                     .font(.largeTitle.bold()).tracking(-0.5)
                 Text(book.entry.map { "根据 \($0.ids.count) 条记录整理" } ??
-                     (rows.isEmpty ? "还没有记录" : "\(ready) 条文字可整理"))
+                     (rows.isEmpty ? "还没有记录" : "\(summaryCount) 条文字可整理"))
                     .font(.subheadline)
             } else if let last = rows.last, rows.allSatisfy({ $0.origin == "手记" }) {
                 Label(today ? "今日手记" : "这一天的手记", systemImage: "pencil.line")

@@ -45,6 +45,11 @@ struct TimelinePage: View {
                                        systemImage: row.favorite == true ? "star.slash" : "star") {
                                     book.toggleFavorite(row.id)
                                 }
+                                Button(row.participates ? "不参与整理" : "参与整理",
+                                       systemImage: row.participates ? "text.badge.minus" : "text.badge.plus") {
+                                    do { try book.setParticipation(!row.participates, ids: [row.id], day: row.day) }
+                                    catch { book.message = error.localizedDescription }
+                                }
                                 if row.ready { ShareLink("分享文字", item: row.text) }
                             }
                         }
@@ -139,6 +144,10 @@ private struct ClipRow: View {
                 HStack(spacing: 7) {
                     Text(Clock.time(clip.start)).font(.system(.headline,design: .rounded)).monospacedDigit()
                         .layoutPriority(1)
+                    if !clip.participates {
+                        Image(systemName: "minus.circle").foregroundStyle(Palette.detail)
+                            .font(.caption).accessibilityLabel("不参与整理")
+                    }
                     if clip.favorite == true {
                         Image(systemName: "star.fill").font(.caption).foregroundStyle(.orange).accessibilityLabel("已收藏")
                     }
