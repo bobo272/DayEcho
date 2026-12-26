@@ -55,8 +55,16 @@ struct TimelinePage: View {
             if !book.demo && book.waitingForMac {
                 VStack(alignment: .leading, spacing: 9) {
                     Label("暂时连不上 Mac", systemImage: "wifi.slash").font(.headline)
-                    Text("录音已留在手机。连接恢复后可重试。").font(.subheadline).foregroundStyle(.secondary)
-                    Button("现在重连") { book.reconnect() }.buttonStyle(.glass).disabled(book.busy)
+                    Text("录音已留在手机，连接恢复后继续转写。").font(.subheadline).foregroundStyle(Palette.detail)
+                    if let reason = book.connectionIssue {
+                        Text(reason).font(.footnote).foregroundStyle(Palette.detail)
+                    }
+                    HStack {
+                        Button(book.checkingMac ? "正在重连…" : "现在重连") {
+                            Task { await book.checkMacAndResume() }
+                        }.buttonStyle(.glass).disabled(book.checkingMac || book.busy)
+                        Button("连接设置") { book.tab = 2 }.buttonStyle(.glass)
+                    }
                 }.paperPanel()
             }
             if let draft = book.draft, !book.demo, !rows.isEmpty {

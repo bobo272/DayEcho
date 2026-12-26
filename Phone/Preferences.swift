@@ -2,12 +2,9 @@ import SwiftUI
 
 struct Preferences: View {
     @EnvironmentObject var book: JournalStore
-    private enum Operation { case connection }
-    @State private var working: Operation?
-    @State private var completed: Operation?
+    @Environment(\.openURL) private var openURL
     @State private var pairing = false
     @State private var editingSchedule = false
-    @State private var issue: (operation: Operation, message: String)?
     @State private var request: Permission?
     @State private var proposedSummary: String?
     enum Permission: String, Identifiable {
@@ -48,7 +45,7 @@ struct Preferences: View {
                             Spacer()
                             Image(systemName: "arrow.up.forward").font(.footnote.weight(.semibold))
                         }
-                    }.disabled(book.demo || book.busy || working != nil)
+                    }.disabled(book.demo || book.busy || book.checkingMac)
                 } header: { Text("拾声 · DayEcho") }
                 Section {
                     setting(book.model, "waveform", .teal)
@@ -110,9 +107,7 @@ struct Preferences: View {
             .navigationTitle("设置")
             .scrollContentBackground(.hidden)
             .background(Palette.paper)
-            .animation(.snappy, value: working)
             .animation(.snappy, value: book.connected)
-            .sensoryFeedback(.success, trigger: completed) { _, new in new != nil }
         }
         .task { await book.refreshModel() }
         .sheet(isPresented: $pairing) { PairPanel() }
@@ -121,7 +116,7 @@ struct Preferences: View {
         }
         .alert(item: $request) { item in
             let confirm: Alert.Button = item == .forget
-                ? .destructive(Text("解除配对")) { book.forget(); resetFeedback() }
+                ? .destructive(Text("解除配对")) { book.forget() }
                 : .default(Text("确认")) {
                     switch item {
                     case .audio:
@@ -158,7 +153,7 @@ struct Preferences: View {
         Section {
             if let service = book.service {
                 LabeledContent {
-                    if book.checkingMac && book.health == nil {
+                    if book.checkingMac {
                         ProgressView().accessibilityLabel("正在检查连接")
                     } else {
                         Text(book.health == nil ? "等待连接" : "已连接")
@@ -186,15 +181,29 @@ struct Preferences: View {
                         }.padding(.vertical, 3)
                     }
                 }
-                operationButton("检查连接", .connection) {
-                    action(.connection) {
-                        _ = try await book.verifiedMac()
-                        if book.waitingForMac { book.reconnect() }
-                    }
+                if let verified = book.lastMacContact {
+                    LabeledContent("上次连通", value: Clock.format(verified, Calendar.current.isDateInToday(verified)
+                        ? "HH:mm:ss" : "M月d日 HH:mm"))
+                        .font(.subheadline).foregroundStyle(Palette.detail)
                 }
+                if let reason = book.connectionIssue {
+                    Label(reason, systemImage: "exclamationmark.circle").font(.subheadline)
+                        .foregroundStyle(Palette.detail)
+                }
+                if book.localNetworkDenied {
+                    Button("打开系统设置", systemImage: "gear") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    }.accessibilityIdentifier("macSystemSettings")
+                }
+                Button(book.health == nil ? "立即重连" : "检查连接", systemImage: "arrow.clockwise") {
+                    let retry = book.health == nil
+                    Task {
+                        if retry { await book.checkMacAndResume() }
+                        else { _ = try? await book.verifiedMac() }
+                    }
+                }.disabled(book.checkingMac || book.demo).accessibilityIdentifier("verifyConnection")
             }
             Button {
-                resetFeedback()
                 pairing = true
             } label: {
                 HStack {
@@ -202,15 +211,17 @@ struct Preferences: View {
                     Spacer()
                     Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary)
                 }
-            }.disabled(book.busy || working != nil || book.demo)
+            }.disabled(book.busy || book.checkingMac || book.demo)
             if book.connected {
                 Button("解除配对", role: .destructive) { request = .forget }
-                    .disabled(book.busy || working != nil || book.demo)
+                    .disabled(book.busy || book.checkingMac || book.demo)
             }
         } header: { Text("Mac 服务") }
         footer: {
             if book.demo { Text("退出示例后可管理配对和云端处理。") }
-            else if let reason = book.connectionIssue { Text(reason) }
+            else if book.health == nil && book.connected {
+                Text("保持拾声打开会自动重连。连通后继续已授权的任务。若仍离线，请在 Mac 上打开 CheckMac.command。")
+            }
             else if book.connected { Text("换 Wi-Fi 后会自动查找已配对的 Mac。请保持两台设备在同一局域网。") }
             else { Text("配对后可用 Codex 整理文字。只在本机转写时，无需配对。") }
         }
@@ -277,23 +288,6 @@ struct Preferences: View {
                 .background(color.gradient, in: .rect(cornerRadius: 7))
         }
     }
-    @ViewBuilder
-    private func operationButton(_ title: String, _ operation: Operation, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Text(title)
-                Spacer()
-                if working == operation {
-                    ProgressView().controlSize(.small)
-                } else if completed == operation {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel("已完成")
-                }
-            }
-        }.disabled(working != nil)
-        if let issue, issue.operation == operation {
-            Label(issue.message, systemImage: "exclamationmark.circle").foregroundStyle(.red).font(.footnote)
-        }
-    }
     private func gate(_ kind: Permission, _ value: Binding<Bool>) -> Binding<Bool> {
         Binding(get: { value.wrappedValue }, set: { yes in
             if yes {
@@ -301,19 +295,6 @@ struct Preferences: View {
                 request = kind
             } else { value.wrappedValue = false }
         })
-    }
-    private func resetFeedback() {
-        completed = nil
-        issue = nil
-    }
-    private func action(_ operation: Operation, _ work: @escaping () async throws -> Void) {
-        working = operation
-        resetFeedback()
-        Task {
-            defer { working = nil }
-            do { try await work(); completed = operation }
-            catch { issue = (operation, error.localizedDescription) }
-        }
     }
 }
 

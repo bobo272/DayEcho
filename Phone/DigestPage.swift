@@ -168,7 +168,18 @@ struct DigestPage: View {
                     if book.autoJournal {
                         Text("取消本次请求不影响每日自动汇总。").font(.footnote).foregroundStyle(Palette.detail)
                     }
-                    Button("取消等待") { book.cancelSummary(day, id: pending.id) }.buttonStyle(.glass)
+                    if let reason = book.connectionIssue {
+                        Text(reason).font(.footnote).foregroundStyle(Palette.detail)
+                    }
+                    HStack {
+                        if book.writingDay == nil {
+                            Button(book.checkingMac ? "正在重连…" : "重连并继续") {
+                                Task { await book.checkMacAndResume() }
+                            }.buttonStyle(.glass).disabled(book.checkingMac)
+                                .accessibilityIdentifier("resumeQueued")
+                        }
+                        Button("取消等待") { book.cancelSummary(day, id: pending.id) }.buttonStyle(.glass)
+                    }
                 }.paperPanel()
             } else if let writing = book.writingDay {
                 ProgressView("正在整理 \(writing) 的记录…").frame(maxWidth: .infinity)
@@ -176,8 +187,11 @@ struct DigestPage: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Label(book.checkingMac ? "正在连接 Mac" : "Mac 暂时离线", systemImage: "laptopcomputer")
                         .font(.headline)
-                    Text("可先导出原文，或约定在 Mac 连上后用 Codex 整理。")
+                    Text(book.connectionIssue ?? "可先导出原文，或约定在 Mac 连上后用 Codex 整理。")
                         .font(.subheadline).foregroundStyle(Palette.detail)
+                    if book.localNetworkDenied {
+                        Button("连接设置") { book.tab = 2 }.buttonStyle(.glass)
+                    }
                     Button {
                         deferredRequest = input
                     } label: {
