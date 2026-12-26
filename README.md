@@ -205,6 +205,12 @@ Open **设置 → 数据与隐私 → 录音空间**. The total covers recording
 
 [Storage overview](Screenshots/Storage.png) · [Review and cancel](Screenshots/StorageConfirm.png) · Sample data.
 
+### If your journal cannot open
+
+DayEcho pauses transfers, cleanup and summaries when the local index is unreadable, or when a recording is both active and marked for deletion. Keep the app installed. Unlock your iPhone, check available storage and tap **重新读取** (Read again). A retry reopens the original file if it is available again. It cannot reconstruct damaged data.
+
+A batch containing several copies of the same Watch clip now writes one verified audio file. The iPhone acknowledges the clip only after the file and the journal are saved. At larger accessibility text sizes, the draft button places the date below the title.
+
 ### Back up and restore text
 
 Backups preserve the inclusion setting. If identical records have different settings, the preview counts existing records that will be excluded. Restoring never re-enables excluded records. Files with exclusions require DayEcho 1.7 or later. Other files stay compatible with 1.6.
