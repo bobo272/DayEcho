@@ -25,7 +25,7 @@ struct RecordingSession: Codable, Identifiable, Equatable {
     }
 }
 
-/// Holds session metadata only, until WatchConnectivity reports a completed transfer.
+/// The 60 most recent undelivered sessions. Older phones only support transport completion.
 struct SessionOutbox {
     let file: URL
 

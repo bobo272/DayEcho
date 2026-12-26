@@ -58,7 +58,7 @@ final class JournalStore: ObservableObject {
     private var uncommittedRevocation = false
     @Published var uploading: Bool = UserDefaults.standard.bool(forKey: "audio") {
         didSet {
-            UserDefaults.standard.set(uploading && ready && !uncommittedRevocation, forKey: "audio")
+            RecordingConsent.update(uploading && ready && !uncommittedRevocation)
             if !uploading && ready {
                 audioRevision = UUID()
                 waitingForMac = false
@@ -108,10 +108,15 @@ final class JournalStore: ObservableObject {
         }
         inbox.received = { [weak self] in Task { await self?.ingest() } }
         inbox.sessionInfo = { [weak self] record in
-            guard let self else { return }
+            guard let self, ready, record.valid else { return false }
+            if let saved = archive.sessions?.first(where: { $0.id == record.id }) { return saved == record }
             var next = archive
             next.addSession(record)
-            do { try commit(next) } catch { self.message = "本次耗电数据保存失败。" }
+            do { try commit(next); return true }
+            catch {
+                message = "本次耗电数据保存失败。"
+                return false
+            }
         }
         inbox.status = { [weak self] in self?.watch = $0 }
         inbox.watchReport = { [weak self] item in
@@ -127,7 +132,10 @@ final class JournalStore: ObservableObject {
         if ProcessInfo.processInfo.arguments.contains("-settings") { tab = 2 }
         #endif
         if ready {
+            RecordingConsent.update(uploading)
             if !uploading { revokeAudioUploads() }
+            do { try AudioCopies.recoverPending(in: Files.incoming) }
+            catch { message = "有中断的录音传输未能恢复。原件仍保留在手表上，请检查存储空间。" }
             let removed = archive.deleted.union(archive.clips.lazy.filter { $0.refusesAudioCopy && $0.duration > 0 }.map(\.id))
             do { try AudioCopies.remove(removed, root: Files.root, incoming: Files.incoming) }
             catch { message = "有已删除的录音副本未能清理，请重新打开应用。" }
@@ -167,7 +175,7 @@ final class JournalStore: ObservableObject {
         archive = next
         if uncommittedRevocation {
             uncommittedRevocation = false
-            UserDefaults.standard.set(uploading, forKey: "audio")
+            RecordingConsent.update(uploading)
         }
     }
 
@@ -205,6 +213,7 @@ final class JournalStore: ObservableObject {
             indexes.map { index in Result { try AudioCopies.inspect(index, root: root, archive: snapshot) } }
         }.value
         var next = archive
+        let current = uploading && consent == audioRevision ? RecordingConsent.current() : nil
         var receipts = [String: [URL]]()
         var attached = false
         for value in checked {
@@ -222,7 +231,7 @@ final class JournalStore: ObservableObject {
                         guard Files.fm.contentsEqual(atPath: file.part.path, andPath: destination.path) else { continue }
                     }
                     if previous == nil {
-                        clip.cloudAllowed = uploading && consent == audioRevision
+                        clip.cloudAllowed = file.record.authorized(by: current)
                         next.clips.append(clip)
                     } else if previous?.restored == .awaitingWatchAudio,
                               let i = next.clips.firstIndex(where: { $0.id == clip.id }) {

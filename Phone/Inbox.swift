@@ -26,19 +26,31 @@ enum Files {
         try JSONEncoder().encode(value).write(to: archive, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
     static func safeCopy(_ source: URL, to destination: URL) throws {
-        let bytes = (try source.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0
+        var file = source
+        file.removeAllCachedResourceValues()
+        let bytes = (try file.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0
         guard bytes > 0 && bytes <= 25_000_000 else { throw Notice("录音为空或大于 25 MB，请拆分后重试。") }
-        try Data(contentsOf: source, options: .mappedIfSafe).write(to: destination, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        let data = try Data(contentsOf: file, options: .mappedIfSafe)
+        guard data.count == bytes else { throw Notice("复制时录音发生了变化，请重试。") }
+        try data.write(to: destination, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
     static func stage(_ source: URL, clip: Clip, at stage: URL) throws {
-        let data = try JSONEncoder().encode(clip)
+        let record = StagedRecording(clip, consent: RecordingConsent.current())
+        let pending = stage.appendingPathExtension("pending")
         let audio = stage.appendingPathExtension("m4a")
-        try safeCopy(source, to: audio)
+        let index = stage.appendingPathExtension("json")
+        guard ![pending, audio, index].contains(where: { fm.fileExists(atPath: $0.path) }) else {
+            throw CocoaError(.fileWriteFileExists)
+        }
+        // Publish the index only after the atomic audio copy. A restart can finish this rename.
+        try JSONEncoder().encode(record).write(to: pending, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         do {
-            // The JSON file publishes this item to ingest(). Never leave an unindexed copy on failure.
-            try data.write(to: stage.appendingPathExtension("json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            try safeCopy(source, to: audio)
+            try fm.moveItem(at: pending, to: index)
         } catch {
-            try? fm.removeItem(at: audio)
+            // Keep the identity if the file cannot be removed.
+            try AudioCopies.removeIfPresent(audio)
+            try AudioCopies.removeIfPresent(pending)
             throw error
         }
     }
@@ -46,11 +58,17 @@ enum Files {
 
 final class Inbox: NSObject, WCSessionDelegate {
     var received: (@MainActor () -> Void)?
-    var sessionInfo: (@MainActor (RecordingSession) -> Void)?
+    var sessionInfo: (@MainActor (RecordingSession) -> Bool)?
     func session(_ session: WCSession, didReceiveUserInfo userInfo: [String:Any]) {
         guard let data = userInfo["recordingSession"] as? Data,
               let record = try? JSONDecoder().decode(RecordingSession.self, from: data), record.valid else { return }
-        Task { @MainActor in self.sessionInfo?(record) }
+        let requested = userInfo["requestReportAck"] as? Bool == true &&
+            userInfo["reportID"] as? String == record.id.uuidString
+        Task { @MainActor in
+            guard self.sessionInfo?(record) == true, requested,
+                  session.activationState == .activated, session.isPaired else { return }
+            session.transferUserInfo(["reportAck": record.id.uuidString])
+        }
     }
     var status: (@MainActor (String) -> Void)?
     var watchReport: (@MainActor (WatchStatus?) -> Void)?
@@ -72,6 +90,11 @@ final class Inbox: NSObject, WCSessionDelegate {
         let message = session.activationState != .activated ? "连接准备中" :
             !session.isPaired ? "尚未配对手表" : !session.isWatchAppInstalled ? "等待手表安装" : "手表已配对"
         let installed = session.activationState == .activated && session.isPaired && session.isWatchAppInstalled
+        if installed, session.applicationContext["reportReceipts"] as? Bool != true {
+            var context = session.applicationContext
+            context["reportReceipts"] = true
+            try? session.updateApplicationContext(context)
+        }
         let latest = installed ? WatchStatus.read(session.receivedApplicationContext[WatchStatus.contextKey] as? Data) : nil
         Task { @MainActor in
             self.status?(message)

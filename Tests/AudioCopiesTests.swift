@@ -70,3 +70,60 @@ final class AudioCopiesTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: incoming.path))
     }
 }
+
+extension AudioCopiesTests {
+    private func stage(in directory: URL, id: String = UUID().uuidString, audio: Bool = true) throws -> URL {
+        let base = directory.appending(path: UUID().uuidString)
+        let row = Clip(id: id, start: .now, duration: 20, origin: "Apple Watch")
+        let staged = StagedRecording(row, consent: nil)
+        try JSONEncoder().encode(staged).write(to: base.appendingPathExtension("pending"))
+        if audio { try Data([1, 2, 3]).write(to: base.appendingPathExtension("m4a")) }
+        return base
+    }
+
+    func testRestartPublishesOnlyInterruptedCopiesAndStillChecksAudio() throws {
+        let dir = try directory()
+        let base = try stage(in: dir)
+        _ = try stage(in: dir, audio: false)
+        let unrelated = dir.appending(path: "other.pending")
+        try Data("other".utf8).write(to: unrelated)
+        try AudioCopies.recoverPending(in: dir)
+        try AudioCopies.recoverPending(in: dir)
+        let index = base.appendingPathExtension("json")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: index.path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).count, 3)
+        XCTAssertEqual(try Data(contentsOf: unrelated), Data("other".utf8))
+        XCTAssertNil(try AudioCopies.inspect(index, root: dir, archive: Archive()))
+    }
+
+    func testRestartKeepsConflictsAndCorruptIndexesButRepairsOtherTransfers() throws {
+        let dir = try directory()
+        let ok = try stage(in: dir)
+        let conflict = try stage(in: dir)
+        let bad = try stage(in: dir, id: "bad")
+        let index = conflict.appendingPathExtension("json")
+        try Data("existing".utf8).write(to: index)
+        XCTAssertThrowsError(try AudioCopies.recoverPending(in: dir))
+        XCTAssertEqual(try Data(contentsOf: index), Data("existing".utf8))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: ok.appendingPathExtension("json").path))
+        for base in [bad, conflict] {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: base.appendingPathExtension("pending").path))
+            XCTAssertEqual(try Data(contentsOf: base.appendingPathExtension("m4a")), Data([1, 2, 3]))
+        }
+    }
+
+    func testDeletionIncludesAnUnpublishedCopy() throws {
+        let dir = try directory()
+        let incoming = dir.appending(path: "Incoming")
+        try FileManager.default.createDirectory(at: incoming, withIntermediateDirectories: false)
+        let id = UUID().uuidString
+        let removed = try stage(in: incoming, id: id)
+        let other = try stage(in: incoming)
+        try AudioCopies.remove([id], root: dir, incoming: incoming)
+        try AudioCopies.recoverPending(in: incoming)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: removed.appendingPathExtension("m4a").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: removed.appendingPathExtension("json").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: other.appendingPathExtension("m4a").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: other.appendingPathExtension("json").path))
+    }
+}

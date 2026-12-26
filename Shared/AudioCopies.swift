@@ -20,31 +20,61 @@ enum AudioCopies {
     }
     struct Candidate {
         let index: URL
-        let row: Clip
+        let record: StagedRecording
+        var row: Clip { record.row }
         let copyNeeded: Bool
         var part: URL { index.deletingPathExtension().appendingPathExtension("m4a") }
     }
 
     /// Read-only, off the UI thread. Only the journal may publish or remove a copy.
     static func inspect(_ index: URL, root: URL, archive: Archive) throws -> Candidate? {
-        let row = try JSONDecoder().decode(Clip.self, from: Data(contentsOf: index))
+        let record = try JSONDecoder().decode(StagedRecording.self, from: Data(contentsOf: index))
+        let row = record.row
         guard UUID(uuidString: row.id) != nil else { return nil }
         let previous = archive.clips.first { $0.id == row.id }
         let file = root.appending(path: row.id + ".m4a")
         let duration = previous?.duration ?? row.duration
         let skip = archive.deleted.contains(row.id) || previous?.refusesAudioCopy == true
         let copy = !skip && (previous == nil || !playable(file, duration: duration))
-        let result = Candidate(index: index, row: row, copyNeeded: copy)
+        let result = Candidate(index: index, record: record, copyNeeded: copy)
         guard !copy || playable(result.part, duration: duration) else { return nil }
         return result
     }
 
-    static func removeIfPresent(_ url: URL) throws {
-        guard fm.fileExists(atPath: url.path) else { return }
+    /// Called only at startup, before WatchConnectivity can begin a new copy.
+    static func recoverPending(in incoming: URL) throws {
+        var failure: Error?
+        for pending in try fm.contentsOfDirectory(at: incoming, includingPropertiesForKeys: nil)
+            where pending.pathExtension == "pending" {
+            let base = pending.deletingPathExtension()
+            guard UUID(uuidString: base.lastPathComponent) != nil else { continue }
+            do {
+                try requireFile(pending)
+                let row = try JSONDecoder().decode(Clip.self, from: Data(contentsOf: pending))
+                guard UUID(uuidString: row.id) != nil else { throw CocoaError(.fileReadCorruptFile) }
+                let audio = base.appendingPathExtension("m4a")
+                guard fm.fileExists(atPath: audio.path) else {
+                    // No audio was committed, so leave it to the Watch to retry without an ACK.
+                    try removeIfPresent(pending)
+                    continue
+                }
+                try requireFile(audio)
+                try fm.moveItem(at: pending, to: base.appendingPathExtension("json"))
+            } catch { failure = error }
+        }
+        if let failure { throw failure }
+    }
+
+    private static func requireFile(_ url: URL) throws {
         let flags = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
         guard flags.isRegularFile == true, flags.isSymbolicLink != true else {
             throw CocoaError(.fileWriteNoPermission)
         }
+    }
+
+    static func removeIfPresent(_ url: URL) throws {
+        guard fm.fileExists(atPath: url.path) else { return }
+        try requireFile(url)
         try fm.removeItem(at: url)
     }
     static func remove(_ ids: Set<String>, root: URL, incoming: URL) throws {
@@ -56,7 +86,7 @@ enum AudioCopies {
         }
         // An index may still be needed to acknowledge the receipt after reconnection.
         for index in try fm.contentsOfDirectory(at: incoming, includingPropertiesForKeys: nil)
-            where index.pathExtension == "json" {
+            where index.pathExtension == "json" || index.pathExtension == "pending" {
             guard let row = try? JSONDecoder().decode(Clip.self, from: Data(contentsOf: index)),
                   ids.contains(row.id) else { continue }
             try removeIfPresent(index.deletingPathExtension().appendingPathExtension("m4a"))

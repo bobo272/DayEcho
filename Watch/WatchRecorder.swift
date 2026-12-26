@@ -13,6 +13,7 @@ final class WatchRecorder: NSObject, ObservableObject {
     @Published private(set) var pendingReports = 0
     private let reports = SessionOutbox(file: WatchClip.directory.appending(path: "sessions.json"))
     private var sendingReports = Set<String>()
+    private var reportRetry = [UUID: Date]()
     @Published private(set) var level = 0.0
     @Published private(set) var status = "准备就绪"
     @Published var errorMessage: String?
@@ -268,23 +269,37 @@ final class WatchRecorder: NSObject, ObservableObject {
         do {
             let waiting = try reports.load()
             pendingReports = waiting.count
+            let ids = Set(waiting.map(\.id))
+            reportRetry = reportRetry.filter { ids.contains($0.key) }
             guard !waiting.isEmpty, let session, session.activationState == .activated else { return }
             // The system may remove a whole batch before delivering its individual callbacks.
             sendingReports.formUnion(session.outstandingUserInfoTransfers.compactMap { $0.userInfo["reportID"] as? String })
             let available = max(0, 4 - sendingReports.count)
-            let next = waiting.reversed().filter { !sendingReports.contains($0.id.uuidString) }
+            let requestAck = session.receivedApplicationContext["reportReceipts"] as? Bool == true
+            let now = Date()
+            let next = waiting.reversed().filter {
+                !sendingReports.contains($0.id.uuidString) && (reportRetry[$0.id] ?? .distantPast) <= now
+            }
             for item in next.prefix(available) {
                 let data = try JSONEncoder().encode(item)
                 sendingReports.insert(item.id.uuidString)
-                session.transferUserInfo(["reportID": item.id.uuidString, "recordingSession": data])
+                var info: [String: Any] = ["reportID": item.id.uuidString, "recordingSession": data]
+                if requestAck { info["requestReportAck"] = true }
+                session.transferUserInfo(info)
             }
         } catch { errorMessage = "无法读取待传耗电统计，录音同步不受影响。" }
+    }
+
+    private func acknowledgeReport(_ id: UUID) {
+        do { try reports.remove(id); syncReports() }
+        catch { errorMessage = "统计已同步，暂时无法清理手表副本。" }
     }
 
     func retry() {
         guard let session else { return }
         if session.activationState == .notActivated { session.activate() }
         retryAfter.removeAll()
+        reportRetry.removeAll()
         lastStatus = nil
         failedStatus = nil
         syncReports()
@@ -381,15 +396,22 @@ extension WatchRecorder: WCSessionDelegate {
     nonisolated func session(_ session: WCSession, didFinish transfer: WCSessionUserInfoTransfer, error: Error?) {
         guard let raw = transfer.userInfo["reportID"] as? String, let id = UUID(uuidString: raw) else { return }
         let failed = error != nil
+        let needsAck = transfer.userInfo["requestReportAck"] as? Bool == true
         Task { @MainActor in
             sendingReports.remove(raw)
             guard !failed else { return }
-            do { try reports.remove(id); syncReports() }
-            catch { errorMessage = "统计已同步，暂时无法清理手表副本。" }
+            guard needsAck else { acknowledgeReport(id); return }
+            // Retry on an existing wake. Delivery alone does not mean the phone saved the report.
+            reportRetry[id] = Date().addingTimeInterval(900)
+            syncReports()
         }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
+        if let raw = userInfo["reportAck"] as? String, let id = UUID(uuidString: raw) {
+            Task { @MainActor in acknowledgeReport(id) }
+            return
+        }
         guard let value = userInfo["ack"] as? String, let id = UUID(uuidString: value) else { return }
         Task { @MainActor in acknowledge(id) }
     }
