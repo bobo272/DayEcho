@@ -68,14 +68,25 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
     }
 
     func install(on node: AVAudioInputNode) throws {
-        if #available(watchOS 27, *) {
+        // The read-only tap is declared only in the 27 SDK.
+        #if compiler(>=6.4)
+        if #available(watchOS 27, macOS 27, *) {
             try node.installAudioTap(onBus: 0, bufferSize: 4096, format: nil) { [weak self] buffer, _ in
                 self?.receive(AVAudioPCMBuffer(copying: buffer))
             }
         } else {
-            node.installTap(onBus: 0, bufferSize: 4096, format: nil) { [weak self] buffer, _ in
-                self?.receive(buffer)
-            }
+            installLegacyTap(on: node)
+        }
+        #else
+        installLegacyTap(on: node)
+        #endif
+    }
+
+    @available(watchOS, deprecated: 27)
+    @available(macOS, deprecated: 27)
+    private func installLegacyTap(on node: AVAudioInputNode) {
+        node.installTap(onBus: 0, bufferSize: 4096, format: nil) { [weak self] buffer, _ in
+            self?.receive(buffer)
         }
     }
 

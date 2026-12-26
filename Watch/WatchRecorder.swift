@@ -227,9 +227,10 @@ final class WatchRecorder: NSObject, ObservableObject {
                 }
             }
             WKInterfaceDevice.current().isBatteryMonitoringEnabled = false
+            let noSpeech = currentSession?.reason == "手动结束" && !continuous && elapsed > 0 && saved == 0
             currentSession = nil
             pipeline = nil
-            status = "录音已停止"
+            status = noSpeech ? "未检测到人声" : "录音已停止"
             flush()
         }
     }

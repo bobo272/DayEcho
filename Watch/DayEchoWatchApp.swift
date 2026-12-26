@@ -24,7 +24,7 @@ private struct WatchFace: View {
     @Environment(\.isLuminanceReduced) private var dimmed
     @Environment(\.scenePhase) private var phase
     @AppStorage("batteryGuard") private var batteryGuard = true
-    @State private var continuous = false
+    @AppStorage("continuousRecording") private var continuous = false
     @State private var confirm = false
     @State private var panel: Panel?
 
@@ -191,6 +191,7 @@ private struct WatchFace: View {
             Toggle("完整录音", isOn: $continuous)
         } footer: {
             Text(continuous ? "保留静音时段，适合课堂。" : "只保存人声片段。安静时麦克风仍在使用。")
+            Text("下次沿用此模式，仍需手动开始录音。")
         }
         .disabled(recorder.recording || busy)
         Section {
