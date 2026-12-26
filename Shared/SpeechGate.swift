@@ -41,8 +41,10 @@ struct SpeechGate<Sample> {
 
     /// Classification arrives after the analyzer accumulates a window of samples.
     mutating func detect(end: TimeInterval, confidence: Double) -> [Action] {
-        guard !continuous, confidence >= 0.35, end.isFinite,
+        guard !continuous, (0.35...1).contains(confidence), end.isFinite, end > 0,
               end >= elapsed - preRoll, end + tail > speechUntil else { return [] }
+        // A window ending exactly at the oldest retained packet has no audio left in the buffer.
+        if let first = buffered.first, end <= first.start { return [] }
         speechUntil = min(end, elapsed) + tail
         var actions: [Action] = []
         for packet in buffered {

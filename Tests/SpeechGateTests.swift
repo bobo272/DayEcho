@@ -44,4 +44,36 @@ final class SpeechGateTests: XCTestCase {
         XCTAssertEqual(gate.saved, gate.elapsed)
         XCTAssertEqual(gate.saved, 3)
     }
+
+    func testEvictedClassificationCannotOpenANewSilentClip() {
+        var gate = SpeechGate<Int>(continuous: false)
+        for i in 0..<4 { _ = gate.push(i, duration: 1) }
+        // [0, 2) has already been evicted. Only [2, 4) remains.
+        XCTAssertTrue(gate.detect(end: 2, confidence: 1).isEmpty)
+        XCTAssertTrue(gate.push(4, duration: 1).isEmpty)
+        XCTAssertFalse(gate.writing)
+        XCTAssertEqual(gate.saved, 0)
+        XCTAssertEqual(encoded(gate.detect(end: 3.01, confidence: 0.35)), ["3@3", "4@4"])
+    }
+
+    func testInvalidClassificationsDoNotOpenTheMicrophoneBuffer() {
+        var gate = SpeechGate<Int>(continuous: false)
+        _ = gate.push(0, duration: 1)
+        for end in [Double.nan, .infinity, -1, 0] {
+            XCTAssertTrue(gate.detect(end: end, confidence: 1).isEmpty)
+        }
+        for score in [Double.nan, .infinity, 1.001, -1] {
+            XCTAssertTrue(gate.detect(end: 1, confidence: score).isEmpty)
+        }
+        XCTAssertEqual(encoded(gate.detect(end: 1, confidence: 1)), ["0@0"])
+    }
+
+    func testNoPrerollStillAllowsFutureSpeech() {
+        var gate = SpeechGate<Int>(continuous: false, preRoll: 0, tail: 1)
+        XCTAssertTrue(gate.push(0, duration: 1).isEmpty)
+        XCTAssertTrue(gate.detect(end: 1, confidence: 0.8).isEmpty)
+        XCTAssertEqual(encoded(gate.push(1, duration: 1)), ["1@1"])
+        XCTAssertEqual(encoded(gate.push(2, duration: 1)), ["close"])
+        XCTAssertTrue(gate.finish().isEmpty)
+    }
 }

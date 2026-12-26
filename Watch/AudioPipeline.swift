@@ -41,6 +41,7 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
     private let report: @Sendable (Event) -> Void
     private var gate: SpeechGate<AVAudioPCMBuffer>
     private var frame: AVAudioFramePosition = 0
+    private var writtenFrames: AVAudioFramePosition = 0
     private var start: Date?
     private var lastMeterTime: Double = -1
     private var segment: (file: AVAudioFile, id: UUID, start: Date, frames: Int64)?
@@ -144,7 +145,8 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
     }
 
     private func progress(level: Double) {
-        report(.progress(elapsed: gate.elapsed, saved: gate.saved, writing: gate.writing, level: level))
+        report(.progress(elapsed: gate.elapsed, saved: Double(writtenFrames) / format.sampleRate,
+                         writing: gate.writing, level: level))
     }
 
     private func process(_ actions: [SpeechGate<AVAudioPCMBuffer>.Action]) {
@@ -162,7 +164,9 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
                         ])
                         segment = (file, clip.id, clip.startedAt, 0)
                     }
-                    try segment?.file.write(from: buffer)
+                    guard let file = segment?.file else { throw CocoaError(.fileWriteUnknown) }
+                    try file.write(from: buffer)
+                    writtenFrames += Int64(buffer.frameLength)
                     segment?.frames += Int64(buffer.frameLength)
                 case .close:
                     closeSegment()

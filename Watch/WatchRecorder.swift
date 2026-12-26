@@ -19,7 +19,11 @@ final class WatchRecorder: NSObject, ObservableObject {
     private var protectBattery = true
     private var lastPercent: Int? {
         let value = WKInterfaceDevice.current().batteryLevel
-        return value < 0 ? nil : Int((value * 100).rounded())
+        return (0...1).contains(value) ? Int((value * 100).rounded()) : nil
+    }
+    private var batteryTooLow: Bool {
+        guard protectBattery, let level = lastPercent, level <= 15 else { return false }
+        return WKInterfaceDevice.current().batteryState != .charging
     }
     private var continuous = false
     private var engine: AVAudioEngine?
@@ -28,6 +32,7 @@ final class WatchRecorder: NSObject, ObservableObject {
     private var outbox = [UUID: WatchClip]()
     private var retryAfter = [UUID: Date]()
     private var watchdog: Task<Void, Never>?
+    private var retryWake: Task<Void, Never>?
     private let activeKey = "DayEchoRecordingInProgress"
     private let session = WCSession.isSupported() ? WCSession.default : nil
 
@@ -77,6 +82,14 @@ final class WatchRecorder: NSObject, ObservableObject {
                 errorMessage = "请在隐私设置中允许访问麦克风。"
                 return
             }
+            self.protectBattery = protect
+            WKInterfaceDevice.current().isBatteryMonitoringEnabled = true
+            guard !batteryTooLow else {
+                WKInterfaceDevice.current().isBatteryMonitoringEnabled = false
+                status = "低电量保护"
+                errorMessage = "电量已低至 15% 或以下，请充电后再开始录音。"
+                return
+            }
             do {
                 let audio = AVAudioSession.sharedInstance()
                 try audio.setCategory(.record, mode: .default)
@@ -93,8 +106,6 @@ final class WatchRecorder: NSObject, ObservableObject {
                 self.continuous = continuous
                 elapsed = 0
                 saved = 0
-                self.protectBattery = protect
-                WKInterfaceDevice.current().isBatteryMonitoringEnabled = true
                 currentSession = RecordingSession(startedAt: .now, elapsed: 0, saved: 0, continuous: continuous,
                                                   startPercent: lastPercent, reason: "手动结束")
                 recording = true
@@ -103,6 +114,7 @@ final class WatchRecorder: NSObject, ObservableObject {
                 observeInterruptions(source)
                 watchInput()
             } catch {
+                WKInterfaceDevice.current().isBatteryMonitoringEnabled = false
                 detachInput()
                 pipeline?.finish()
                 status = "未开始"
@@ -129,7 +141,6 @@ final class WatchRecorder: NSObject, ObservableObject {
         engine = nil
         try? AVAudioSession.sharedInstance().setActive(false)
         recording = false
-        UserDefaults.standard.removeObject(forKey: activeKey)
         detectingSpeech = false
         level = 0
     }
@@ -148,8 +159,7 @@ final class WatchRecorder: NSObject, ObservableObject {
                     WKInterfaceDevice.current().play(.failure)
                     return
                 }
-                if self.protectBattery, let level = self.lastPercent, level <= 15,
-                   WKInterfaceDevice.current().batteryState != .charging {
+                if self.batteryTooLow {
                     self.stop("低电量保护")
                     self.errorMessage = "电量已低至 15% 或以下，录音已停止。"
                     WKInterfaceDevice.current().play(.notification)
@@ -206,6 +216,8 @@ final class WatchRecorder: NSObject, ObservableObject {
             errorMessage = reason
             WKInterfaceDevice.current().play(.failure)
         case .finished:
+            // The encoder may still be draining after the microphone stops.
+            UserDefaults.standard.removeObject(forKey: activeKey)
             if var summary = currentSession {
                 summary.elapsed = elapsed
                 summary.saved = saved
@@ -243,6 +255,8 @@ final class WatchRecorder: NSObject, ObservableObject {
 
     /// Files are retained until the phone confirms its own durable copy, even after didFinish.
     private func flush() {
+        retryWake?.cancel()
+        retryWake = nil
         pending = outbox.count
         guard !outbox.isEmpty, let session, session.activationState == .activated else { return }
         let busy = Set(session.outstandingFileTransfers.compactMap { $0.file.metadata?["id"] as? String })
@@ -255,6 +269,14 @@ final class WatchRecorder: NSObject, ObservableObject {
         for clip in candidates.prefix(available) {
             retryAfter[clip.id] = now.addingTimeInterval(900)
             session.transferFile(clip.file, metadata: clip.metadata)
+        }
+        // After stop() the recording watchdog is gone. Retry only while a receipt is outstanding.
+        if !recording, let next = retryAfter.values.filter({ $0 > now }).min() {
+            retryWake = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(next.timeIntervalSince(now))) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.flush()
+            }
         }
     }
 

@@ -30,6 +30,18 @@ enum Files {
         guard bytes > 0 && bytes <= 25_000_000 else { throw Notice("录音为空或大于 25 MB，请拆分后重试。") }
         try Data(contentsOf: source, options: .mappedIfSafe).write(to: destination, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
+    static func stage(_ source: URL, clip: Clip, at stage: URL) throws {
+        let data = try JSONEncoder().encode(clip)
+        let audio = stage.appendingPathExtension("m4a")
+        try safeCopy(source, to: audio)
+        do {
+            // The JSON file publishes this item to ingest(). Never leave an unindexed copy on failure.
+            try data.write(to: stage.appendingPathExtension("json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } catch {
+            try? fm.removeItem(at: audio)
+            throw error
+        }
+    }
 }
 
 final class Inbox: NSObject, WCSessionDelegate {
@@ -67,9 +79,8 @@ final class Inbox: NSObject, WCSessionDelegate {
         do {
             try Files.prepare()
             let stage = Files.incoming.appending(path: UUID().uuidString)
-            try Files.safeCopy(file.fileURL, to: stage.appendingPathExtension("m4a"))
             let clip = Clip(id: id, start: Date(timeIntervalSince1970: epoch), duration: duration, origin: "Apple Watch")
-            try JSONEncoder().encode(clip).write(to: stage.appendingPathExtension("json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            try Files.stage(file.fileURL, clip: clip, at: stage)
             Task { @MainActor in self.received?() }
         } catch {
             Task { @MainActor in self.status?("接收失败，请检查存储空间并重试") }
