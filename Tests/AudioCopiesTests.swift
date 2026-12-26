@@ -32,6 +32,18 @@ final class AudioCopiesTests: XCTestCase {
             XCTAssertTrue(AudioCopies.playable(file, duration: 1), "rate \(rate)")
             XCTAssertFalse(AudioCopies.playable(file, duration: 30))
             XCTAssertFalse(AudioCopies.playable(file, duration: .nan))
+            let row = Clip(id: UUID().uuidString, start: .now, duration: 1, origin: "Apple Watch")
+            let index = file.deletingPathExtension().appendingPathExtension("json")
+            try JSONEncoder().encode(row).write(to: index)
+            let dest = dir.appending(path: row.id + ".m4a")
+            var archive = Archive(clips: [row])
+            try Data("broken".utf8).write(to: dest)
+            XCTAssertEqual(try AudioCopies.inspect(index, root: dir, archive: archive)?.copyNeeded, true)
+            XCTAssertEqual(try Data(contentsOf: dest), Data("broken".utf8))
+            try FileManager.default.removeItem(at: dest)
+            archive.remove(row.id)
+            XCTAssertEqual(try AudioCopies.inspect(index, root: dir, archive: archive)?.copyNeeded, false)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: dest.path))
         }
     }
 

@@ -33,9 +33,11 @@ enum Clock {
         return f
     }
     static func duration(_ n: TimeInterval) -> String {
-        let seconds = max(0, Int(n.rounded()))
+        let seconds = max(0, Int(exactly: n.rounded()) ?? 0)
         if seconds < 60 { return "\(seconds) 秒" }
+        if seconds < 3600 && seconds % 60 == 0 { return "\(seconds / 60) 分钟" }
         if seconds < 3600 { return "\(seconds / 60) 分 \(seconds % 60) 秒" }
+        if seconds / 60 % 60 == 0 { return "\(seconds / 3600) 小时" }
         return "\(seconds / 3600) 小时 \(seconds % 3600 / 60) 分"
     }
 }
@@ -52,7 +54,21 @@ struct Clip: Codable, Identifiable, Equatable {
     var cloudAllowed: Bool?
     var pendingNetwork: Bool?
     var favorite: Bool?
-    func canUpload(enabled: Bool) -> Bool { hasAudio && !ready && enabled && cloudAllowed == true }
+    // A manual import marked on-device stays local even on a later bulk retry.
+    var localOnly: Bool?
+    var resumeSeconds: Int?
+    func checkpoint(_ position: Double) -> Int? {
+        guard hasAudio, duration.isFinite, duration >= 60, position.isFinite,
+              position >= 5, position < duration - 5 else { return nil }
+        return Int(exactly: position.rounded(.down))
+    }
+    var resumeAt: Int? { resumeSeconds.flatMap { checkpoint(Double($0)) } }
+
+    static func fitsUpload(duration: Double, bytes: Int) -> Bool {
+        duration.isFinite && duration > 0 && duration <= 900 && (1...24_000_000).contains(bytes)
+    }
+    var canRetryOnline: Bool { hasAudio && !ready && localOnly != true && duration > 0 && duration <= 900 }
+    func canUpload(enabled: Bool) -> Bool { enabled && cloudAllowed == true && canRetryOnline }
     var day: String { Clock.day(start) }
     var ready: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var input: DigestRequest.Line { .init(id: id, time: Clock.time(start), text: text) }

@@ -4,6 +4,32 @@ import XCTest
 final class JournalTests: XCTestCase {
     let a = Clip(id: "a", start: Clock.parse("2026-12-26 10:00")!, duration: 100, origin: "Watch", text: "上午")
     let b = Clip(id: "b", start: Clock.parse("2026-12-26 12:10")!, duration: 3, origin: "Watch")
+    func testReadableElapsedTimes() {
+        XCTAssertEqual(Clock.duration(.nan), "0 秒")
+        XCTAssertEqual(Clock.duration(59.7), "1 分钟")
+        XCTAssertEqual(Clock.duration(125), "2 分 5 秒")
+        XCTAssertEqual(Clock.duration(3600), "1 小时")
+        XCTAssertEqual(Clock.duration(7260), "2 小时 1 分")
+    }
+
+    func testDayIndexUsesOnlySavedDatesAndMarksOutdatedJournals() throws {
+        var early = a
+        early.id = "old"
+        early.start = try XCTUnwrap(Clock.parse("2025-12-26 11:00"))
+        let summary = Digest(journal: "课堂", notes: [], tasks: [], plan: [])
+        let archive = Archive(clips: [b, early, a], entries: [
+            early.day: JournalEntry(digest: summary, ids: [early.id]),
+            a.day: JournalEntry(digest: summary, ids: [a.id]),
+            "invalid": JournalEntry(digest: summary, ids: [])])
+        let index = DayIndex(archive: archive)
+        XCTAssertEqual(index.rows.map(\.id), [a.day, early.day])
+        XCTAssertEqual(index.rows.map(\.count), [2, 1])
+        XCTAssertEqual(index.rows.map(\.pending), [1, 0])
+        XCTAssertEqual(index.rows.map(\.needsUpdate), [true, false])
+        XCTAssertEqual(index.dates, [a.day, early.day])
+        XCTAssertTrue(DayIndex(archive: Archive()).rows.isEmpty)
+    }
+
     func testDayBoundaryAndChronology() {
         var c = b
         c.start = Clock.parse("2026-12-27 00:01")!
@@ -11,6 +37,17 @@ final class JournalTests: XCTestCase {
         let request = DigestRequest(day: a.day, clips: [c,b,a])
         XCTAssertEqual(request.clips.map(\.id),["a"])
         XCTAssertEqual(Archive(clips: [b,a,c]).clips(on: a.day).map(\.id),["a","b"])
+    }
+
+    func testDayIndexComparesMembershipEvenWhenCountIsUnchanged() {
+        let summary = Digest(journal: "课堂", notes: [], tasks: [], plan: [])
+        func needsUpdate(_ ids: [String]) -> Bool? {
+            let entry = JournalEntry(digest: summary, ids: ids)
+            return DayIndex(archive: Archive(clips: [b, a], entries: [a.day: entry])).rows.first?.needsUpdate
+        }
+        XCTAssertEqual(needsUpdate([a.id, "older"]), true)
+        XCTAssertEqual(needsUpdate([b.id, b.id]), true)
+        XCTAssertEqual(needsUpdate([a.id, b.id]), false)
     }
     func testCatchUpAndDeduplication() {
         let now = Clock.parse("2026-12-26 21:31")!
@@ -180,6 +217,26 @@ extension JournalTests {
         archive.remove(initial.id)
         XCTAssertFalse(archive.applyTranscript(response, original: initial))
         XCTAssertTrue(archive.clips.isEmpty)
+    }
+
+    func testLongPlaybackRestoresPositionWithoutChangingSummary() throws {
+        var row = a
+        let request = DigestRequest(day: row.day, clips: [row])
+        XCTAssertNil(row.resumeAt)
+        XCTAssertNil(row.checkpoint(.nan))
+        XCTAssertNil(row.checkpoint(-1))
+        XCTAssertNil(row.checkpoint(4))
+        XCTAssertNil(row.checkpoint(95))
+        XCTAssertNil(b.checkpoint(1))
+        row.resumeSeconds = row.checkpoint(51.9)
+        let restored = try JSONDecoder().decode(Clip.self, from: JSONEncoder().encode(row))
+        XCTAssertEqual(restored.resumeAt, 51)
+        XCTAssertTrue(request.matches([restored]))
+        row.duration = 30
+        XCTAssertNil(row.resumeAt)
+        row.duration = 100
+        row.hasAudio = false
+        XCTAssertNil(row.resumeAt)
     }
 
     func testChineseKeyboardTimeAndDateQueries() {

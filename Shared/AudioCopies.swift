@@ -18,6 +18,27 @@ enum AudioCopies {
             return packet.frameLength > 0
         } catch { return false }
     }
+    struct Candidate {
+        let index: URL
+        let row: Clip
+        let copyNeeded: Bool
+        var part: URL { index.deletingPathExtension().appendingPathExtension("m4a") }
+    }
+
+    /// Read-only, off the UI thread. Only the journal may publish or remove a copy.
+    static func inspect(_ index: URL, root: URL, archive: Archive) throws -> Candidate? {
+        let row = try JSONDecoder().decode(Clip.self, from: Data(contentsOf: index))
+        guard UUID(uuidString: row.id) != nil else { return nil }
+        let previous = archive.clips.first { $0.id == row.id }
+        let file = root.appending(path: row.id + ".m4a")
+        let duration = previous?.duration ?? row.duration
+        let skip = archive.deleted.contains(row.id) || previous?.hasAudio == false
+        let copy = !skip && (previous == nil || !playable(file, duration: duration))
+        let result = Candidate(index: index, row: row, copyNeeded: copy)
+        guard !copy || playable(result.part, duration: duration) else { return nil }
+        return result
+    }
+
     static func removeIfPresent(_ url: URL) throws {
         guard fm.fileExists(atPath: url.path) else { return }
         let flags = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
