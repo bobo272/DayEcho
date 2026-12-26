@@ -60,6 +60,10 @@ struct Clip: Codable, Identifiable, Equatable {
     // Text backups never grant permission to send text or audio.
     enum Restored: String, Codable { case text, awaitingWatchAudio }
     var restored: Restored?
+    // Audio transcription has a separate policy. Older clips retain their existing behavior.
+    var excludedFromSummary: Bool?
+    var participates: Bool { excludedFromSummary != true }
+    var summaryReady: Bool { participates && ready }
     var refusesAudioCopy: Bool { !hasAudio && restored != .awaitingWatchAudio }
     func checkpoint(_ position: Double) -> Int? {
         guard hasAudio, duration.isFinite, duration >= 60, position.isFinite,
@@ -84,7 +88,10 @@ struct DigestRequest: Codable {
     let clips: [Line]
     init(day: String, clips: [Clip]) {
         date = day
-        self.clips = clips.forDay(day).filter(\.ready).map(\.input)
+        self.clips = clips.forDay(day).filter(\.summaryReady).map(\.input)
+    }
+    var plainText: String {
+        "# \(date) · 拾声原文\n\n" + clips.map { "\($0.time)  \($0.text)" }.joined(separator: "\n\n")
     }
     func matches(_ current: [Clip]) -> Bool {
         clips == DigestRequest(day: date, clips: current).clips
@@ -236,6 +243,10 @@ struct Archive: Codable {
     func clips(on day: String) -> [Clip] {
         clips.forDay(day)
     }
+    func includesExcludedText(_ entry: JournalEntry) -> Bool {
+        let sources = Set(entry.ids)
+        return clips.contains { !$0.participates && sources.contains($0.id) }
+    }
     func nextTranscription(uploading: Bool, waitingForMac: Bool) -> Clip? {
         clips.first { row in
             row.hasAudio && !row.ready && row.problem == nil &&
@@ -253,9 +264,8 @@ struct Archive: Codable {
     }
     func knows(_ id: String) -> Bool { deleted.contains(id) || clips.contains { $0.id == id } }
     mutating func remove(_ id: String) {
-        if let clip = clips.first(where: { $0.id == id }) {
-            entries.removeValue(forKey: clip.day)
-            // Time zone changes can move a clip into a different calendar day.
+        if clips.contains(where: { $0.id == id }) {
+            // Keep unrelated journals, including one from the same day. Check across time zones.
             for day in entries.keys.filter({ entries[$0]?.ids.contains(id) == true }) {
                 entries.removeValue(forKey: day)
             }
@@ -283,6 +293,7 @@ struct Archive: Codable {
             let day = clip.day
             guard day < today || (includeToday && day == today) else { continue }
             if clip.restored != nil { blocked.insert(day); continue }
+            guard clip.participates else { continue }
             if clip.ready { ready[day, default: []].insert(clip.id) }
             else if clip.problem == nil && clip.pendingNetwork != true { blocked.insert(day) }
         }

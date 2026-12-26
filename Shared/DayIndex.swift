@@ -20,7 +20,7 @@ struct DayIndex: Equatable {
             if i % 128 == 0 && Task.isCancelled { break }
             let day = clip.day
             days[day, default: Row(id: day, date: clip.start)].count += 1
-            if archive.entries[day] != nil { sources[day, default: []].insert(clip.id) }
+            if clip.participates && archive.entries[day] != nil { sources[day, default: []].insert(clip.id) }
             if clip.hasAudio && !clip.ready { days[day]?.pending += 1 }
         }
         for (day, entry) in archive.entries {

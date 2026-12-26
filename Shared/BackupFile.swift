@@ -4,11 +4,16 @@ import CryptoKit
 import Foundation
 import Security
 
-/// Version 1: magic + version, 16-byte salt, CryptoKit's combined nonce, ciphertext and tag.
+/// Format: magic + version, 16-byte salt, CryptoKit's combined nonce, ciphertext and tag.
 /// The format and work factor are fixed by the version, never selected by the input file.
 enum BackupFile {
     typealias Failure = TextBackup.Failure
     private static let header = Data("DayEcho".utf8) + [1]
+    // v2 has the same envelope. An older reader must reject a backup whose exclusions it cannot honor.
+    private static let scopedHeader = Data("DayEcho".utf8) + [2]
+    private static func supported(_ data: Data) -> Bool {
+        data.starts(with: header) || data.starts(with: scopedHeader)
+    }
     private static let saltLength = 16
     static let byteLimit = 32_000_000
 
@@ -45,7 +50,8 @@ enum BackupFile {
         var salt = Data(count: saltLength)
         let result = salt.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!) }
         guard result == errSecSuccess else { throw Failure.unreadable }
-        let prefix = header + salt
+        let version = backup.records.contains { $0.excludedFromSummary == true } ? scopedHeader : header
+        let prefix = version + salt
         let secret = try key(password, salt: salt)
         try Task.checkCancellation()
         let box = try AES.GCM.seal(plaintext, using: secret, authenticating: prefix)
@@ -57,7 +63,7 @@ enum BackupFile {
         try Task.checkCancellation()
         guard data.count <= byteLimit else { throw Failure.tooLarge }
         let offset = header.count + saltLength
-        guard data.count > offset + 28, data.starts(with: header) else { throw Failure.invalid }
+        guard data.count > offset + 28, supported(data) else { throw Failure.invalid }
         let prefix = data.prefix(offset)
         let secret = try key(password, salt: prefix.suffix(saltLength))
         try Task.checkCancellation()
@@ -81,7 +87,7 @@ enum BackupFile {
         guard size <= byteLimit else { throw Failure.tooLarge }
         let input = try FileHandle(forReadingFrom: file)
         defer { try? input.close() }
-        guard let data = try input.read(upToCount: size + 1), data.count == size, data.starts(with: header)
+        guard let data = try input.read(upToCount: size + 1), data.count == size, supported(data)
         else { throw Failure.invalid }
         return data
     }

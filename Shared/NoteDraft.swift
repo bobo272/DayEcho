@@ -4,6 +4,7 @@ struct NoteDraft: Codable, Equatable {
     let id: UUID
     let date: Date
     let text: String
+    var excludedFromSummary: Bool?
     var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }
 

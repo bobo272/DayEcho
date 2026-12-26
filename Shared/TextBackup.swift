@@ -26,6 +26,7 @@ struct TextBackup: Codable {
         let text: String
         let favorite: Bool
         let awaitingAudio: Bool
+        let excludedFromSummary: Bool?
 
         init(_ clip: Clip) {
             id = clip.id
@@ -34,13 +35,14 @@ struct TextBackup: Codable {
             kind = clip.origin == "手记" ? .note : (clip.origin == "Apple Watch" ? .watch : .file)
             text = clip.text
             favorite = clip.favorite == true
+            excludedFromSummary = clip.participates ? nil : true
             awaitingAudio = kind == .watch && !clip.refusesAudioCopy
         }
         var clip: Clip {
             let origin = kind == .note ? "手记" : (kind == .watch ? "Apple Watch" : "文件导入")
             return Clip(id: id, start: start, duration: duration, origin: origin, hasAudio: false, text: text,
                         cloudAllowed: false, favorite: favorite, localOnly: true,
-                        restored: awaitingAudio ? .awaitingWatchAudio : .text)
+                        restored: awaitingAudio ? .awaitingWatchAudio : .text, excludedFromSummary: excludedFromSummary)
         }
     }
     let created: Date
@@ -90,7 +92,8 @@ struct TextBackup: Codable {
         let conflicts: Int
         let skippedJournals: Int
         let cancelledRequests: Int
-        var empty: Bool { clips.isEmpty && entries.isEmpty }
+        let newExclusions: Set<String>
+        var empty: Bool { clips.isEmpty && entries.isEmpty && newExclusions.isEmpty }
     }
 
     /// Never replace edits, resurrect deleted IDs or attach a journal to different text.
@@ -99,12 +102,17 @@ struct TextBackup: Codable {
         let current = Dictionary(archive.clips.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var clips = [Clip](), matched = Set<String>(), days = Set<String>()
         var duplicates = 0, conflicts = 0
+        var newExclusions = Set<String>()
         for row in records {
             try Task.checkCancellation()
             if archive.deleted.contains(row.id) { conflicts += 1; continue }
             if let old = current[row.id] {
                 guard old.text == row.text, old.start == row.start else { conflicts += 1; continue }
-                duplicates += 1
+                // Do not relax a privacy preference on either copy of the same record.
+                if old.participates && row.excludedFromSummary == true {
+                    newExclusions.insert(old.id)
+                    days.insert(old.day)
+                } else { duplicates += 1 }
             } else {
                 clips.append(row.clip)
                 days.insert(Clock.day(row.start))
@@ -117,7 +125,7 @@ struct TextBackup: Codable {
         let cancelled = days.filter { archive.queuedSummaries?[$0] != nil }.count
         return Preview(created: created, revision: revision, clips: clips, entries: additions,
                        duplicates: duplicates, conflicts: conflicts, skippedJournals: entries.count - additions.count,
-                       cancelledRequests: cancelled)
+                       cancelledRequests: cancelled, newExclusions: newExclusions)
     }
 }
 
@@ -131,6 +139,14 @@ extension Archive {
         let existing = Set(clips.map(\.id)).union(deleted)
         guard !preview.clips.contains(where: { existing.contains($0.id) }),
               preview.entries.keys.allSatisfy({ entries[$0] == nil }) else { throw TextBackup.Failure.changed }
+        if !preview.newExclusions.isEmpty {
+            let indexes = clips.indices.filter { preview.newExclusions.contains(clips[$0].id) }
+            guard indexes.count == preview.newExclusions.count else { throw TextBackup.Failure.changed }
+            for i in indexes {
+                clips[i].excludedFromSummary = true
+                queuedSummaries?[clips[i].day] = nil
+            }
+        }
         for row in preview.clips { queuedSummaries?[row.day] = nil }
         if queuedSummaries?.isEmpty == true { queuedSummaries = nil }
         clips += preview.clips
