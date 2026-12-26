@@ -1,6 +1,7 @@
 """独立集成测试。仅连接本机临时端口，禁用真实凭据、模型、剪贴板。"""
 
 import concurrent.futures
+from contextlib import nullcontext
 import http.client
 import json
 import os
@@ -43,12 +44,14 @@ class DayEchoTests(unittest.TestCase):
         threading.Thread(target=self.server.serve_forever, args=(0.03,), daemon=True).start()
         self.addCleanup(self.server.shutdown)
 
-    def request(self, path, body=None, authorize=True):
+    def request(self, path, body=None, authorize=True, summary=None):
         conn = http.client.HTTPSConnection(*self.server.server_address, context=self.context, timeout=10)
         try:
             headers = {"Content-Type": "audio/mp4", "X-Clip-ID": self.uid}
             if authorize:
                 headers["Authorization"] = "Bearer " + os.environ["DAYECHO_TOKEN"]
+            if summary is not None:
+                headers["X-DayEcho-Summary"] = summary
             if isinstance(body, dict):
                 headers["Content-Type"] = "application/json"
                 body = engine.compact(body).encode()
@@ -153,13 +156,86 @@ class DayEchoTests(unittest.TestCase):
         current = ("10.1.2.3", "en0")
         beacon = Mock()
         beacon.poll.return_value = None
-        with patch("plan_a.current_network", side_effect=[current, current, None]), \
+        with patch("plan_a.changes", return_value=nullcontext(lambda: True)), \
+                patch("plan_a.current_network", side_effect=[current, current, None]), \
                 patch("plan_a.time.monotonic", side_effect=[5, 11, 17]), \
                 patch("plan_a.advertise", side_effect=[Mock(), beacon]) as announce:
             plan_a.listen(Mock(), current, "a"*64)
         self.assertEqual(announce.call_count, 2)
         beacon.terminate.assert_called_once()
         beacon.wait.assert_called_once()
+
+    def test_darwin_notifications_and_cleanup(self):
+        lib = Mock()
+        def register(key, ptr):
+            self.assertEqual(key, b"com.apple.system.config.network_change")
+            ptr._obj.value = 48
+            return 0
+        def read(token, ptr):
+            self.assertEqual(token.value, 48)
+            ptr._obj.value = next(events)
+            return 0
+        events = iter([1, 0, 1])
+        lib.notify_register_check.side_effect = register
+        lib.notify_check.side_effect = read
+        with patch("plan_a.ctypes.CDLL", return_value=lib):
+            with plan_a.changes() as changed:
+                self.assertFalse(changed())
+                self.assertTrue(changed())
+            lib.notify_cancel.assert_called_once()
+        with patch("plan_a.ctypes.CDLL", side_effect=OSError):
+            with plan_a.changes() as changed:
+                self.assertIsNone(changed)
+
+    def test_stable_network_avoids_subprocess_polling(self):
+        address = ("10.0.1.2", "en0")
+        beacon = Mock()
+        beacon.poll.return_value = None
+        with patch("plan_a.changes", return_value=nullcontext(lambda: False)), \
+                patch("plan_a.current_network", side_effect=[address, None]) as probe, \
+                patch("plan_a.time.monotonic", side_effect=range(0, 94, 3)), \
+                patch("plan_a.advertise", return_value=beacon):
+            plan_a.listen(Mock(), address, "a"*64)
+        self.assertEqual(probe.call_count, 2)
+        beacon.terminate.assert_called_once()
+
+    def test_offline_backoff_and_failed_binding_keep_existing_pair(self):
+        launcher.credentials(self.path, "192.168.1.11", 8787)
+        before = (self.path / "pair.json").read_bytes()
+        with patch("plan_a.current_network", side_effect=[None, None, ("10.0.0.6", "en0"), KeyboardInterrupt]), \
+                patch("dayecho.Server", side_effect=OSError), patch("plan_a.time.sleep") as wait:
+            with self.assertRaises(KeyboardInterrupt):
+                plan_a.serve()
+        self.assertEqual([c.args[0] for c in wait.call_args_list], [3, 6, 12])
+        self.assertEqual((self.path / "pair.json").read_bytes(), before)
+
+    def test_digest_reconnect_uses_inflight_result(self):
+        os.environ.update(DAYECHO_MODE="live", DAYECHO_SUMMARY="codex", DAYECHO_AUDIO="0",
+                          DAYECHO_DAILY_SUMMARIES="1")
+        self.start()
+        service = self.server.service
+        entered, release = threading.Event(), threading.Event()
+
+        def digest(_):
+            entered.set()
+            if not release.wait(4):
+                raise AssertionError("test stalled")
+            return "synthetic"
+
+        def send():
+            return service.summarize("test", lambda reply: {"journal": reply})
+
+        with patch("engine.codex_digest", side_effect=digest) as cli, \
+                concurrent.futures.ThreadPoolExecutor(2) as pool:
+            first = pool.submit(send)
+            self.assertTrue(entered.wait(2))
+            self.server.shutdown()
+            self.server.server_close()
+            with dayecho.Server("127.0.0.1", 0, service=service) as next_server:
+                second = pool.submit(next_server.service.summarize, "test", lambda _: self.fail())
+                release.set()
+                self.assertEqual(first.result(), second.result())
+            cli.assert_called_once()
 
     def test_plan_a_checks_pin_token_and_mode(self):
         os.environ.update(DAYECHO_MODE="live", DAYECHO_SUMMARY="codex", DAYECHO_AUDIO="0")
@@ -298,6 +374,19 @@ class DayEchoTests(unittest.TestCase):
             self.assertEqual(self.request("/v1/digest", self.case), (200, expected))
             self.assertEqual(cli.call_count, 2)
 
+    def test_provider_changed_between_health_and_summary(self):
+        self.live()
+        self.start()
+        with patch("engine.api") as api, patch("engine.codex_digest") as cli:
+            provider = self.request("/health")[1]["summary"]
+            self.assertEqual(provider, "codex")
+            self.assertEqual(self.request("/v1/digest", self.case, summary="api")[0], 409)
+            self.server.service.summary = "api"
+            for expected in (provider, None, "", "unknown"):
+                self.assertEqual(self.request("/v1/digest", self.case, summary=expected)[0], 409)
+            api.assert_not_called()
+            cli.assert_not_called()
+
     def test_responses_and_retry(self):
         self.live()
         os.environ["DAYECHO_SUMMARY"] = "api"
@@ -306,12 +395,30 @@ class DayEchoTests(unittest.TestCase):
         response = {"status": "completed", "output": [{"type": "message", "content": [
             {"type": "output_text", "text": engine.compact(stub)}]}]}
         with patch("engine.api", return_value=response) as api:
-            self.assertEqual(self.request("/v1/digest", self.case), (200, stub))
-            self.assertEqual(self.request("/v1/digest", self.case), (200, stub))
+            self.assertEqual(self.request("/v1/digest", self.case, summary="api"), (200, stub))
+            self.assertEqual(self.request("/v1/digest", self.case, summary="api"), (200, stub))
             api.assert_called_once()
             payload = json.loads(api.call_args.args[1])
             self.assertFalse(payload["store"])
             self.assertTrue(payload["text"]["format"]["strict"])
+
+    def test_clipboard_only_allows_expected_private_fields(self):
+        launcher.credentials(self.path, "192.168.40.3", 8787)
+        saved = self.path / "pair.json"
+        pair = json.loads(saved.read_text())
+        with patch("sys.argv", ["launcher.py", "pair"]), patch("launcher.system") as system, \
+                patch("builtins.print") as output:
+            launcher.main()
+            self.assertEqual(system.call_args.args, ("/usr/bin/pbcopy",))
+            self.assertEqual(json.loads(system.call_args.kwargs["input"]), pair)
+            self.assertNotIn(pair["token"], str(output.call_args_list))
+            system.reset_mock()
+            for bad in [dict(pair, extra="blocked"), dict(pair, url="https://203.0.113.9:8787"),
+                        dict(pair, pin="bad"), dict(pair, token="a"*40)]:
+                saved.write_text(json.dumps(bad))
+                with self.assertRaises(ValueError):
+                    launcher.main()
+            system.assert_not_called()
 
     def test_pair_reuse(self):
         options = launcher.credentials(self.path, "127.0.0.1", 8787)

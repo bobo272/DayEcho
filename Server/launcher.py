@@ -66,7 +66,15 @@ def write_private(path, data):
             Path(tmp.name).unlink(missing_ok=True)
 
 
-def credentials(folder, host, port):
+def publish_pair(folder, url, pin):
+    path = folder / "pair.json"
+    value = compact({"url": url, "token": os.environ["DAYECHO_TOKEN"], "pin": pin}).encode()
+    if not path.exists() or path.read_bytes() != value:
+        write_private(path, value)
+    path.chmod(0o600)
+
+
+def credentials(folder, host, port, *, publish=True):
     key, cert, saved = folder / "server.key", folder / "server.pem", folder / "pair.json"
     previous = json.loads(saved.read_text()) if saved.exists() else {}
     url = f"https://{host}:{port}"
@@ -83,13 +91,12 @@ def credentials(folder, host, port):
                "-keyout", str(key), "-out", str(cert))
     pin = sha(ssl.PEM_cert_to_DER_cert(cert.read_text()))
     token = previous["token"] if previous.get("pin") == pin else secrets.token_urlsafe(32)
-    config = {"url": url, "token": token, "pin": pin}
-    if previous != config:
-        write_private(saved, compact(config).encode())
-    for path in (key, cert, saved):
+    for path in (key, cert):
         path.chmod(0o600)
     os.environ.update(DAYECHO_TOKEN=token, DAYECHO_CERT=str(cert), DAYECHO_KEY=str(key),
                       DAYECHO_HOST=host, DAYECHO_PORT=str(port))
+    if publish:
+        publish_pair(folder, url, pin)
     return url, pin
 
 
@@ -101,8 +108,17 @@ def main():
         if not saved.is_file():
             raise ValueError("请先用 Start.command 启动服务。")
         pairing = json.loads(saved.read_text())
+        if not isinstance(pairing, dict) or set(pairing) != {"url", "pin", "token"} or not all(
+                isinstance(value, str) for value in pairing.values()):
+            raise ValueError("配对文件格式不正确，请检查服务状态。")
+        endpoint = re.fullmatch(r"https://([0-9.]+):([0-9]{1,5})", pairing["url"])
+        if (not endpoint or not private_lan(endpoint[1]) or not 1 <= int(endpoint[2]) <= 65535
+                or not re.fullmatch(r"[0-9a-f]{64}", pairing["pin"])
+                or not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", pairing["token"])
+                or len(set(pairing["token"])) < 10):
+            raise ValueError("配对信息无效，请重新运行 Mac 服务。")
         print("请与手机核对地址", pairing["url"], "\n证书 SHA-256", pairing["pin"])
-        system("/usr/bin/pbcopy", input=saved.read_bytes())
+        system("/usr/bin/pbcopy", input=compact(pairing).encode())
         print("已复制含密钥的配对信息。请仅在自己的拾声 App 内粘贴，完成后复制其他内容覆盖剪贴板。")
         return
     print("拾声 · 仅供个人可信局域网。\n1 演示（不外发，不计费）\n"

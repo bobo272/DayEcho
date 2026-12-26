@@ -146,6 +146,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "POST" or self.path not in ("/v1/transcribe", "/v1/digest"):
             raise Problem(404, "没有这个接口。")
         audio = self.path == "/v1/transcribe"
+        if not audio:
+            routes = self.headers.get_all("X-DayEcho-Summary", [])
+            # Pin consent to this request, even if the service restarted after /health.
+            # Older clients can still use Plan A. API billing always requires a positive match.
+            if routes != [service.summary] and (routes or service.summary == "api"):
+                raise Problem(409, "汇总方式不符。请更新拾声并在设置中重新确认汇总方式。")
         # 在读取请求体、校验录音或查找缓存之前拒绝，旧客户端也不能绕过。
         if audio and service.mode == "live" and not service.audio_enabled:
             raise Problem(403, "仅接收文字，请在 iPhone 本机转写。")

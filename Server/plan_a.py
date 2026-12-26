@@ -1,5 +1,6 @@
 """Personal, text-only DayEcho agent with local Bonjour discovery."""
-from contextlib import closing
+from contextlib import closing, contextmanager
+import ctypes
 import http.client
 import json
 import os
@@ -51,22 +52,49 @@ def current_network():
         return None
 
 
-def listen(server, network, pin):
-    # DNS-SD automatically re-registers on wake. Refresh the endpoint if the LAN changes.
-    beacon = None
-    server.timeout = 1
-    check_at = 0
+@contextmanager
+def changes():
+    # macOS notify_check reads a shared memory flag. Missing or dropped events are
+    # harmless: periodically validate the actual active interface and address too.
+    token, changed = ctypes.c_int(), ctypes.c_int()
     try:
-        while True:
-            now = time.monotonic()
-            if now >= check_at:
-                if current_network() != network:
-                    return
-                if beacon is None or beacon.poll() is not None:
-                    beacon = advertise(network[1], network[0], pin)
-                check_at = now + 5
-            server.handle_request()
-            server.service_actions()
+        lib = ctypes.CDLL(None)
+        register, check, cancel = lib.notify_register_check, lib.notify_check, lib.notify_cancel
+        active = register(b"com.apple.system.config.network_change", ctypes.byref(token)) == 0
+    except (AttributeError, OSError):
+        active = False
+    if not active:
+        yield None
+        return
+
+    def poll():
+        return check(token, ctypes.byref(changed)) != 0 or bool(changed.value)
+
+    try:
+        poll()  # The first check is always positive.
+        yield poll
+    finally:
+        cancel(token)
+
+
+def listen(server, network, pin):
+    beacon = None
+    server.timeout = 3
+    try:
+        with changes() as changed:
+            check_at = fallback = 0
+            while True:
+                now = time.monotonic()
+                if now >= check_at:
+                    if (changed and changed()) or now >= fallback:
+                        if current_network() != network:
+                            return
+                        fallback = now + (90 if changed else 15)
+                    if beacon is None or beacon.poll() is not None:
+                        beacon = advertise(network[1], network[0], pin)
+                    check_at = now + 3
+                server.handle_request()
+                server.service_actions()
     finally:
         if beacon is not None and beacon.poll() is None:
             beacon.terminate()
@@ -83,24 +111,30 @@ def serve():
     os.environ.update(DAYECHO_MODE="live", DAYECHO_SUMMARY="codex", DAYECHO_AUDIO="0")
     folder = launcher.state_dir()
     service = None
+    delay = 3
     while True:
         network = current_network()
         if not network:
-            time.sleep(5)
+            time.sleep(delay)
+            delay = min(30, delay * 2)
             continue
         host, interface = network
         if not launcher.private_lan(host):
             raise ValueError("服务只接受私有局域网。")
-        _, pin = launcher.credentials(folder, host, PORT)
+        url, pin = launcher.credentials(folder, host, PORT, publish=False)
         # Use one ledger, lock and request cache even if a request spans a Wi-Fi change.
         if service is None or service.auth != ("Bearer " + os.environ["DAYECHO_TOKEN"]).encode():
             service = dayecho.Service()
         try:
             with dayecho.Server(host, PORT, str(folder / "server.pem"), str(folder / "server.key"),
                                 service=service) as server:
+                # A busy port must not publish an address owned by another service.
+                launcher.publish_pair(folder, url, pin)
+                delay = 3
                 listen(server, network, pin)
         except OSError:
-            time.sleep(5)
+            time.sleep(delay)
+            delay = min(30, delay * 2)
 
 
 def health(folder, host, port=PORT):
@@ -179,6 +213,7 @@ if __name__ == "__main__":
         else:
             start(launcher.state_dir())
             print("拾声 · 方案 A 已就绪。音频上传已禁用，授权后的文字通过 Codex 订阅处理。")
+            print("首次配对请双击 ShowPairing.command，在手机的拾声中扫码。也可使用 Pair.command。")
             print("可关闭窗口。登录后自动启动，在私有局域网通过 Bonjour 重新发现服务。")
             if sys.stdin.isatty() and input("按回车保持运行，输入 S 后回车停止服务　").strip().lower() == "s":
                 stop()
