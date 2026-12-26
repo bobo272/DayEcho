@@ -15,15 +15,17 @@ final class WatchRecorder: NSObject, ObservableObject {
     @Published private(set) var markHint: String?
     private var markHintUntil = 0.0
     private let reports = SessionOutbox(file: WatchClip.directory.appending(path: "sessions.json"))
-    private var sendingReports = Set<String>()
-    private var reportRetry = [UUID: Date]()
+    private var reportDelivery = WatchDelivery(limit: 4)
+    @Published private(set) var syncDelayed = false
+    @Published private(set) var connectionPending = false
     @Published private(set) var level = 0.0
     @Published private(set) var status = "准备就绪"
     @Published var errorMessage: String?
 
     private var currentSession: RecordingSession?
     private var starting = false
-    private var restoringOutbox = false
+    @Published private(set) var restoringOutbox = false
+    @Published private(set) var unreadable = 0
     private var lastStatus: WatchStatus?
     private var failedStatus: WatchStatus?
     private var protectBattery = true
@@ -40,7 +42,8 @@ final class WatchRecorder: NSObject, ObservableObject {
     private var pipeline: AudioPipeline?
     private var observers = [NSObjectProtocol]()
     private var outbox = [UUID: WatchClip]()
-    private var retryAfter = [UUID: Date]()
+    private var audioDelivery = WatchDelivery(limit: 8)
+    private var wakeAt: Date?
     private var watchdog: Task<Void, Never>?
     private var retryWake: Task<Void, Never>?
     private let activeKey = "DayEchoRecordingInProgress"
@@ -64,14 +67,10 @@ final class WatchRecorder: NSObject, ObservableObject {
             if !files.isEmpty {
                 restoringOutbox = true
                 Task {
-                    let clips = await Task.detached(priority: .utility) {
-                        files.compactMap { try? WatchClip.recover($0) }
+                    let restored = await Task.detached(priority: .utility) {
+                        files.map { (file: $0, clip: try? WatchClip.recover($0)) }
                     }.value
-                    for clip in clips where fm.fileExists(atPath: clip.file.path) {
-                        outbox[clip.id] = clip
-                    }
-                    restoringOutbox = false
-                    if clips.count != files.count { errorMessage = "有未完整保存的片段，已保留在手表。" }
+                    finishRecovery(restored)
                     flush()
                 }
             }
@@ -80,6 +79,20 @@ final class WatchRecorder: NSObject, ObservableObject {
         }
         session?.delegate = self
         session?.activate()
+    }
+
+    private func finishRecovery(_ restored: [(file: URL, clip: WatchClip?)]) {
+        // A receipt can arrive while AVAudioFile is reopening the previous session.
+        var damaged = 0
+        for entry in restored where FileManager.default.fileExists(atPath: entry.file.path) {
+            if let clip = entry.clip { outbox[clip.id] = clip }
+            else { damaged += 1 }
+        }
+        unreadable = damaged
+        restoringOutbox = false
+        if damaged > 0 && errorMessage == nil {
+            errorMessage = "有未完整保存的片段，已保留在手表。"
+        }
     }
 
     func start(continuous: Bool = false, protect: Bool = true) {
@@ -129,6 +142,7 @@ final class WatchRecorder: NSObject, ObservableObject {
                                                   startPercent: lastPercent, reason: "手动结束",
                                                   batteryOnly: WKInterfaceDevice.current().batteryState == .unplugged)
                 recording = true
+                scheduleRetry()
                 UserDefaults.standard.set(true, forKey: activeKey)
                 status = continuous ? "连续录音" : "检测人声"
                 observeInterruptions(source)
@@ -207,6 +221,7 @@ final class WatchRecorder: NSObject, ObservableObject {
                         WKInterfaceDevice.current().play(.notification)
                         return
                     }
+                    if self.pendingReports > 0 { self.syncReports() }
                     if !self.outbox.isEmpty { self.flush() }
                     else { self.publishStatus() }
                 }
@@ -282,24 +297,28 @@ final class WatchRecorder: NSObject, ObservableObject {
         }
     }
 
-    func syncReports() {
+    func resumeSync() {
+        guard let session else { return }
+        if session.activationState == .notActivated { session.activate() }
+        syncReports()
+        flush()
+    }
+
+    private func syncReports() {
+        defer { scheduleRetry() }
         do {
             let waiting = try reports.load()
-            pendingReports = waiting.count
-            let ids = Set(waiting.map(\.id))
-            reportRetry = reportRetry.filter { ids.contains($0.key) }
+            if pendingReports != waiting.count { pendingReports = waiting.count }
+            reportDelivery.retain(Set(waiting.map(\.id)))
             guard !waiting.isEmpty, let session, session.activationState == .activated else { return }
-            // The system may remove a whole batch before delivering its individual callbacks.
-            sendingReports.formUnion(session.outstandingUserInfoTransfers.compactMap { $0.userInfo["reportID"] as? String })
-            let available = max(0, 4 - sendingReports.count)
+            let active = Set(session.outstandingUserInfoTransfers.compactMap {
+                ($0.userInfo["reportID"] as? String).flatMap(UUID.init(uuidString:))
+            })
             let requestAck = session.receivedApplicationContext["reportReceipts"] as? Bool == true
-            let now = Date()
-            let next = waiting.reversed().filter {
-                !sendingReports.contains($0.id.uuidString) && (reportRetry[$0.id] ?? .distantPast) <= now
-            }
-            for item in next.prefix(available) {
+            let next = reportDelivery.reserve(waiting.reversed().map(\.id), outstanding: active, now: Date())
+            for id in next {
+                guard let item = waiting.first(where: { $0.id == id }) else { continue }
                 let data = try JSONEncoder().encode(item)
-                sendingReports.insert(item.id.uuidString)
                 var info: [String: Any] = ["reportID": item.id.uuidString, "recordingSession": data]
                 if requestAck { info["requestReportAck"] = true }
                 session.transferUserInfo(info)
@@ -313,14 +332,11 @@ final class WatchRecorder: NSObject, ObservableObject {
     }
 
     func retry() {
-        guard let session else { return }
-        if session.activationState == .notActivated { session.activate() }
-        retryAfter.removeAll()
-        reportRetry.removeAll()
+        audioDelivery = WatchDelivery(limit: 8)
+        reportDelivery = WatchDelivery(limit: 4)
         lastStatus = nil
         failedStatus = nil
-        syncReports()
-        flush()
+        resumeSync()
     }
 
     func handleConnectivityWake() async {
@@ -356,29 +372,40 @@ final class WatchRecorder: NSObject, ObservableObject {
 
     /// Files are retained until the phone confirms its own durable copy, even after didFinish.
     private func flush() {
-        retryWake?.cancel()
-        retryWake = nil
-        pending = outbox.count
+        defer { scheduleRetry() }
+        if pending != outbox.count { pending = outbox.count }
         publishStatus()
         guard !outbox.isEmpty, let session, session.activationState == .activated else { return }
-        let busy = Set(session.outstandingFileTransfers.compactMap { $0.file.metadata?["id"] as? String })
-        let now = Date()
-        let available = max(0, 8 - busy.count)
-        guard available > 0 else { return }
-        let candidates = outbox.values.filter { clip in
-            !busy.contains(clip.id.uuidString) && (retryAfter[clip.id] ?? .distantPast) <= now
-        }.sorted { $0.startedAt < $1.startedAt }
-        for clip in candidates.prefix(available) {
-            retryAfter[clip.id] = now.addingTimeInterval(900)
-            session.transferFile(clip.file, metadata: clip.metadata)
+        let busy = Set(session.outstandingFileTransfers.compactMap {
+            ($0.file.metadata?["id"] as? String).flatMap(UUID.init(uuidString:))
+        })
+        let next = audioDelivery.reserve(outbox.values.sorted { $0.startedAt < $1.startedAt }.map(\.id),
+                                         outstanding: busy, now: Date())
+        for id in next {
+            if let clip = outbox[id] { session.transferFile(clip.file, metadata: clip.metadata) }
         }
-        // After stop() the recording watchdog is gone. Retry only while a receipt is outstanding.
-        if !recording, let next = retryAfter.values.filter({ $0 > now }).min() {
-            retryWake = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(next.timeIntervalSince(now))) } catch { return }
-                guard !Task.isCancelled else { return }
-                self?.flush()
-            }
+    }
+
+    /// Reuse the recording watchdog during capture. One cancellable delay covers both queues
+    /// while the app can run. On resume, recheck deadlines without bypassing the backoff.
+    private func scheduleRetry() {
+        let delayed = audioDelivery.hasFailure || reportDelivery.hasFailure
+        if delayed != syncDelayed { syncDelayed = delayed }
+        let now = Date()
+        let canWait = !recording && session?.activationState == .activated
+        let next = canWait ? [audioDelivery.next(after: now), reportDelivery.next(after: now)]
+            .compactMap { $0 }.min() : nil
+        guard next != wakeAt else { return }
+        retryWake?.cancel()
+        retryWake = nil
+        wakeAt = next
+        guard let next else { return }
+        retryWake = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(next.timeIntervalSince(now))) } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            self.wakeAt = nil
+            self.retryWake = nil
+            self.resumeSync()
         }
     }
 
@@ -388,7 +415,7 @@ final class WatchRecorder: NSObject, ObservableObject {
             if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
             try? FileManager.default.removeItem(at: WatchClip.marksURL(for: id))
             outbox[id] = nil
-            retryAfter[id] = nil
+            audioDelivery.forget(id)
             flush()
         } catch {
             errorMessage = "手机已接收，但手表副本暂时无法清除。"
@@ -401,7 +428,7 @@ extension WatchRecorder: WCSessionDelegate {
                              error: Error?) {
         let failed = error != nil
         Task { @MainActor in
-            if failed { errorMessage = "手机连接尚未激活，录音将暂存在手表。" }
+            connectionPending = failed || session.activationState != .activated
             syncReports()
             flush()
         }
@@ -416,11 +443,8 @@ extension WatchRecorder: WCSessionDelegate {
         let failed = error != nil
         let needsAck = transfer.userInfo["requestReportAck"] as? Bool == true
         Task { @MainActor in
-            sendingReports.remove(raw)
-            guard !failed else { return }
-            guard needsAck else { acknowledgeReport(id); return }
-            // Retry on an existing wake. Delivery alone does not mean the phone saved the report.
-            reportRetry[id] = Date().addingTimeInterval(900)
+            reportDelivery.finished(id, failed: failed, now: Date())
+            if !failed && !needsAck { acknowledgeReport(id); return }
             syncReports()
         }
     }
@@ -439,8 +463,7 @@ extension WatchRecorder: WCSessionDelegate {
         let failed = error != nil
         Task { @MainActor in
             if outbox[id] != nil {
-                retryAfter[id] = Date().addingTimeInterval(failed ? 120 : 900)
-                if failed { errorMessage = "片段已保存在手表，可稍后重试同步。" }
+                audioDelivery.finished(id, failed: failed, now: Date())
             }
             flush()
         }
