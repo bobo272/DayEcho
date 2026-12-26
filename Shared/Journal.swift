@@ -160,7 +160,7 @@ struct Digest: Codable, Equatable {
     }
 }
 
-struct JournalEntry: Codable {
+struct JournalEntry: Codable, Equatable {
     var digest: Digest
     var ids: [String]
     var completed = Set<Int>()
