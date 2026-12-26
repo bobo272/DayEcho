@@ -29,13 +29,7 @@ struct JournalShare: Identifiable {
     func isCurrent(in archive: Archive, demo activeDemo: Bool) -> Bool {
         guard demo == activeDemo else { return false }
         if demo { return true }
-        guard archive.entries[day] == entry, !entry.ids.isEmpty else { return false }
-        var sources = Set(entry.ids)
-        for clip in archive.clips where sources.contains(clip.id) {
-            guard clip.participates else { return false }
-            sources.remove(clip.id)
-        }
-        return sources.isEmpty
+        return archive.entries[day] == entry && archive.includesAllSources(of: entry)
     }
 
     func plainText(_ selected: Set<Item>) -> String? {

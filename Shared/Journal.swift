@@ -270,6 +270,15 @@ struct Archive: Codable {
     func clips(on day: String) -> [Clip] {
         clips.forDay(day)
     }
+    func includesAllSources(of entry: JournalEntry) -> Bool {
+        guard !entry.ids.isEmpty else { return false }
+        var sources = Set(entry.ids)
+        for clip in clips where sources.contains(clip.id) {
+            guard clip.participates else { return false }
+            sources.remove(clip.id)
+        }
+        return sources.isEmpty
+    }
     func includesExcludedText(_ entry: JournalEntry) -> Bool {
         let sources = Set(entry.ids)
         return clips.contains { !$0.participates && sources.contains($0.id) }
