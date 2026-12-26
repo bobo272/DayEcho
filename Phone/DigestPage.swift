@@ -7,6 +7,7 @@ struct DigestPage: View {
     @State private var appointment: Appointment?
     @State private var deferredRequest: DigestRequest?
     @State private var choosingScope = false
+    @State private var sharing: JournalShare?
 
     var body: some View {
         let rows = book.rows
@@ -19,7 +20,10 @@ struct DigestPage: View {
                 if privateSources {
                     Label("这篇日志曾使用已排除的记录。为避免误分享，请先按新范围重新整理。", systemImage: "hand.raised")
                         .font(.subheadline).foregroundStyle(Palette.detail)
-                } else if entry.outdated == true || Set(entry.ids) != Set(included.map(\.id)) {
+                } else if entry.outdated == true {
+                    Label("原文已校对。请核对旧日志或重新整理。", systemImage: "info.circle")
+                        .font(.subheadline).foregroundStyle(Palette.detail)
+                } else if Set(entry.ids) != Set(included.map(\.id)) {
                     Label("有新内容或转写尚未完成，日志未覆盖全部记录。", systemImage: "info.circle")
                         .font(.subheadline).foregroundStyle(Palette.detail)
                 }
@@ -31,7 +35,9 @@ struct DigestPage: View {
                         Text("请核对重要信息").foregroundStyle(Palette.detail).font(.footnote)
                         Spacer()
                         if !privateSources {
-                            ShareLink(item: "# \(day) · 拾声\n\n" + entry.markdown) {
+                            Button {
+                                sharing = JournalShare(day: day, entry: entry, demo: book.demo, initial: .journal)
+                            } label: {
                                 Label("分享", systemImage: "square.and.arrow.up").font(.subheadline.weight(.medium))
                             }.buttonStyle(.glass)
                         }
@@ -42,7 +48,19 @@ struct DigestPage: View {
                     section("课程与对话") {
                         ForEach(notes.indices, id: \.self) { i in
                             if i > 0 { Divider().padding(.vertical, 16) }
-                            Text(notes[i].title).font(.headline).padding(.bottom, 6)
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(notes[i].title).font(.headline)
+                                Spacer(minLength: 8)
+                                if !privateSources {
+                                    Button {
+                                        sharing = JournalShare(day: day, entry: entry, demo: book.demo, initial: .note(i))
+                                    } label: {
+                                        Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44)
+                                    }
+                                    .accessibilityLabel("分享纪要，\(notes[i].title)")
+                                    .accessibilityIdentifier("shareNote-\(i)")
+                                }
+                            }.padding(.bottom, 4)
                             Text(notes[i].body).lineSpacing(4).textSelection(.enabled)
                                 .foregroundStyle(.primary.opacity(0.76)).fixedSize(horizontal: false, vertical: true)
                             sources(notes[i].sourceIDs, rows)
@@ -116,6 +134,7 @@ struct DigestPage: View {
             }
         }
         .sheet(isPresented: $choosingScope) { SummaryScope(day: day) }
+        .sheet(item: $sharing) { JournalShareSheet(share: $0) }
         .planEditor($appointment, in: book)
         .alert("连接 Mac 后整理一次？", isPresented: Binding(
             get: { deferredRequest != nil }, set: { if !$0 { deferredRequest = nil } }
