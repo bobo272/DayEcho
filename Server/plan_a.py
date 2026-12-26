@@ -105,6 +105,23 @@ def listen(server, network, pin):
                 beacon.wait()
 
 
+def network_or_wait(delay):
+    # Subscribe before checking so an address change during discovery is not lost.
+    # While offline, poll only the notification flag. Keep expensive probes backed off.
+    with changes() as changed:
+        network = current_network()
+        if network:
+            return network
+        if changed is None:
+            time.sleep(delay)
+        else:
+            for elapsed in range(0, delay, 3):
+                time.sleep(min(3, delay - elapsed))
+                if changed():
+                    break
+    return None
+
+
 def serve():
     os.umask(0o077)
     os.environ.pop("OPENAI_API_KEY", None)
@@ -113,9 +130,8 @@ def serve():
     service = None
     delay = 3
     while True:
-        network = current_network()
+        network = network_or_wait(delay)
         if not network:
-            time.sleep(delay)
             delay = min(30, delay * 2)
             continue
         host, interface = network

@@ -220,6 +220,29 @@ class DayEchoTests(unittest.TestCase):
                                        "local.", "8787", "v=1", "addr=10.1.2.3"])
             self.assertNotIn(os.environ["DAYECHO_TOKEN"], str(popen.call_args))
 
+    def test_serve_keeps_paired_service_across_interface_changes(self):
+        networks = [("10.2.3.4", "en0"), ("192.168.1.3", "en9")]
+        published = []
+
+        def inspect_pair(_, network, pin):
+            pair = launcher.read_pair(self.path)
+            self.assertTrue(pair["pin"] == pin)
+            self.assertEqual(pair["url"], f"https://{network[0]}:{plan_a.PORT}")
+            published.append((network, pair))
+
+        changes = [networks[0], None, networks[1], KeyboardInterrupt]
+        with patch("plan_a.network_or_wait", side_effect=changes), \
+             patch("dayecho.Server") as bind, patch("plan_a.listen", side_effect=inspect_pair), \
+             patch("plan_a.os.umask"), self.assertRaises(KeyboardInterrupt):
+            plan_a.serve()
+        self.assertEqual([network for network, _ in published], networks)
+        self.assertTrue(all(published[0][1][k] == published[1][1][k] for k in ("pin", "token")))
+        self.assertEqual(bind.call_count, 2)
+        first, second = [call.kwargs["service"] for call in bind.call_args_list]
+        self.assertIsInstance(first, dayecho.Service)
+        self.assertIs(first, second)
+        self.assertFalse(second.audio_enabled)
+
     def test_bonjour_restarts_and_stops_when_network_lost(self):
         current = ("10.1.2.3", "en0")
         beacon = Mock()
@@ -270,12 +293,32 @@ class DayEchoTests(unittest.TestCase):
     def test_offline_backoff_and_failed_binding_keep_existing_pair(self):
         launcher.credentials(self.path, "192.168.1.11", 8787)
         before = (self.path / "pair.json").read_bytes()
-        with patch("plan_a.current_network", side_effect=[None, None, ("10.0.0.6", "en0"), KeyboardInterrupt]), \
+        with patch("plan_a.changes", return_value=nullcontext(None)), \
+                patch("plan_a.current_network", side_effect=[None, None, ("10.0.0.6", "en0"), KeyboardInterrupt]), \
                 patch("dayecho.Server", side_effect=OSError), patch("plan_a.time.sleep") as wait:
             with self.assertRaises(KeyboardInterrupt):
                 plan_a.serve()
         self.assertEqual([c.args[0] for c in wait.call_args_list], [3, 6, 12])
         self.assertEqual((self.path / "pair.json").read_bytes(), before)
+
+    def test_offline_notification_ends_long_wait_without_repeated_probes(self):
+        changed = Mock(side_effect=[False, True])
+        with patch("plan_a.changes", return_value=nullcontext(changed)), \
+                patch("plan_a.current_network", side_effect=[None, ("10.2.3.4", "en8")]) as probe, \
+                patch("plan_a.time.sleep") as wait:
+            self.assertIsNone(plan_a.network_or_wait(30))
+            self.assertEqual(probe.call_count, 1)
+            self.assertEqual(plan_a.network_or_wait(30), ("10.2.3.4", "en8"))
+            self.assertEqual(probe.call_count, 2)
+        self.assertEqual([c.args[0] for c in wait.call_args_list], [3, 3])
+
+    def test_offline_without_event_preserves_probe_backoff(self):
+        with patch("plan_a.changes", return_value=nullcontext(lambda: False)), \
+                patch("plan_a.current_network", return_value=None) as probe, \
+                patch("plan_a.time.sleep") as wait:
+            self.assertIsNone(plan_a.network_or_wait(30))
+        probe.assert_called_once()
+        self.assertEqual([c.args[0] for c in wait.call_args_list], [3] * 10)
 
     def test_digest_reconnect_uses_inflight_result(self):
         os.environ.update(DAYECHO_MODE="live", DAYECHO_SUMMARY="codex", DAYECHO_AUDIO="0",
@@ -365,6 +408,56 @@ class DayEchoTests(unittest.TestCase):
             self.assertEqual(launcher.network(), ("192.168.2.42", "en4"))
         for host in ["0.0.0.0", "127.0.0.1", "169.254.23.33", "100.65.2.3", "203.0.113.4"]:
             self.assertFalse(launcher.private_lan(host))
+
+    def test_vpn_uses_active_lan_adapter_before_stale_en0(self):
+        links = b"""IPv4 network interface information
+           utun4 : flags : 0x5
+          bridge1 : flags : 0x5
+             en8 : flags : 0x5
+             en0 : flags : 0x5
+        IPv6 network interface information
+             en3 : flags : 0x7"""
+        calls = []
+
+        def lookup(tool, *args, **kwargs):
+            if tool == "/sbin/route":
+                return b"interface: utun4"
+            if tool == "/usr/sbin/scutil":
+                self.assertEqual(args, ("--nwi",))
+                return links
+            calls.append(args[-1])
+            return {"en0": b"192.168.1.2", "en8": b"10.20.30.40"}[args[-1]]
+
+        with patch("launcher.system", side_effect=lookup):
+            self.assertEqual(launcher.network(), ("10.20.30.40", "en8"))
+        self.assertEqual(calls, ["en8"])
+
+    def test_lan_selection_excludes_public_duplicate_and_virtual_routes(self):
+        links = b"""IPv4 network interface information
+              en3 : flags : 0x5
+              en3 : flags : 0x5
+              en9 : flags : 0x5
+            utun0 : flags : 0x5
+        IPv6 network interface information
+              en2 : flags : 0x7"""
+        calls = []
+
+        def lookup(tool, *args, **kwargs):
+            if tool == "/sbin/route":
+                return b"interface: en3"
+            if tool == "/usr/sbin/scutil":
+                return links
+            calls.append(args[-1])
+            return b"203.0.113.1"
+
+        with patch("launcher.system", side_effect=lookup), self.assertRaises(ValueError):
+            launcher.network()
+        self.assertEqual(calls, ["en3", "en9", "en0", "en1"])
+
+    def test_lan_selection_handles_missing_route_tools(self):
+        with patch("launcher.system", side_effect=[OSError(), subprocess.TimeoutExpired("scutil", 3),
+                                                    b"169.254.1.1", b"172.16.0.4"]):
+            self.assertEqual(launcher.network(), ("172.16.0.4", "en1"))
 
     def test_launcher_text_only(self):
         os.environ.update(DAYECHO_HOST="127.0.0.1", OPENAI_API_KEY="test-only")

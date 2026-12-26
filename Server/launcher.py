@@ -26,22 +26,38 @@ def private_lan(host):
     return any(ip in ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 
 
+def lan_interfaces():
+    # Check the default interface first. With a VPN it can be a tunnel,
+    # so also try active IPv4 adapters in System Configuration order.
+    try:
+        route = system("/sbin/route", "-n", "get", "default", timeout=3)
+        m = re.search(rb"(?m)^\s*interface:\s*(en[0-9]+)\s*$", route)
+        if m:
+            yield m[1].decode("ascii")
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        links = system("/usr/sbin/scutil", "--nwi", timeout=3)
+        ipv4 = links.split(b"IPv6 network interface information", 1)[0]
+        for name in re.findall(rb"(?m)^\s*(en[0-9]+)\s*:\s*flags\b", ipv4):
+            yield name.decode("ascii")
+    except (OSError, subprocess.SubprocessError):
+        pass
+    yield from ("en0", "en1")
+
+
 def network():
     # Never inherit the previous address that credentials() exports to the server.
-    candidates = ["en0", "en1"]
-    try:
-        route = system("/sbin/route", "-n", "get", "default", timeout=3).decode()
-        m = re.search(r"interface:\s*(en\d+)", route)
-        if m:
-            candidates.insert(0, m[1])
-    except subprocess.SubprocessError:
-        pass
-    for interface in dict.fromkeys(candidates):
+    checked = set()
+    for interface in lan_interfaces():
+        if interface in checked:
+            continue
+        checked.add(interface)
         try:
             ip = ipaddress.IPv4Address(system("/usr/sbin/ipconfig", "getifaddr", interface, timeout=3).decode().strip())
             if private_lan(ip):
                 return str(ip), interface
-        except (ValueError, subprocess.SubprocessError):
+        except (OSError, ValueError, subprocess.SubprocessError):
             pass
     raise ValueError("未找到可用局域网 IPv4 地址。请连接个人 Wi-Fi 或手动指定 DAYECHO_HOST。")
 
