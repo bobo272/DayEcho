@@ -82,7 +82,7 @@ DayEcho checks for locally available Mandarin speech models. It prefers the long
 Suppose you recorded a class and wrote a personal note at lunch. Open **日志 → 整理范围** (Journal → Included records), search by keyword or time and deselect the lunch note. **导出所选原文** exports the selected text offline so you can review it before requesting a summary.
 
 - You can also change inclusion from the timeline context menu, in a record, when writing a note or when importing audio. Including a record still requires separate permission for text processing. Bulk changes affect only the listed records. Future arrivals keep their defaults.
-- Excluded text stays out of new summaries, queued requests, nightly processing and bulk transcript exports. A change to the pending text cancels that one-time request. The app cannot recall a submitted request. It keeps earlier journals locally and hides the share button if they used a now-excluded record.
+- Excluded text stays out of new summaries, queued requests, automatic summaries and bulk transcript exports. A change to the pending text cancels that one-time request. The app cannot recall a submitted request. It keeps earlier journals locally and hides the share button if they used a now-excluded record.
 - Audio transcription has its own setting. To keep processing on your iPhone, turn off **使用 OpenAI 转写** and **允许 AI 整理文字** and review anything you share separately. Excluded records remain searchable and available for individual sharing and encrypted backups.
 
 ### Search summaries and manage tasks
@@ -97,7 +97,7 @@ Before reinstalling or changing phones, open **设置 → 文字备份与恢复*
 
 - Backups include saved notes, transcripts, favorites, journals, task progress, and calendar status markers. Audio, untranscribed clips, drafts, pairing credentials, and pending requests stay out of the file.
 - Choose **从文件恢复** (Restore from Files) and enter the password. Check the preview before confirming. The app keeps existing edits and journals and skips IDs marked as deleted on this device. An older backup on a clean install may contain records deleted since the backup was made.
-- Restoring does not create calendar events. The app cancels waiting requests affected by newly restored text. Days containing restored text are excluded from nightly processing. You can still request a summary for a particular day.
+- Restoring does not create calendar events. The app cancels waiting requests affected by newly restored text. Days containing restored text are excluded from automatic summaries. You can still request a summary for a particular day.
 - Backup files have a 32 MB limit. The implementation uses [Apple CryptoKit AES-GCM](https://developer.apple.com/documentation/cryptokit/aes/gcm) and PBKDF2-HMAC-SHA256 with a random salt and 600,000 iterations. See the [OWASP work factor guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#pbkdf2).
 
 <p align="center">
@@ -156,9 +156,23 @@ Recording, on-device transcription, editing, and export work without a Mac servi
    ```
 
 2. Exit the demo and go to **拾声 → 设置 → 配对 Mac 服务** (Settings → Pair Mac Service) on your iPhone. Allow local network access. Tap **扫描 Mac 配对码** (Scan Mac Code) and allow camera access. If you prefer to paste the details, run `./Server/Pair.command` on the Mac and use Universal Clipboard in **粘贴配对信息**. Copy ordinary text afterward to replace the clipboard contents.
-3. Compare the certificate fingerprint shown on both screens. If it matches, tap **验证并保存** (Verify and Save). Choose **仅保存配对** (Save pairing only) to keep sharing off. If you have permission to share the day’s text with OpenAI, you can choose **允许用 Codex 整理文字** instead. Both options leave audio uploads and nightly summaries off.
+3. Compare the certificate fingerprint shown on both screens. If it matches, tap **验证并保存** (Verify and Save). Choose **仅保存配对** (Save pairing only) to keep sharing off. If you have permission to share the day’s text with OpenAI, you can choose **允许用 Codex 整理文字** instead. Both options leave audio uploads and automatic summaries off.
 4. Check for **已连接** (Connected) and **汇总方式 → Codex 订阅** (Codex subscription) in Settings. You can change text sharing later under **允许 AI 整理文字**. First try a day containing only a fictional note. Open **日志** and tap **生成日记和计划** (Generate Journal and Plan). Review suggested events before adding them to your calendar.
-5. Optionally enable **每晚自动汇总** (Nightly summaries). iOS chooses when to run the task after 9:30 PM. Reopening the app can process up to three recent unfinished days, including earlier records. The Mac can sleep while you record. It must be awake, signed in, online, and reachable for summaries.
+5. Optionally enable **每日自动汇总** (Daily summaries). Set your time and date range first. The Mac can sleep while you record. It must be awake, signed in, online, and reachable for summaries.
+
+### Choose a daily time and date range
+
+In **Settings → 云端处理**, allow text summaries, then open **汇总时间** to set a local time. The default is 9:30 PM. Saving a time does not turn on sharing or enable automatic summaries.
+
+- **仅当天** runs only after that time on the current day. After midnight, use the journal to request a missed day manually.
+- **最近三天** covers the three most recent dates whose start times have passed. At 8 AM with a 9:30 PM schedule, these are the previous three dates. After 9:30 PM the window shifts to today and the two preceding dates. Empty dates still count. Reopening DayEcho never expands the window.
+- The newest eligible day goes first. An open app can check when the time arrives. iOS may delay background work. If the Mac was unavailable, reopen DayEcho when both devices are online. Check the date and use manual generation for older records.
+
+<p align="center">
+  <img src="Screenshots/Schedule.png" width="240" alt="Choose a local time and an automatic date range">
+  &nbsp;
+  <img src="Screenshots/Daily.png" width="240" alt="Confirm the time, scope and summary provider">
+</p>
 
 ### What counts as one call?
 
@@ -166,11 +180,11 @@ On your iPhone, [Mac service settings](Screenshots/Budget.png) show how many sum
 
 - A short journal usually takes one call. A long lecture may take several calls plus a final merge. Before each round, the service checks for cached results and estimates how many new calls it needs. It stops early if that estimate exceeds the remaining allowance. Further rounds depend on the length of the intermediate summaries.
 - The default limit is 24 model calls per day. Failed calls count. At the [daily limit](Screenshots/BudgetLimit.png), you can still try to retrieve a cached result, narrow the selection or export the selected text. Requests are limited to 5,000 records and 3 MB of encoded JSON.
-- With nightly summaries enabled, the phone makes at most one nightly submission per source date per local day. A queued submission on that day also prevents a duplicate nightly submission. A failed connection check does not count. Manual retries remain available.
+- With automatic summaries enabled, the phone makes at most one automatic submission per source date each day. A queued submission on that day also prevents a duplicate automatic submission. A failed connection check does not count. Manual retries remain available.
 
 ### Summarize when the Mac is back
 
-If your paired Mac is offline and you have enabled Codex summaries, choose **连接后整理** in **日志**. Review the date and number of text entries, then confirm. DayEcho can send that text once within 24 hours when the app is open and the Mac is reachable. The request contains no audio. You can cancel it from the journal or **设置 → 等待 Mac 整理**. A change to the text or the sharing permission invalidates the request. If the request was sent and the response was lost, check the journal before retrying manually. Nightly summaries have a separate setting.
+If your paired Mac is offline and you have enabled Codex summaries, choose **连接后整理** in **日志**. Review the date and number of text entries, then confirm. DayEcho can send that text once within 24 hours when the app is open and the Mac is reachable. The request contains no audio. You can cancel it from the journal or **设置 → 等待 Mac 整理**. A change to the text or the sharing permission invalidates the request. If the request was sent and the response was lost, check the journal before retrying manually. Daily summaries have a separate setting.
 
 DayEcho orders suggested events by start time and keeps non-overlapping slots within the next day. It cannot check your existing appointments. Review each time in the system calendar editor before saving.
 
