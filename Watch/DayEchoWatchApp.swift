@@ -42,13 +42,13 @@ private struct WatchFace: View {
             VStack(spacing: 0) {
                 HStack(spacing: 5) {
                     Circle().fill(recorder.recording ? red : ice).frame(width: 6, height: 6)
-                    Text(recorder.status)
+                    Text(recorder.recording ? (recorder.markHint ?? recorder.status) : recorder.status)
                         .foregroundStyle(recorder.recording ? .white : ice)
                         .font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
                 }
                 .frame(height: height * 0.115)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(recorder.recording ? "录音中，\(recorder.status)" : recorder.status)
+                .accessibilityLabel(recorder.recording ? "录音中，\(recorder.markHint ?? recorder.status)" : recorder.status)
 
                 Text(clock(recorder.elapsed))
                     .font(.system(size: min(width * 0.22, height * 0.205), weight: .medium, design: .rounded))
@@ -62,7 +62,7 @@ private struct WatchFace: View {
                     .accessibilityHidden(true)
 
                 HStack(spacing: 0) {
-                    accessory(.settings, symbol: "slider.horizontal.3", size: buttonSize)
+                    accessory(.settings, symbol: recorder.recording ? "bookmark.fill" : "slider.horizontal.3", size: buttonSize)
                     recordButton(size: buttonSize)
                     accessory(.sync, symbol: "arrow.triangle.2.circlepath", size: buttonSize)
                 }
@@ -157,8 +157,13 @@ private struct WatchFace: View {
 
     private func accessory(_ page: Panel, symbol: String, size: CGFloat) -> some View {
         let diameter = min(42, max(34, size * 0.66))
-        return Button { panel = page } label: {
+        let marking = page == .settings && recorder.recording
+        return Button {
+            if marking { recorder.mark() } else { panel = page }
+        } label: {
             Image(systemName: symbol)
+                .foregroundStyle(marking ? Color.orange : Color.white)
+                .symbolEffect(.bounce, value: marking && animate ? recorder.markCount : 0)
                 .font(.system(size: diameter * 0.43, weight: .medium))
                 .frame(width: diameter, height: diameter)
                 .background {
@@ -182,8 +187,8 @@ private struct WatchFace: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(page.rawValue)
-        .accessibilityValue(page == .sync ? "\(recorder.pending) 段待确认" : continuous ? "完整录音" : "人声检测")
+        .accessibilityLabel(marking ? "标记重点" : page.rawValue)
+        .accessibilityValue(marking ? "\(recorder.markCount) 处重点" : page == .sync ? "\(recorder.pending) 段待确认" : continuous ? "完整录音" : "人声检测")
     }
 
     @ViewBuilder private var settings: some View {

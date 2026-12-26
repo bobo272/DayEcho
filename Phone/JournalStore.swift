@@ -243,6 +243,7 @@ final class JournalStore: ObservableObject {
                               let i = next.clips.firstIndex(where: { $0.id == clip.id }) {
                         next.clips[i].hasAudio = true
                         next.clips[i].restored = .text
+                        next.clips[i].marks = clip.marks
                         attached = true
                     }
                 }
@@ -374,6 +375,23 @@ final class JournalStore: ObservableObject {
         do { try commit(next) } catch { message = "未能保存播放位置，请检查储存空间。" }
     }
 
+    func changeMark(_ id: String, at position: Double, removing: Bool = false) throws {
+        guard !demo, let i = archive.clips.firstIndex(where: { $0.id == id && $0.hasAudio }) else {
+            throw AudioMarks.Issue.unavailable
+        }
+        var next = archive
+        let row = next.clips[i]
+        var points = row.markedSeconds
+        if removing {
+            guard let point = Int(exactly: position), points.contains(point) else { return }
+            points.removeAll { $0 == point }
+        } else {
+            points = try AudioMarks.adding(at: position, to: points, duration: row.duration)
+        }
+        next.clips[i].marks = points.isEmpty ? nil : points
+        try commit(next)
+    }
+
     func toggleFavorite(_ id: String) {
         guard !demo, let index = archive.clips.firstIndex(where: { $0.id == id }) else { return }
         var next = archive
@@ -389,6 +407,7 @@ final class JournalStore: ObservableObject {
             next.clips[i].hasAudio = false
             next.clips[i].resumeSeconds = nil
             next.clips[i].cues = nil
+            next.clips[i].marks = nil
         } else { next.remove(clip.id) }
         do {
             try commit(next)

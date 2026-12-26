@@ -7,11 +7,24 @@ struct WatchClip {
     let id: UUID
     let startedAt: Date
     let duration: TimeInterval
+    var marks: [Int] = []
 
     static let directory = URL.applicationSupportDirectory.appending(path: "VoiceOutbox", directoryHint: .isDirectory)
     var file: URL { Self.directory.appending(path: id.uuidString + ".m4a") }
     var metadata: [String: Any] {
-        ["id": id.uuidString, "startedAt": startedAt.timeIntervalSince1970, "duration": duration]
+        var info: [String: Any] = ["id": id.uuidString, "startedAt": startedAt.timeIntervalSince1970, "duration": duration]
+        if !marks.isEmpty { info[AudioMarks.key] = marks }
+        return info
+    }
+
+    static func marksURL(for id: UUID) -> URL { directory.appending(path: id.uuidString + ".marks") }
+
+    static func saveMarks(_ points: [Int], for id: UUID) throws {
+        var options: Data.WritingOptions = .atomic
+        #if os(watchOS)
+        options.insert(.completeFileProtectionUntilFirstUserAuthentication)
+        #endif
+        try JSONEncoder().encode(points).write(to: marksURL(for: id), options: options)
     }
 
     static func recover(_ file: URL) throws -> WatchClip {
@@ -22,7 +35,9 @@ struct WatchClip {
         let duration = Double(audio.length) / audio.processingFormat.sampleRate
         guard duration.isFinite, duration > 0 else { throw CocoaError(.fileReadCorruptFile) }
         let start = try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        return WatchClip(id: id, startedAt: start ?? Date().addingTimeInterval(-duration), duration: duration)
+        let points = try? JSONDecoder().decode([Int].self, from: Data(contentsOf: marksURL(for: id)))
+        return WatchClip(id: id, startedAt: start ?? Date().addingTimeInterval(-duration), duration: duration,
+                         marks: AudioMarks.valid(points, duration: duration))
     }
 }
 
@@ -31,6 +46,7 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
     enum Event {
         case progress(elapsed: Double, saved: Double, writing: Bool, level: Double)
         case closed(WatchClip)
+        case mark(String?)
         case failure(String)
         case finished
     }
@@ -45,6 +61,7 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
     private var start: Date?
     private var lastMeterTime: Double = -1
     private var segment: (file: AVAudioFile, id: UUID, day: RecordingDay, frames: Int64)?
+    private var marks = [Int]()
     private var finishing = false
     private var finished = false
 
@@ -144,6 +161,26 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
         queue.async { if self.finishing { self.finishPipeline() } }
     }
 
+    /// Mark a frame that has already been written. A tap never opens the speech gate.
+    func mark() {
+        queue.async {
+            guard !self.finishing, !self.finished else { return }
+            guard let current = self.segment, current.frames > 0 else {
+                self.report(.mark("当前没有可标记的录音"))
+                return
+            }
+            do {
+                let length = Double(current.frames) / self.format.sampleRate
+                let points = try AudioMarks.adding(at: length, to: self.marks, duration: length)
+                try WatchClip.saveMarks(points, for: current.id)
+                self.marks = points
+                self.report(.mark(nil))
+            } catch let issue as AudioMarks.Issue {
+                self.report(.mark(issue.localizedDescription))
+            } catch { self.report(.mark("标记未保存，录音继续")) }
+        }
+    }
+
     func finish() {
         queue.async {
             guard !self.finishing, !self.finished else { return }
@@ -219,9 +256,11 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
     private func closeSegment() {
         guard let current = segment else { return }
         segment = nil
+        defer { marks.removeAll(keepingCapacity: true) }
         current.file.close()
         guard current.frames > 0 else { return }
-        let clip = WatchClip(id: current.id, startedAt: current.day.start, duration: Double(current.frames) / format.sampleRate)
+        let clip = WatchClip(id: current.id, startedAt: current.day.start,
+                             duration: Double(current.frames) / format.sampleRate, marks: marks)
         try? FileManager.default.setAttributes([.modificationDate: current.day.start], ofItemAtPath: clip.file.path)
         report(.closed(clip))
     }

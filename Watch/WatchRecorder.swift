@@ -11,6 +11,9 @@ final class WatchRecorder: NSObject, ObservableObject {
     @Published private(set) var saved: TimeInterval = 0
     @Published private(set) var pending = 0
     @Published private(set) var pendingReports = 0
+    @Published private(set) var markCount = 0
+    @Published private(set) var markHint: String?
+    private var markHintUntil = 0.0
     private let reports = SessionOutbox(file: WatchClip.directory.appending(path: "sessions.json"))
     private var sendingReports = Set<String>()
     private var reportRetry = [UUID: Date]()
@@ -120,6 +123,8 @@ final class WatchRecorder: NSObject, ObservableObject {
                 self.continuous = continuous
                 elapsed = 0
                 saved = 0
+                markCount = 0
+                markHint = nil
                 currentSession = RecordingSession(startedAt: .now, elapsed: 0, saved: 0, continuous: continuous,
                                                   startPercent: lastPercent, reason: "手动结束",
                                                   batteryOnly: WKInterfaceDevice.current().batteryState == .unplugged)
@@ -137,6 +142,11 @@ final class WatchRecorder: NSObject, ObservableObject {
                 errorMessage = "无法启动录音，请检查麦克风，或切换连续录音后重试。"
             }
         }
+    }
+
+    func mark() {
+        guard recording else { return }
+        pipeline?.mark()
     }
 
     func stop(_ reason: String = "手动结束") {
@@ -231,11 +241,18 @@ final class WatchRecorder: NSObject, ObservableObject {
         switch event {
         case let .progress(time, written, writing, amplitude):
             elapsed = time
+            if markHint != nil, time >= markHintUntil { markHint = nil }
             saved = written
             guard recording else { return }
             detectingSpeech = !continuous && writing
             level = amplitude
             status = continuous ? "连续录音" : (writing ? "正在保存人声" : "检测人声")
+        case let .mark(issue):
+            guard recording else { return }
+            if issue == nil { markCount += 1 }
+            markHint = issue ?? "已标记 \(markCount) 处重点"
+            markHintUntil = elapsed + 2.5
+            WKInterfaceDevice.current().play(issue == nil ? .click : .retry)
         case let .closed(clip):
             outbox[clip.id] = clip
             pending = outbox.count
@@ -369,6 +386,7 @@ final class WatchRecorder: NSObject, ObservableObject {
         let file = WatchClip.directory.appending(path: id.uuidString + ".m4a")
         do {
             if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+            try? FileManager.default.removeItem(at: WatchClip.marksURL(for: id))
             outbox[id] = nil
             retryAfter[id] = nil
             flush()
