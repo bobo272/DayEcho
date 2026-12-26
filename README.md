@@ -54,13 +54,23 @@ Provisioning profiles for a free Personal Team expire after seven days. Keep the
 
 Exit the demo and open a recording in **时间线**. Tap the waveform or drag the slider to seek, skip 10 seconds in either direction, or choose a playback speed from 0.75× to 2×. Tap the star to save the recording to **收藏** (Favorites).
 
-Use the magnifying glass to search across dates. Separate keywords with spaces to match all of them, for example `天文学 14:30`. Narrow the results to favorites, marked recordings, all recordings, written notes, or recordings awaiting transcription. Tap a result to open it directly.
+Use the magnifying glass to search across dates. Separate keywords with spaces to match all of them, for example `天文学 14:30`. Narrow the results to favorites, marked recordings, all recordings, written notes, recordings awaiting transcription or recordings with a resume point. Tap a result to open it directly.
 
 Chinese keyboards can also use full-width times such as `１４：３０` and dates such as `2026年12月26日`.
 
 DayEcho saves a single unfinished note on your iPhone. After **草稿已存到本机** appears, you can leave the editor and choose **继续写手记** to resume. A draft stays out of search, exports and summaries until you tap **保存**.
 
 In **日志**, tap **导出当天原文** to share the selected text for that day. This works offline, with or without an AI summary.
+
+### Find a recording from a busy day
+
+When the timeline has more than one item, tap **全天** to choose a time of day or **类型** to filter by bookmarks, favorites, notes or transcription status. Tap **从早到晚** to put recent items first. DayEcho remembers this order.
+
+- Tap **续听** to find recordings with a saved playback position. The search sheet offers the same filter across dates.
+- Filtering only changes what is displayed. It does not authorize transcription or change the text included in a summary. Changing dates clears both filters.
+- A manually added note or imported recording is revealed after saving, even if the current filter would hide it. Incoming Watch transfers do not reset your filters.
+
+[Morning recordings](Screenshots/TimelineResume.png) · [Resume across dates](Screenshots/SearchResume.png) · Sample data.
 
 ### Mark a passage during class
 
