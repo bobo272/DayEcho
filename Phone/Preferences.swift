@@ -2,7 +2,7 @@ import SwiftUI
 
 struct Preferences: View {
     @EnvironmentObject var book: JournalStore
-    private enum Operation { case model, connection }
+    private enum Operation { case connection }
     @State private var working: Operation?
     @State private var completed: Operation?
     @State private var pairing = false
@@ -51,11 +51,10 @@ struct Preferences: View {
                 } header: { Text("拾声 · DayEcho") }
                 Section {
                     setting(book.model, "waveform", .teal)
-                    operationButton("准备本地中文模型", .model) {
-                        action(.model) {
-                            try await LocalTranscriber.prepare()
-                            book.model = await LocalTranscriber.check()
-                        }
+                    LocalModelControls()
+                    if book.waitingForModel && book.localModel?.availability != .unavailable && !book.demo {
+                        let count = book.archive.clips.filter { $0.waitingLocally(uploading: book.uploading) }.count
+                        if count > 0 { Text("模型就绪后，将在本机继续转写 \(count) 段录音。").font(.footnote) }
                     }
                 } header: { Text("设备端转写") }
                 footer: { Text("默认在 iPhone 上转写，失败时不会自动上传。下载模型可能需要无线局域网。") }
@@ -114,7 +113,7 @@ struct Preferences: View {
             .animation(.snappy, value: book.connected)
             .sensoryFeedback(.success, trigger: completed) { _, new in new != nil }
         }
-        .task { book.model = await LocalTranscriber.check() }
+        .task { await book.refreshModel() }
         .sheet(isPresented: $pairing) { PairPanel() }
         .alert(item: $request) { item in
             let confirm: Alert.Button = item == .forget
@@ -292,6 +291,33 @@ struct Preferences: View {
             defer { working = nil }
             do { try await work(); completed = operation }
             catch { issue = (operation, error.localizedDescription) }
+        }
+    }
+}
+
+struct LocalModelControls: View {
+    @EnvironmentObject private var book: JournalStore
+
+    var body: some View {
+        if book.preparingModel {
+            HStack(spacing: 12) {
+                if let progress = book.modelProgress {
+                    ProgressView(progress).accessibilityLabel("正在下载普通话模型")
+                } else {
+                    ProgressView("准备中…")
+                }
+                Spacer()
+                Button("取消下载") { book.cancelModel() }.buttonStyle(.borderless)
+            }
+        } else if let state = book.localModel, !state.ready {
+            if state.availability == .downloadable {
+                Button("准备本地中文模型") { book.prepareModel() }.disabled(book.demo)
+            } else {
+                Button("重新检查模型") { Task { await book.refreshModel() } }
+            }
+        }
+        if let issue = book.modelIssue {
+            Label(issue, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(.red)
         }
     }
 }

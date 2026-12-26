@@ -28,7 +28,18 @@ final class JournalStore: ObservableObject {
     @Published var activeID: String?
     @Published var writingDay: String?
     @Published var service = Connection.read()
-    @Published var model = "检查普通话模型…"
+    @Published private(set) var localModel: SpeechModel?
+    @Published private(set) var preparingModel = false
+    @Published private(set) var modelProgress: Progress?
+    @Published private(set) var modelIssue: String?
+    @Published private(set) var transcriptProgress: Double?
+    private var modelRequest: Task<Void, Never>?
+    private var modelRevision = UUID()
+    var waitingForModel: Bool { localModel?.ready == false }
+    var model: String {
+        if preparingModel { return "正在准备普通话模型" }
+        return localModel?.label ?? "检查普通话模型…"
+    }
     @Published var demo = false {
         didSet { if demo { processing?.cancel() } else { enqueue() } }
     }
@@ -295,6 +306,7 @@ final class JournalStore: ObservableObject {
         var next = archive
         if let clip {
             guard let index = next.clips.firstIndex(where: { $0.id == clip.id }) else { throw Notice("该记录已移除。") }
+            if next.clips[index].text != result { next.clips[index].cues = nil }
             next.clips[index].text = result
             next.clips[index].problem = nil
             for day in next.entries.keys where next.entries[day]?.ids.contains(clip.id) == true {
@@ -361,12 +373,65 @@ final class JournalStore: ObservableObject {
             guard clip.ready, let i = next.clips.firstIndex(where: { $0.id == clip.id }) else { return }
             next.clips[i].hasAudio = false
             next.clips[i].resumeSeconds = nil
+            next.clips[i].cues = nil
         } else { next.remove(clip.id) }
         do {
             try commit(next)
             try AudioCopies.remove([clip.id], root: Files.root, incoming: Files.incoming)
         } catch { message = "删除未完整执行。\(error.localizedDescription)" }
     }
+
+    func refreshModel() async {
+        guard !preparingModel else { return }
+        let revision = modelRevision
+        let current = await LocalTranscriber.check()
+        guard revision == modelRevision, !Task.isCancelled else { return }
+        applyModel(current)
+    }
+
+    private func applyModel(_ value: SpeechModel) {
+        let resume = waitingForModel
+        modelRevision = UUID()
+        localModel = value
+        guard value.ready, ready, !demo else { return }
+        modelIssue = nil
+        var next = archive
+        let recovered = next.resumeLocalModelFailures()
+        if recovered > 0 {
+            do { try commit(next) } catch { message = "未能恢复本地转写队列，请检查存储空间。" }
+        }
+        if resume || recovered > 0 { enqueue() }
+    }
+
+    func prepareModel() {
+        guard !preparingModel, !demo else { return }
+        modelRevision = UUID()
+        modelIssue = nil
+        preparingModel = true
+        modelRequest = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.preparingModel = false
+                self.modelProgress = nil
+                self.modelRequest = nil
+            }
+            do {
+                try await LocalTranscriber.prepare { [weak self] progress in
+                    self?.modelProgress = progress
+                }
+                try Task.checkCancellation()
+                let current = await LocalTranscriber.check()
+                try Task.checkCancellation()
+                self.applyModel(current)
+            } catch {
+                guard !Task.isCancelled else { return }
+                if let blocked = error as? SpeechModel.Blocked { self.applyModel(blocked.model) }
+                self.modelIssue = error.localizedDescription
+            }
+        }
+    }
+
+    func cancelModel() { modelRequest?.cancel() }
 
     func retry(_ id: String? = nil) {
         var next = archive
@@ -391,11 +456,14 @@ final class JournalStore: ObservableObject {
             guard let self else { return }
             defer {
                 self.activeID = nil
+                self.transcriptProgress = nil
                 self.processing = nil
             }
             if !uploading || (lastFailure?.timeIntervalSinceNow ?? -90) <= -60 { waitingForMac = false }
             while !demo, !Task.isCancelled,
-                  let clip = archive.nextTranscription(uploading: uploading, waitingForMac: waitingForMac) {
+                  let clip = archive.nextTranscription(uploading: uploading, waitingForMac: waitingForMac,
+                                                       waitingForModel: waitingForModel) {
+                transcriptProgress = nil
                 activeID = clip.id
                 let file = Files.audio(clip.id)
                 let online = clip.canUpload(enabled: uploading)
@@ -435,8 +503,17 @@ final class JournalStore: ObservableObject {
                         }
                         result.text = try await Gateway(pairing: endpoint, verified: mode).transcribe(Data(contentsOf: file), id: clip.id)
                     } else {
-                        result.text = try await LocalTranscriber.transcribe(file)
+                        let value = try await LocalTranscriber.transcribe(file) { [weak self] fraction in
+                            guard self?.activeID == clip.id else { return }
+                            self?.transcriptProgress = fraction
+                        }
+                        result.text = value.text
+                        result.cues = value.cues.isEmpty ? nil : value.cues
                     }
+                } catch let issue as SpeechModel.Blocked {
+                    if Task.isCancelled { break }
+                    applyModel(issue.model)
+                    continue
                 } catch {
                     if Task.isCancelled { break }
                     result.problem = error.localizedDescription
@@ -615,6 +692,10 @@ final class JournalStore: ObservableObject {
         do { try scheduler.submit(job) } catch { watch = "定时任务受限，打开 App 后补做" }
     }
     func catchUp() async {
+        if waitingForModel || (localModel == nil && archive.clips.contains(where: { $0.problem != nil })) {
+            await refreshModel()
+        }
+        guard !Task.isCancelled else { return }
         await ingest()
         guard !Task.isCancelled else { return }
         enqueue()

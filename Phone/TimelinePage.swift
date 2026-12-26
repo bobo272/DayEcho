@@ -39,6 +39,19 @@ struct TimelinePage: View {
                     }.paperPanel(16)
                 }.buttonStyle(RowPress()).accessibilityIdentifier("recentWatchReport")
             }
+            if !book.demo && book.waitingForModel {
+                let waiting = rows.filter { $0.waitingLocally(uploading: book.uploading) }.count
+                if waiting > 0 {
+                    VStack(alignment: .leading, spacing: 9) {
+                        Label(book.model, systemImage: "waveform").font(.headline)
+                        Text(book.localModel?.availability == .unavailable
+                             ? "\(waiting) 段录音已保存在手机，打开录音可以回听并手动补写。"
+                             : "\(waiting) 段录音已保存在手机，模型就绪后会继续转写。")
+                            .font(.subheadline).foregroundStyle(Palette.detail)
+                        Button("转写设置") { book.tab = 2 }.buttonStyle(.glass)
+                    }.paperPanel().accessibilityIdentifier("waitingForLocalModel")
+                }
+            }
             if !book.demo && book.waitingForMac {
                 VStack(alignment: .leading, spacing: 9) {
                     Label("暂时连不上 Mac", systemImage: "wifi.slash").font(.headline)
@@ -62,7 +75,9 @@ struct TimelinePage: View {
                 LazyVStack(spacing: 0) {
                     ForEach(rows) { row in
                         Button { detail = row } label: {
-                            ClipRow(clip: row, working: book.activeID == row.id)
+                            ClipRow(clip: row, working: book.activeID == row.id,
+                                    progress: book.activeID == row.id ? book.transcriptProgress : nil,
+                                    waitingForModel: book.waitingForModel && row.waitingLocally(uploading: book.uploading))
                         }
                         .buttonStyle(RowPress())
                         .contextMenu {
@@ -157,6 +172,8 @@ struct RowPress: ButtonStyle {
 private struct ClipRow: View {
     let clip: Clip
     let working: Bool
+    let progress: Double?
+    let waitingForModel: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
     private var note: Bool { clip.origin == "手记" }
 
@@ -195,8 +212,15 @@ private struct ClipRow: View {
                     Text(issue).font(.subheadline).foregroundStyle(.orange)
                 } else {
                     HStack(spacing: 6) {
-                        if working { ProgressView().controlSize(.small) }
-                        Text(working ? "正在转写" : clip.pendingNetwork == true ? "等待连接 Mac" : "等待转写")
+                        if working, let progress {
+                            ProgressView(value: progress).progressViewStyle(.circular).controlSize(.small)
+                            Text("正在转写 · \(progress, format: .percent.precision(.fractionLength(0)))").monospacedDigit()
+                        } else if working {
+                            ProgressView().controlSize(.small)
+                            Text("正在转写")
+                        } else {
+                            Text(waitingForModel ? "等待普通话模型" : clip.pendingNetwork == true ? "等待连接 Mac" : "等待转写")
+                        }
                     }.font(.subheadline).foregroundStyle(.secondary)
                 }
             }
