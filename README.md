@@ -103,6 +103,22 @@ Choose **导入 M4A** (Import M4A) from the plus menu. Confirm the date and time
 
 Local imports use a streaming copy and are limited by available storage and codec support. If you have enabled cloud transcription, the API option is available for AAC audio up to 15 minutes and 24 MB. Recordings lasting at least a minute remember the playback position when you leave the detail screen or pause away from either end. Choose **回到开头** (Start over) to clear it.
 
+### Read the latest Watch report
+
+The timeline shows today's last report if the Watch was recording or awaiting receipts. Tap the report or go to **设置 → 录音与耗电** to see the time recorded, audio retained and clips awaiting confirmation. Pending clips may have reached the phone while their receipts are still in transit. To retry, keep the devices nearby, open DayEcho on both and choose **记录与同步 → 重试同步** on the Watch.
+
+- [WatchConnectivity](https://developer.apple.com/documentation/watchconnectivity/wcsession/updateapplicationcontext%28_%3A%29/) can delay delivery. The Watch tries to update the report on start and stop and about every ten minutes while recording, using existing checks. Reports expire after one day. Check the Watch itself for the current state. The phone cannot start the microphone remotely.
+- DayEcho requires 24 MB of available storage to start. It checks about once a minute and attempts to finalize the current clip if space falls below 16 MB. These are app thresholds. If the estimate is unavailable, the recorder still handles write failures. It retains unacknowledged clips.
+- Storage checks stay on the Watch. If low space ends a session, that session's battery report is omitted. Both app bundles include privacy manifests for [Apple's required reason APIs](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitypereasons). Review privacy disclosures for your deployment before distribution.
+
+<p align="center">
+  <img src="Screenshots/Status.png" width="29%" alt="Waiting for clips on iPhone">
+  &nbsp;&nbsp;
+  <img src="Screenshots/WatchReport.png" width="29%" alt="Latest Apple Watch report">
+</p>
+
+<p align="center">Simulated Watch data in the iPhone simulator</p>
+
 ### Battery readings
 
 **设置 → 录音与耗电** (Settings → Recording and Battery) shows the latest 60 sessions and a seven-day breakdown by mode. The average is weighted by session length and includes sessions of 30 minutes or more with valid readings and no observed charging. These figures cover the entire watch. Skipped audio duration does not measure battery savings. At local midnight the watch starts a separate clip for the next day.

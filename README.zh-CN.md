@@ -103,6 +103,22 @@
 
 本机导入采用分块复制，可用空间和系统解码能力会影响结果。启用云端转写后，15 分钟且 24 MB 以内的 AAC 录音才会显示 API 选项。时长至少一分钟的录音在暂停或离开详情时会记住播放位置，开头和结尾各五秒除外。点「回到开头」可清除进度。
 
+### 查看手表报告
+
+「时间线」会在手表上次报告正在录音或有待确认片段时显示当天状态。点它或进入「设置 → 录音与耗电」可查看当时开启时长、保留时长和待确认片段数。待确认可能包括手机已经保存、但手表还没有收到回执的片段。想手动重试时，把设备放在附近，打开两端的拾声，在手表上点「记录与同步 → 重试同步」。
+
+- 报告通过 [WatchConnectivity](https://developer.apple.com/documentation/watchconnectivity/wcsession/updateapplicationcontext%28_%3A%29/) 更新，可能延迟。开始和结束时尝试更新，录音期间复用已有检查，通常间隔约 10 分钟。超过一天的报告不再展示。请以手表当前界面为准。这个功能不能远程开启麦克风。
+- 可用空间少于 24 MB 时不开始录音。录音期间约每分钟检查一次，低于 16 MB 就停止并尝试保存当前片段。两个阈值是拾声的保护设置。读数不可用时保留原有的写入错误处理。不会主动删除未确认的录音。
+- 空间检查只在手表上执行。因空间不足停止的一次录音不发送耗电统计。两个应用包都包含隐私清单，列出 [Apple 要求说明用途的 API](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitypereasons)。上架前仍需按实际部署审查隐私披露。
+
+<p align="center">
+  <img src="Screenshots/Status.png" width="29%" alt="手机等待手表片段">
+  &nbsp;&nbsp;
+  <img src="Screenshots/WatchReport.png" width="29%" alt="手表上次报告详情">
+</p>
+
+<p align="center">模拟器中的合成报告</p>
+
 ### 录音与耗电
 
 「设置 → 录音与耗电」显示最近 60 次记录，并分模式汇总最近七天的情况。每小时平均下降的电量按录音时长加权，只纳入持续至少 30 分钟、有完整读数且监测期间未充电的记录。电量读数反映整块手表的活动。跳过的音频时长无法直接换算为省电比例。手表会在当地午夜分段，次日录音单独归档。
