@@ -57,6 +57,7 @@ struct Clip: Codable, Identifiable, Equatable {
     // A manual import marked on-device stays local even on a later bulk retry.
     var localOnly: Bool?
     var resumeSeconds: Int?
+    var cues: [TranscriptCue]?
     // Text backups never grant permission to send text or audio.
     enum Restored: String, Codable { case text, awaitingWatchAudio }
     var restored: Restored?
@@ -254,10 +255,10 @@ struct Archive: Codable {
         let sources = Set(entry.ids)
         return clips.contains { !$0.participates && sources.contains($0.id) }
     }
-    func nextTranscription(uploading: Bool, waitingForMac: Bool) -> Clip? {
+    func nextTranscription(uploading: Bool, waitingForMac: Bool, waitingForModel: Bool = false) -> Clip? {
         clips.first { row in
-            row.hasAudio && !row.ready && row.problem == nil &&
-            !(waitingForMac && row.canUpload(enabled: uploading))
+            guard row.awaitingTranscript else { return false }
+            return row.canUpload(enabled: uploading) ? !waitingForMac : !waitingForModel
         }
     }
     func search(_ query: String, filter: RecordFilter) -> [Clip] {
@@ -286,6 +287,7 @@ struct Archive: Codable {
               result.id == original.id, clips[index].text == original.text,
               clips[index].hasAudio else { return false }
         clips[index].text = result.text
+        clips[index].cues = result.cues
         clips[index].problem = result.problem
         clips[index].pendingNetwork = result.pendingNetwork
         return true
