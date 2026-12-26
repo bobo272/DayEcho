@@ -70,6 +70,12 @@ final class JournalStore: ObservableObject {
     }
     private var textRevision = UUID()
     private var eveningRevision = UUID()
+    @Published private(set) var digestSchedule = DigestSchedule.read()
+    @Published private(set) var scheduleRevision = UUID()
+    @Published private(set) var scheduleIssue: String?
+    var foregroundScheduleID: UUID? {
+        autoJournal && cloudText && connected && !demo ? scheduleRevision : nil
+    }
     @Published var autoJournal: Bool = UserDefaults.standard.bool(forKey: "evening") {
         didSet {
             if !autoJournal { eveningRevision = UUID() }
@@ -353,7 +359,7 @@ final class JournalStore: ObservableObject {
         catch {
             if !include && cloudText {
                 cloudText = false
-                throw Notice("保存失败，已关闭文字整理和每晚自动汇总。请检查存储空间，再重新选择。")
+                throw Notice("保存失败，已关闭文字整理和每日自动汇总。请检查存储空间，再重新选择。")
             }
             throw Notice("更改未保存。请检查存储空间，再重新选择。")
         }
@@ -586,12 +592,13 @@ final class JournalStore: ObservableObject {
     func makeDigest(_ forDay: String, trigger: SummaryTrigger = .manual, reviewed: DigestRequest? = nil) async {
         let automatic = trigger == .automatic
         guard !demo, cloudText, connected, writingDay == nil, !automatic || autoJournal else { return }
-        if automatic && (archive.attemptedToday(forDay) ||
+        if automatic && (!digestSchedule.allows(forDay) || archive.attemptedToday(forDay) ||
             archive.clips(on: forDay).contains(where: { $0.restored != nil })) { return }
         if case let .queued(id) = trigger {
             guard archive.queuedSummaries?[forDay]?.id == id else { return }
         } else if archive.queuedSummaries?[forDay] != nil { return }
         let route = routeRevision, consent = textRevision, evening = eveningRevision
+        let planned = scheduleRevision
         func authorized() -> Bool {
             !Task.isCancelled && !demo && cloudText && connected &&
             route == routeRevision && consent == textRevision &&
@@ -630,6 +637,9 @@ final class JournalStore: ObservableObject {
                 if autoJournal { next.markAutomaticAttempt(forDay) }
                 try commit(next)
             } else if automatic {
+                // A date can fall out of scope while waiting for the Mac.
+                guard planned == scheduleRevision, digestSchedule.allows(forDay),
+                      !archive.attemptedToday(forDay) else { return }
                 // A failed health check remains retryable. A sent request may already have been charged.
                 var next = archive
                 next.markAutomaticAttempt(forDay)
@@ -690,16 +700,48 @@ final class JournalStore: ObservableObject {
         } catch { message = error.localizedDescription }
     }
 
+    func updateSchedule(_ value: DigestSchedule) {
+        guard value != digestSchedule else { return }
+        value.save()
+        digestSchedule = value
+        scheduleRevision = UUID()
+        schedule()
+    }
+
+    func clockChanged() {
+        checkDay()
+        scheduleRevision = UUID()
+        schedule()
+    }
+
+    /// Background scheduling is best effort. An open app can wait directly for its next cutoff.
+    func waitForDigestTime() async {
+        while !Task.isCancelled, foregroundScheduleID != nil {
+            let now = Date()
+            let delay = digestSchedule.nextStart(after: now).timeIntervalSince(now)
+            guard delay > 0, delay <= 172_800 else { return }
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard !Task.isCancelled, foregroundScheduleID != nil else { return }
+            await catchUp()
+        }
+    }
+
     func schedule() {
         let scheduler = BGTaskScheduler.shared
         scheduler.cancel(taskRequestWithIdentifier: Self.taskID)
+        scheduleIssue = nil
         guard autoJournal && cloudText else { return }
         let job = BGProcessingTaskRequest(identifier: Self.taskID)
         job.requiresNetworkConnectivity = true
-        let tonight = Calendar.current.date(bySettingHour: 21, minute: 30, second: 0, of: Date.now) ?? .now
-        job.earliestBeginDate = tonight > Date.now ? tonight : .now.addingTimeInterval(3600)
-        do { try scheduler.submit(job) } catch { watch = "定时任务受限，打开 App 后补做" }
+        let now = Date()
+        let next = digestSchedule.nextStart(after: now)
+        let pending = archive.pendingDigests(now: now, schedule: digestSchedule)
+            .contains { !archive.attemptedToday($0, now: now) }
+        job.earliestBeginDate = pending ? min(next, now.addingTimeInterval(3600)) : next
+        do { try scheduler.submit(job) }
+        catch { scheduleIssue = "系统暂时无法安排后台汇总，打开拾声时会按设置补做。" }
     }
+
     func catchUp() async {
         if waitingForModel || (localModel == nil && archive.clips.contains(where: { $0.problem != nil })) {
             await refreshModel()
@@ -710,9 +752,10 @@ final class JournalStore: ObservableObject {
         enqueue()
         await processing?.value
         guard autoJournal && cloudText && !demo && !Task.isCancelled else { return }
-        let todo = archive.pendingDigests(now: .now).suffix(3)
-        for date in todo {
-            guard !demo && !Task.isCancelled && autoJournal && !waitingForMac else { break }
+        let planned = scheduleRevision
+        let todo = archive.pendingDigests(now: .now, schedule: digestSchedule)
+        for date in todo.reversed() {
+            guard !demo && !Task.isCancelled && autoJournal && planned == scheduleRevision && !waitingForMac else { break }
             await makeDigest(date, trigger: .automatic)
         }
     }

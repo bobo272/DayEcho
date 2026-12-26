@@ -28,8 +28,12 @@ struct DayEchoApp: App {
                     guard phase == .active, store.connected, !store.demo else { return }
                     await store.monitorMac()
                 }
+                .task(id: phase == .active ? store.foregroundScheduleID : nil) {
+                    guard phase == .active else { return }
+                    await store.waitForDigestTime()
+                }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
-                    store.checkDay()
+                    store.clockChanged()
                 }
                 .onChange(of: phase, initial: true) { _, status in
                     if status == .active {
