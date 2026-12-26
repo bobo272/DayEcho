@@ -160,7 +160,7 @@ struct TimelinePage: View {
                 Button(book.draft == nil ? "写手记" : "继续写手记", systemImage: "square.and.pencil") { adding = true }
                     .primaryAction()
                 Button("导入录音", systemImage: "square.and.arrow.down") { files = true }
-                    .buttonStyle(.glass).accessibilityHint("选择 M4A 文件")
+                    .buttonStyle(.glass).accessibilityHint("选择 M4A、MP3、WAV 或 CAF 录音")
             }.font(.subheadline.weight(.semibold)).controlSize(.large)
             Button("查看示例日记") { book.demo = true; book.tab = 1 }.font(.subheadline)
         }.frame(maxWidth: .infinity).padding(.vertical, 26)

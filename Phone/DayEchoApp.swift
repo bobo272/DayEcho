@@ -77,10 +77,10 @@ struct Root: View {
         .sheet(isPresented: $results) { RecordSearch() }
         .sheet(isPresented: $agenda) { AgendaPage() }
         .sheet(isPresented: $picker) { DayBrowser(day: $draftDay) }
-        .fileImporter(isPresented: $files, allowedContentTypes: [.mpeg4Audio]) {
+        .fileImporter(isPresented: $files, allowedContentTypes: AudioImport.Format.fileTypes) {
             do { selection = AudioSelection(source: try $0.get(), day: book.day) }
             catch where (error as NSError).code == NSUserCancelledError { }
-            catch { book.message = "无法打开文件，请重新选择一份 M4A 录音。" }
+            catch { book.message = "无法打开文件，请选择可读取的 M4A、MP3、WAV 或 CAF 录音。" }
         }
         .sheet(item: $selection) { ImportReview(selection: $0) }
         .alert("拾声", isPresented: Binding(get: {book.message != nil}, set: { if !$0 {book.message = nil} })) {
@@ -138,7 +138,7 @@ struct Root: View {
                         Button("查找记录", systemImage: "magnifyingglass") { results = true }.tint(Palette.title)
                         Menu {
                             Button(book.draft == nil ? "添加手记" : "继续写手记", systemImage: "square.and.pencil") { adding = true }
-                            Button("导入 M4A", systemImage: "square.and.arrow.down") { files = true }
+                            Button("导入录音", systemImage: "square.and.arrow.down") { files = true }
                         } label: { Image(systemName: "plus") }.tint(Palette.title).accessibilityLabel("添加记录")
                     }
                 }

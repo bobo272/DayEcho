@@ -16,6 +16,8 @@ struct ImportReview: View {
     @State private var includeText = true
     @State private var error = ""
     @State private var copying: Task<Void, Never>?
+    @State private var fraction = 0.0
+    @State private var cancelling = false
 
     init(selection: AudioSelection) {
         self.selection = selection
@@ -58,6 +60,8 @@ struct ImportReview: View {
                         } footer: {
                             if cloud && book.uploading && item.supportsCloud {
                                 Text("这份录音会经 Mac 发给 OpenAI，使用单独计费的 API。请确认已获相关人员许可。")
+                            } else if item.needsConversion {
+                                Text("在本机将 \(item.format.rawValue.uppercased()) 转为 M4A 副本，原文件保持不变。这段录音仅在 iPhone 上转写，重试也不会上传音频。")
                             } else if !item.supportsCloud {
                                 Text("云端仅支持 15 分钟且 24 MB 以内的 AAC 录音。这份录音仅在本机转写，重试时也不会上传音频。")
                             } else {
@@ -73,15 +77,21 @@ struct ImportReview: View {
                         if !error.isEmpty {
                             Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red)
                         }
-                        if copying != nil {
-                            HStack(spacing: 10) {
-                                ProgressView()
-                                Text("正在导入录音…").foregroundStyle(.secondary)
-                            }
-                        }
                     }
                     .disabled(copying != nil)
                     .scrollContentBackground(.hidden)
+                    .safeAreaInset(edge: .top) {
+                        if copying != nil {
+                            ProgressView(value: fraction) {
+                                Text(cancelling ? "正在取消…" : (item.needsConversion ? "正在转换录音" : "正在复制录音"))
+                            } currentValueLabel: {
+                                Text(fraction, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+                            }
+                            .accessibilityIdentifier("importProgress")
+                            .padding().background(.regularMaterial, in: .rect(cornerRadius: 20))
+                            .padding(.horizontal)
+                        }
+                    }
                 } else if error.isEmpty {
                     ProgressView("正在读取录音…")
                 } else {
@@ -95,9 +105,9 @@ struct ImportReview: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消", systemImage: "xmark") {
-                        if let copying { copying.cancel() }
+                        if let copying { cancelling = true; copying.cancel() }
                         else { dismiss() }
-                    }.accessibilityIdentifier("importCancel")
+                    }.disabled(cancelling).accessibilityIdentifier("importCancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("导入", action: save)
@@ -115,8 +125,10 @@ struct ImportReview: View {
             do {
                 let metadata = try await Task.detached(priority: .userInitiated) { try AudioImport.inspect(file) }.value
                 if !Task.isCancelled { item = metadata }
+            } catch let issue as AudioImport.Failure {
+                self.error = issue.localizedDescription
             } catch {
-                self.error = "请选择完整的 M4A 文件。如果录音在 iCloud 云盘，请先确认文件已下载。"
+                self.error = "无法读取录音。请确认文件已经下载，再重新选择。"
             }
         }
     }
@@ -125,10 +137,13 @@ struct ImportReview: View {
         guard let item, copying == nil else { return }
         error = ""
         let start = date, useCloud = cloud, allowText = includeText
+        fraction = 0
         copying = Task { @MainActor in
-            defer { copying = nil }
+            defer { copying = nil; cancelling = false }
             do {
-                try await book.importAudio(item, at: start, cloud: useCloud, includeText: allowText)
+                try await book.importAudio(item, at: start, cloud: useCloud, includeText: allowText) { value in
+                    if copying != nil { fraction = max(fraction, value) }
+                }
                 dismiss()
             } catch is CancellationError {
                 dismiss()
