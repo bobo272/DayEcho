@@ -90,6 +90,15 @@ Open a linked recording, tap **连续片段 → 全文** and enter a phrase or t
 
 [Read the transcript](Screenshots/ClassTranscript.png) · [Find a phrase](Screenshots/ClassFind.png) · Fictional astronomy class.
 
+### Stop after one class
+
+On the Watch, open **录音设置 → 本次时长** (Recording settings → Duration). Choose 30, 45, 60, 90 or 120 minutes. Start the recording yourself after getting everyone's permission. The next recording returns to manual stop after this one starts.
+
+- The countdown measures captured microphone audio, including silence in both modes. It starts when capture begins. The app stops accepting new samples at the limit and finishes the current file. You can still stop early.
+- An interruption or battery protection can end a session sooner. This is not a wall-clock alarm. Starting a new session always needs confirmation.
+
+[Time left](Screenshots/WatchTimed.png) · [Last second](Screenshots/WatchEnding.png) · Layout previews rendered with sample data.
+
 ### Mark a passage during class
 
 Tap the orange bookmark on the Watch while audio is being saved. The Watch marks the most recent audio in that clip. A tap during silence in speech mode leaves the microphone mode and the saved audio unchanged. If no audio is being saved yet, wait until you see **正在保存人声**.
