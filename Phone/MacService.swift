@@ -72,8 +72,8 @@ extension JournalStore {
     /// Stop monitoring whenever the scene leaves the foreground. Health requests carry no notes.
     func monitorMac() async {
         let monitor = NWPathMonitor()
-        let (events, updates) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        monitor.pathUpdateHandler = { _ in updates.yield(()) }
+        let (events, updates) = AsyncStream<MacProbeSchedule.Trigger>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        monitor.pathUpdateHandler = { _ in updates.yield(.path) }
         monitor.start(queue: DispatchQueue(label: "DayEcho.path"))
         var timer: Task<Void, Never>?
         defer {
@@ -82,7 +82,8 @@ extension JournalStore {
             updates.finish()
         }
         var lastCheck: ContinuousClock.Instant?
-        for await _ in events {
+        var schedule = MacProbeSchedule()
+        for await trigger in events {
             guard !Task.isCancelled, connected, !demo else { break }
             timer?.cancel()
             // Keep the last event in a quick Wi-Fi handoff, even if the last check just ran.
@@ -93,10 +94,19 @@ extension JournalStore {
             guard !Task.isCancelled, connected, !demo else { break }
             lastCheck = .now
             await checkMacAndResume()
-            let delay = health == nil ? 20 : 120
+            guard !Task.isCancelled, connected, !demo else { break }
+            let offline = health == nil && !localNetworkDenied
+            let delay = schedule.next(after: trigger, online: health != nil, denied: localNetworkDenied)
             timer = Task {
-                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
-                updates.yield(())
+                // A request may be queued during backoff. Recheck the local queue
+                // every 20 seconds while offline, without probing the network.
+                var remaining = delay
+                repeat {
+                    let step = MacProbeSchedule.step(remaining: remaining, offline: offline)
+                    do { try await Task.sleep(for: .seconds(step)) } catch { return }
+                    remaining -= step
+                } while remaining > 0 && !waitingForMac && archive.queuedSummaries == nil
+                if !Task.isCancelled { updates.yield(.timer) }
             }
         }
     }

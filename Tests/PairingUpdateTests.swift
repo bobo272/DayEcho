@@ -9,6 +9,24 @@ final class PairingUpdateTests: XCTestCase {
     }
     private let live = ServiceHealth(mode: "live", summary: "codex", audioEnabled: false)
 
+    func testPathChangeAndSuccessResetIdleBackoff() {
+        var policy = MacProbeSchedule()
+        let delays = (0..<8).map { _ in policy.next(after: .timer, online: false, denied: false) }
+        XCTAssertEqual(delays, [4, 8, 16, 32, 64, 120, 120, 120])
+        XCTAssertEqual(policy.next(after: .path, online: false, denied: false), 4)
+        XCTAssertEqual(policy.next(after: .timer, online: true, denied: false), 120)
+        XCTAssertEqual(policy.next(after: .timer, online: false, denied: false), 4)
+    }
+
+    func testQueueCanInterruptAnIdleWaitButNotOverridePermission() {
+        var policy = MacProbeSchedule()
+        XCTAssertEqual(policy.next(after: .path, online: false, denied: true), 120)
+        XCTAssertEqual(MacProbeSchedule.step(remaining: 120, offline: false), 120)
+        XCTAssertEqual(MacProbeSchedule.step(remaining: 120, offline: true), 20)
+        XCTAssertEqual(MacProbeSchedule.step(remaining: 4, offline: true), 4)
+        XCTAssertEqual(policy.next(after: .timer, online: false, denied: false), 4)
+    }
+
     func testAcceptsOnlyAFullMatchOfCertificateTokenAndPort() {
         let old = example()
         for ip in ["192.168.23.5","10.0.4.2","172.31.8.9"] {
