@@ -1,7 +1,18 @@
 import SwiftUI
 
 enum Palette {
-    static let ink = Color(uiColor: .systemBlue)
+    // Keep the system hue in both appearances, including small type on grouped surfaces.
+    private static func legible(_ color: UIColor) -> Color {
+        Color(uiColor: UIColor { traits in
+            color.resolvedColor(with: traits.modifyingTraits { $0.accessibilityContrast = .high })
+        })
+    }
+    static let ink = legible(.systemBlue)
+    // White button titles need a deeper blue than text drawn on dark surfaces.
+    static let fill = Color(uiColor: UIColor.systemBlue.resolvedColor(with:
+        UITraitCollection(userInterfaceStyle: .light).modifyingTraits { $0.accessibilityContrast = .high }
+    ))
+    static let detail = legible(.secondaryLabel)
     static let paper = Color(uiColor: .systemGroupedBackground)
     static let surface = Color(uiColor: .secondarySystemGroupedBackground)
     static let title = Color(uiColor: UIColor { traits in
@@ -10,6 +21,10 @@ enum Palette {
 }
 
 extension View {
+    func primaryAction() -> some View {
+        buttonStyle(.glassProminent).tint(Palette.fill)
+    }
+
     func paperPanel(_ inset: CGFloat = 20) -> some View {
         frame(maxWidth: .infinity, alignment: .leading)
             .padding(inset)

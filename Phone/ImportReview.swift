@@ -94,7 +94,7 @@ struct ImportReview: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("导入", action: save)
-                        .buttonStyle(.glassProminent).tint(Palette.ink)
+                        .primaryAction()
                         .disabled(item == nil || copying != nil || book.demo)
                         .accessibilityIdentifier("importConfirm")
                 }

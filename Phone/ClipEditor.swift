@@ -92,7 +92,7 @@ struct ClipEditor: View {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("保存", systemImage: "checkmark", action: save)
                             .labelStyle(.iconOnly).accessibilityLabel("保存")
-                            .buttonStyle(.glassProminent).tint(Palette.ink)
+                            .primaryAction()
                             .disabled(!canSave)
                     }
                 }
@@ -178,8 +178,8 @@ struct ClipEditor: View {
                         .font(.title3.weight(.semibold)).frame(width: 28, height: 28)
                         .contentTransition(.symbolEffect(.replace))
                 }
-                .buttonStyle(.glassProminent).buttonBorderShape(.circle)
-                .controlSize(.large).tint(Palette.ink)
+                .primaryAction().buttonBorderShape(.circle)
+                .controlSize(.large)
                 .accessibilityLabel(playing ? "暂停" : "播放")
                 VStack(spacing: 2) {
                     Slider(value: $position, in: 0...max(row.duration, 0.01)) { dragging in

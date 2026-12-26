@@ -57,7 +57,7 @@ struct TimelinePage: View {
                     Button { book.tab = 1 } label: {
                         Label("整理这一天", systemImage: "book.pages")
                             .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
-                    }.buttonStyle(.glassProminent).controlSize(.large)
+                    }.primaryAction().controlSize(.large)
                 }
             }
             if !book.demo && !sessions.isEmpty {
@@ -100,7 +100,7 @@ struct TimelinePage: View {
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
             layout {
                 Button(book.draft == nil ? "写手记" : "继续写手记", systemImage: "square.and.pencil") { adding = true }
-                    .buttonStyle(.glassProminent)
+                    .primaryAction()
                 Button("导入录音", systemImage: "square.and.arrow.down") { files = true }
                     .buttonStyle(.glass).accessibilityHint("选择 M4A 文件")
             }.font(.subheadline.weight(.semibold)).controlSize(.large)
@@ -142,10 +142,10 @@ private struct ClipRow: View {
                     if clip.favorite == true {
                         Image(systemName: "star.fill").font(.caption).foregroundStyle(.orange).accessibilityLabel("已收藏")
                     }
-                    Text(clip.origin).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(clip.origin).font(.caption).foregroundStyle(Palette.detail).lineLimit(1)
                     Spacer(minLength: 0)
                     if clip.duration > 0 {
-                        Text(Clock.duration(clip.duration)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(Clock.duration(clip.duration)).font(.caption).foregroundStyle(Palette.detail).lineLimit(1)
                     }
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                 }

@@ -21,14 +21,14 @@ struct DigestPage: View {
             if let entry = book.entry {
                 if entry.outdated == true || Set(entry.ids) != Set(rows.map(\.id)) {
                     Label("有新内容或转写尚未完成，日志未覆盖全部记录。", systemImage: "info.circle")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(Palette.detail)
                 }
                 VStack(alignment: .leading, spacing: 18) {
                     Text(entry.digest.journal)
                         .font(.system(.body, design: .serif)).lineSpacing(7).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack {
-                        Text("请核对重要信息").foregroundStyle(.secondary).font(.footnote)
+                        Text("请核对重要信息").foregroundStyle(Palette.detail).font(.footnote)
                         Spacer()
                         ShareLink(item: "# \(day) · 拾声\n\n" + entry.markdown) {
                             Label("分享", systemImage: "square.and.arrow.up").font(.subheadline.weight(.medium))
@@ -59,8 +59,8 @@ struct DigestPage: View {
                                         .font(.title2).foregroundStyle(done ? Palette.ink : .secondary)
                                         .contentTransition(.symbolEffect(.replace))
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text(todo.title).strikethrough(done).foregroundStyle(done ? .secondary : .primary)
-                                        Text(todo.due ?? "未设截止时间").font(.footnote).foregroundStyle(.secondary)
+                                        Text(todo.title).strikethrough(done).foregroundStyle(done ? Palette.detail : .primary)
+                                        Text(todo.due ?? "未设截止时间").font(.footnote).foregroundStyle(Palette.detail)
                                     }
                                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                             }
@@ -81,7 +81,7 @@ struct DigestPage: View {
                                 RoundedRectangle(cornerRadius: 2).fill(.tint).frame(width: 3)
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(plan.title).font(.headline)
-                                    Text("\(plan.start) · \(plan.minutes) 分钟").font(.footnote).foregroundStyle(.secondary)
+                                    Text("\(plan.start) · \(plan.minutes) 分钟").font(.footnote).foregroundStyle(Palette.detail)
                                 }
                                 Spacer(minLength: 1)
                                 if entry.scheduled.contains(i) {
@@ -96,7 +96,7 @@ struct DigestPage: View {
                         }
                     }
                     Text("请在系统日历中确认时间。拾声不会读取已有日程。")
-                        .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6)
+                        .font(.footnote).foregroundStyle(Palette.detail).padding(.horizontal, 6)
                 }
             }
             if !book.demo { actions(day: day, rows: rows, ready: ready) }
@@ -118,35 +118,39 @@ struct DigestPage: View {
     }
 
     @ViewBuilder private func actions(day: String, rows: [Clip], ready: [Clip]) -> some View {
+        if rows.contains(where: { $0.restored != nil }) {
+            Label("这一天有从备份恢复的文字。每晚自动汇总会跳过这一天，主动整理时会包含这些文字。", systemImage: "lock.doc")
+                .font(.footnote).foregroundStyle(Palette.detail)
+        }
         if ready.isEmpty {
             ContentUnavailableView {
                 Label("还没有可整理的文字", systemImage: "book.pages")
             } description: {
                 Text("先写一条手记，或等录音转写完成。")
             } actions: {
-                Button("查看时间线") { book.tab = 0 }.buttonStyle(.glassProminent)
+                Button("查看时间线") { book.tab = 0 }.primaryAction()
             }
         } else if !book.cloudText {
             VStack(alignment: .leading, spacing: 14) {
                 Label("整理这一天", systemImage: "book.pages").font(.headline)
                 Text(book.connected ? "在设置中允许整理文字，即可生成日志、待办和日程草案。" : "配对 Mac 后，可以用已转写的文字生成日志、待办和日程草案。")
-                    .font(.subheadline).foregroundStyle(.secondary).lineSpacing(3)
+                    .font(.subheadline).foregroundStyle(Palette.detail).lineSpacing(3)
                 Button { book.tab = 2 } label: {
                     Text("前往设置").frame(maxWidth: .infinity)
-                }.buttonStyle(.glassProminent).controlSize(.large)
+                }.primaryAction().controlSize(.large)
             }.paperPanel()
         } else {
             if ready.count < rows.count {
                 Text("还有 \(rows.count-ready.count) 条未转写，本次只整理已有文字。")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(Palette.detail)
             }
             if let pending = book.archive.queuedSummaries?[day] {
                 VStack(alignment: .leading, spacing: 12) {
                     Label("等待连接 Mac", systemImage: "clock.arrow.circlepath").font(.headline)
                     Text("\(pending.count) 条文字 · \(Clock.format(pending.expires, "M月d日 HH:mm")) 前有效。保持拾声打开，连上后自动整理一次。")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(Palette.detail)
                     if book.autoJournal {
-                        Text("取消本次请求不影响每晚自动汇总。").font(.footnote).foregroundStyle(.secondary)
+                        Text("取消本次请求不影响每晚自动汇总。").font(.footnote).foregroundStyle(Palette.detail)
                     }
                     Button("取消等待") { book.cancelSummary(day, id: pending.id) }.buttonStyle(.glass)
                 }.paperPanel()
@@ -157,12 +161,12 @@ struct DigestPage: View {
                     Label(book.checkingMac ? "正在连接 Mac" : "Mac 暂时离线", systemImage: "laptopcomputer")
                         .font(.headline)
                     Text("可先导出原文，或约定在 Mac 连上后用 Codex 整理。")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(Palette.detail)
                     Button {
                         deferredRequest = DigestRequest(day: day, clips: rows)
                     } label: {
                         Label("连接后整理", systemImage: "clock").frame(maxWidth: .infinity)
-                    }.buttonStyle(.glassProminent).controlSize(.large)
+                    }.primaryAction().controlSize(.large)
                     Button("现在重试") { Task { await book.makeDigest(day) } }
                         .frame(maxWidth: .infinity).disabled(book.checkingMac)
                 }.paperPanel()
@@ -170,7 +174,7 @@ struct DigestPage: View {
                 Button { Task { await book.makeDigest(day) } } label: {
                     Label(book.entry == nil ? "生成日记和计划" : "重新整理当天记录", systemImage: "book.pages")
                         .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
-                }.buttonStyle(.glassProminent).controlSize(.large)
+                }.primaryAction().controlSize(.large)
             }
         }
         if !ready.isEmpty {
@@ -196,7 +200,7 @@ struct DigestPage: View {
                 ForEach(rows.filter { ids.contains($0.id) }) { clip in
                     Button { detail = clip } label: {
                         Label("原文 \(Clock.time(clip.start))", systemImage: "text.quote")
-                            .font(.footnote.weight(.medium)).padding(.vertical, 8).contentShape(.rect)
+                            .font(.footnote.weight(.medium)).frame(minHeight: 44).contentShape(.rect)
                     }
                 }
             }
