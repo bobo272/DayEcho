@@ -76,14 +76,21 @@ struct TimelinePage: View {
                 }.paperPanel()
             }
             if let draft = book.draft, !book.demo, !rows.isEmpty {
+                let stamp = Clock.format(draft.date, "M月d日 HH:mm")
                 Button { adding = true } label: {
-                    HStack {
+                    let layout = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                        : AnyLayout(HStackLayout(spacing: 8))
+                    layout {
                         Label("继续写手记", systemImage: "square.and.pencil")
-                        Spacer()
-                        Text(Clock.format(draft.date, "M月d日 HH:mm")).font(.footnote).foregroundStyle(.secondary)
+                        if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                        Text(stamp).font(.footnote).foregroundStyle(Palette.detail)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 8)
-                }.buttonStyle(.glass).controlSize(.large)
+                }
+                .buttonStyle(.glass).controlSize(.large)
+                .accessibilityLabel("继续写手记").accessibilityValue(stamp)
             }
             if rows.isEmpty {
                 welcome
