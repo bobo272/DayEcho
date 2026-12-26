@@ -315,6 +315,14 @@ On your iPhone, [Mac service settings](Screenshots/Budget.png) show how many sum
 - The default limit is 24 model calls per day. Failed calls count. At the [daily limit](Screenshots/BudgetLimit.png), you can still try to retrieve a cached result, narrow the selection or export the selected text. Requests are limited to 5,000 records and 3 MB of encoded JSON.
 - With automatic summaries enabled, the phone makes at most one automatic submission per source date each day. A queued submission on that day also prevents a duplicate automatic submission. A failed connection check does not count. Manual retries remain available.
 
+### Fewer model calls for short clips
+
+The Mac replaces each clip identifier with a short label for that model request and maps citations back before returning the journal. A day with many short recordings can now fit into fewer batches. This does not redact the transcript. Always check the selected text before sharing it.
+
+- Previously completed batches can still be read from the local cache until they expire. A complete older journal can be reused even when the new batch boundaries differ.
+- If a task has an invalid deadline, it stays undated. Unknown citations are rejected. The Mac does not automatically retry a failed provider request or switch to a paid API.
+- Update the Mac service to get this change. For Plan A, run **PlanA.command** again from the updated source. No new iPhone or Watch permissions are needed.
+
 ### Summarize when the Mac is back
 
 If your paired Mac is offline and you have enabled Codex summaries, choose **连接后整理** in **日志**. Review the date and number of text entries, then confirm. DayEcho can send that text once within 24 hours when the app is open and the Mac is reachable. The request contains no audio. You can cancel it from the journal or **设置 → 等待 Mac 整理**. A change to the text or the sharing permission invalidates the request. If the request was sent and the response was lost, check the journal before retrying manually. Daily summaries have a separate setting.
