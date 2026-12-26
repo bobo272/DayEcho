@@ -120,6 +120,16 @@ In **日志** (Journal), tap the checklist in the top bar. **待办与日程** c
 
 In **查找记录** (Search), choose **全部** (All) to include journal entries and tasks. Open **日志与纪要** to find a phrase from a class summary or a proposed plan. **待办事项** shows unfinished tasks in order of due date, followed by undated and completed items. Tap the circle to change a task's status or the title to open its source journal.
 
+### Save a recording to Files
+
+Open a recording on the timeline and tap **导出录音**. Select a destination in Files and tap **保存**. Choose **On My iPhone** for a local copy. A cloud folder may sync the copy to another service.
+
+- The copy contains the M4A audio and any metadata already embedded in the file. DayEcho does not add your transcript, journal, bookmarks or playback position to it. The suggested filename uses the recording date and time.
+- Verify the copy before deleting the original. To use it again in DayEcho, import it as a new recording. The text backup does not contain this audio.
+- While editing text, a late transcription is shown separately for review. Adding spaces or blank lines only at the beginning or end keeps the current journal and queued summary unchanged.
+
+[Recording details](Screenshots/RecordingExport.png) · [Reimport a copy](Screenshots/RecordingReimport.png) · Sample data.
+
 ### Review audio storage
 
 Open **设置 → 数据与隐私 → 录音空间**. The total covers recordings currently attached to this iPhone's timeline. Files are listed largest first. The default date range shows recordings older than 30 calendar days, with nothing preselected.
