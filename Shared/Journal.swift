@@ -176,9 +176,22 @@ struct JournalEntry: Codable {
     }
 
     mutating func restoreProgress(from old: JournalEntry) {
-        for i in digest.tasks.indices where old.digest.tasks.indices.contains(where: {
-            old.completed.contains($0) && old.digest.tasks[$0] == digest.tasks[i]
-        }) {
+        // Source order can change after summarization. Match each occurrence at most once.
+        struct Key: Hashable {
+            let title: String
+            let due: String?
+            let sources: Set<String>
+            init(_ task: Digest.Todo) {
+                title = task.title
+                due = task.due
+                sources = Set(task.sourceIDs)
+            }
+        }
+        var prior = [Key: [Bool]]()
+        for (i, task) in old.digest.tasks.enumerated().reversed() {
+            prior[Key(task), default: []].append(old.completed.contains(i))
+        }
+        for (i, task) in digest.tasks.enumerated() where prior[Key(task)]?.popLast() == true {
             completed.insert(i)
         }
         for i in digest.plan.indices where old.digest.plan.indices.contains(where: {
