@@ -4,6 +4,13 @@
 <dict>
     <key>CFBundleDisplayName</key>
     <string>拾声</string>
+    <key>NSCameraUsageDescription</key>
+    <string>仅在你选择扫码配对时读取自己 Mac 上的拾声二维码，不保存照片。</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
     <key>NSBonjourServices</key>
     <array>
         <string>_dayecho._tcp</string>

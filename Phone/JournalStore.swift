@@ -6,6 +6,12 @@ import BackgroundTasks
 final class JournalStore: ObservableObject {
     @Published var archive = Archive()
     @Published var day = Date.now
+    private var lastToday = Clock.day(.now)
+    func checkDay(_ now: Date = .now) {
+        let current = Clock.day(now)
+        if key == lastToday && current != lastToday { day = now }
+        lastToday = current
+    }
     @Published var message: String?
     @Published var watch = "等待配对"
     @Published var activeID: String?
@@ -29,6 +35,8 @@ final class JournalStore: ObservableObject {
         didSet {
             UserDefaults.standard.set(uploading, forKey: "audio")
             if !uploading && ready {
+                waitingForMac = false
+                lastFailure = nil
                 // A user can withdraw approval between any two queued uploads.
                 var value = archive
                 for index in value.clips.indices where !value.clips[index].ready {
@@ -39,13 +47,19 @@ final class JournalStore: ObservableObject {
             }
         }
     }
+    private var textRevision = UUID()
+    private var eveningRevision = UUID()
     @Published var autoJournal: Bool = UserDefaults.standard.bool(forKey: "evening") {
-        didSet { UserDefaults.standard.set(autoJournal, forKey: "evening"); schedule() }
+        didSet {
+            if !autoJournal { eveningRevision = UUID() }
+            UserDefaults.standard.set(autoJournal, forKey: "evening")
+            schedule()
+        }
     }
     @Published var cloudText: Bool = UserDefaults.standard.bool(forKey: "text") {
         didSet {
             UserDefaults.standard.set(cloudText, forKey: "text")
-            if !cloudText { autoJournal = false }
+            if !cloudText { textRevision = UUID(); autoJournal = false }
         }
     }
     private var ready = false
@@ -96,8 +110,12 @@ final class JournalStore: ObservableObject {
             do {
                 var clip = try JSONDecoder().decode(Clip.self, from: Data(contentsOf: index))
                 guard UUID(uuidString: clip.id) != nil else { continue }
-                if !archive.knows(clip.id) {
-                    _ = try AVAudioFile(forReading: part)
+                if let previous = archive.clips.first(where: { $0.id == clip.id }), previous.hasAudio,
+                   !Files.fm.fileExists(atPath: Files.audio(clip.id).path) {
+                    guard try AVAudioFile(forReading: part).length > 0 else { continue }
+                    try Files.safeCopy(part, to: Files.audio(clip.id))
+                } else if !archive.knows(clip.id) {
+                    guard try AVAudioFile(forReading: part).length > 0 else { continue }
                     try Files.safeCopy(part, to: Files.audio(clip.id))
                     var next = archive
                     clip.cloudAllowed = uploading
@@ -152,6 +170,13 @@ final class JournalStore: ObservableObject {
         try commit(next)
     }
 
+    func toggleFavorite(_ id: String) {
+        guard !demo, let index = archive.clips.firstIndex(where: { $0.id == id }) else { return }
+        var next = archive
+        next.clips[index].favorite = next.clips[index].favorite != true
+        do { try commit(next) } catch { message = "收藏未能保存，请检查存储空间。" }
+    }
+
     func delete(_ clip: Clip, audioOnly: Bool) {
         guard !demo, activeID != clip.id else { return }
         var next = archive
@@ -181,6 +206,7 @@ final class JournalStore: ObservableObject {
     private var lastFailure: Date?
     func reconnect() {
         lastFailure = nil
+        waitingForMac = false
         enqueue()
     }
     func enqueue() {
@@ -192,9 +218,8 @@ final class JournalStore: ObservableObject {
                 self.processing = nil
             }
             if !uploading || (lastFailure?.timeIntervalSinceNow ?? -90) <= -60 { waitingForMac = false }
-            while !demo, !Task.isCancelled, let clip = archive.clips.first(where: {
-                $0.hasAudio && !$0.ready && $0.problem == nil && !(self.waitingForMac && $0.canUpload(enabled: self.uploading))
-            }) {
+            while !demo, !Task.isCancelled,
+                  let clip = archive.nextTranscription(uploading: uploading, waitingForMac: waitingForMac) {
                 activeID = clip.id
                 let file = Files.audio(clip.id)
                 var result = clip
@@ -207,7 +232,8 @@ final class JournalStore: ObservableObject {
                         do { (endpoint, mode) = try await verifiedMac() }
                         catch let issue as URLError where [.notConnectedToInternet,.timedOut,.cannotConnectToHost,
                             .cannotFindHost,.networkConnectionLost,.dnsLookupFailed].contains(issue.code) {
-                            guard !Task.isCancelled, uploading else { break }
+                            guard !Task.isCancelled else { break }
+                            guard uploading else { continue }
                             lastFailure = .now
                             waitingForMac = true
                             var deferred = archive
@@ -215,10 +241,14 @@ final class JournalStore: ObservableObject {
                                 deferred.clips[i].pendingNetwork = true
                             }
                             try commit(deferred)
-                            break
+                            // A queued on-device clip does not need a connection to the Mac.
+                            continue
                         }
                         try Task.checkCancellation()
-                        guard mode.mode == "live", mode.audioEnabled != false, uploading, !demo, self.service?.token == service.token else {
+                        guard uploading, archive.clips.contains(where: {
+                            $0.id == clip.id && $0.canUpload(enabled: true)
+                        }) else { continue }
+                        guard mode.mode == "live", mode.audioEnabled == true, !demo, self.service?.token == service.token else {
                             throw Notice("未开启正式转写服务，录音留在手机。")
                         }
                         result.text = try await Gateway(pairing: endpoint).transcribe(Data(contentsOf: file), id: clip.id)
@@ -230,15 +260,20 @@ final class JournalStore: ObservableObject {
                     result.problem = error.localizedDescription
                 }
                 var next = archive
-                guard let i = next.clips.firstIndex(where: { $0.id == clip.id }) else { continue }
-                next.clips[i] = result
+                guard next.applyTranscript(result, original: clip) else { continue }
                 do { try commit(next) } catch { message = "未能保存转写，请检查存储空间。"; break }
             }
         }
     }
 
-    func makeDigest(_ forDay: String) async {
-        guard !demo, cloudText, let service, writingDay == nil else { return }
+    func makeDigest(_ forDay: String, automatic: Bool = false) async {
+        guard !demo, cloudText, connected, writingDay == nil, !automatic || autoJournal else { return }
+        let route = routeRevision, consent = textRevision, evening = eveningRevision
+        func authorized() -> Bool {
+            !Task.isCancelled && !demo && cloudText && connected &&
+            route == routeRevision && consent == textRevision &&
+            (!automatic || (autoJournal && evening == eveningRevision))
+        }
         let input = DigestRequest(day: forDay, clips: archive.clips)
         guard !input.clips.isEmpty else { return }
         writingDay = forDay
@@ -247,31 +282,25 @@ final class JournalStore: ObservableObject {
             let (endpoint, status) = try await verifiedMac()
             let client = Gateway(pairing: endpoint)
             try Task.checkCancellation()
-            guard !demo, status.mode == "live", cloudText, self.service?.token == service.token else {
+            guard authorized() else { return }
+            guard status.mode == "live" else {
                 throw Notice("演示服务不接收个人资料，请开启正式模式。")
             }
             guard status.summary == approvedSummary else {
                 throw Notice("Mac 汇总方式已改变，请在设置中重新确认。")
             }
-            let value = try await client.digest(input)
-            guard !Task.isCancelled, cloudText,
-                  input.clips.allSatisfy({ line in archive.clips.contains { $0.id == line.id && $0.text == line.text } })
-            else { return }
+            guard input.matches(archive.clips) else { throw Notice("记录已修改，本次没有发送文字。请重新整理。") }
+            let value = try await client.digest(input, using: approvedSummary)
+            guard authorized() else { return }
+            guard input.matches(archive.clips) else { throw Notice("整理期间记录有变动，请重新整理。") }
             var next = archive
             let old = next.entries[forDay]
             var entry = JournalEntry(digest: value, ids: input.clips.map(\.id))
-            if let old {
-                for i in value.tasks.indices where old.completed.contains(where: { old.digest.tasks[$0] == value.tasks[i] }) {
-                    entry.completed.insert(i)
-                }
-                for i in value.plan.indices where old.scheduled.contains(where: { old.digest.plan[$0] == value.plan[i] }) {
-                    entry.scheduled.insert(i)
-                }
-            }
+            if let old { entry.restoreProgress(from: old) }
             next.entries[forDay] = entry
             try commit(next)
         } catch {
-            if !Task.isCancelled && !demo { message = "汇总未完成，已保留原文。\n\(error.localizedDescription)" }
+            if authorized() { message = "汇总未完成，已保留原文。\n\(error.localizedDescription)" }
         }
     }
     func toggle(_ index: Int, plan: Bool, at date: String) {
@@ -323,7 +352,7 @@ final class JournalStore: ObservableObject {
         let todo = archive.pendingDigests(now: .now).suffix(3)
         for date in todo {
             guard !demo && !Task.isCancelled && autoJournal && !waitingForMac else { break }
-            await makeDigest(date)
+            await makeDigest(date, automatic: true)
         }
     }
 }

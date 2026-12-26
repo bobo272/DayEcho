@@ -28,8 +28,12 @@ struct DayEchoApp: App {
                     guard phase == .active, store.connected, !store.demo else { return }
                     await store.monitorMac()
                 }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+                    store.checkDay()
+                }
                 .onChange(of: phase, initial: true) { _, status in
                     if status == .active {
+                        store.checkDay()
                         store.ingest()
                         Task { await store.catchUp() }
                     } else if status == .background { store.schedule() }
@@ -188,33 +192,52 @@ private struct RecordSearch: View {
     @EnvironmentObject var book: JournalStore
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
+    @State private var filter = RecordFilter.all
+    @State private var detail: Clip?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let rows = book.archive.clips.filter {
-            search.isEmpty || $0.text.localizedCaseInsensitiveContains(search) || $0.day.contains(search)
-        }.sorted { $0.start > $1.start }
+        let rows = book.archive.search(search, filter: filter)
         NavigationStack {
-            List(rows) { row in
-                Button {
-                    book.day = row.start
-                    book.tab = 0
-                    dismiss()
-                } label: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(Clock.format(row.start, "yyyy年M月d日  HH:mm")).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                        Text(row.ready ? row.text : row.origin).lineLimit(2)
-                    }.padding(.vertical, 5).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
-                }.buttonStyle(.plain)
-            }
-            .overlay {
-                if rows.isEmpty {
-                    if search.isEmpty { ContentUnavailableView("还没有记录", systemImage: "waveform") }
-                    else { ContentUnavailableView.search(text: search) }
+            VStack(spacing: 0) {
+                Picker("记录类型", selection: $filter) {
+                    ForEach(RecordFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented)
+                    .padding(.horizontal).padding(.vertical, 10)
+                List(rows) { row in
+                    Button { detail = row } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(Clock.format(row.start, "yyyy年M月d日  HH:mm"))
+                                if row.favorite == true {
+                                    Image(systemName: "star.fill").foregroundStyle(.orange).accessibilityLabel("已收藏")
+                                }
+                            }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            Text(row.ready ? row.text : (row.problem ?? row.origin)).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                        }.padding(.vertical, 5).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                    }.buttonStyle(.plain)
+                    .swipeActions(edge: .leading) {
+                        Button(row.favorite == true ? "取消收藏" : "收藏",
+                               systemImage: row.favorite == true ? "star.slash" : "star.fill") {
+                            book.toggleFavorite(row.id)
+                        }.tint(.orange)
+                    }
+                }
+                .overlay {
+                    if rows.isEmpty {
+                        if !search.isEmpty { ContentUnavailableView.search(text: search) }
+                        else if filter == .favorites {
+                            ContentUnavailableView("还没有收藏", systemImage: "star", description: Text("在记录详情中轻点星标，便于以后回看。"))
+                        } else if filter == .pending {
+                            ContentUnavailableView("没有待转写的录音", systemImage: "checkmark.circle")
+                        } else { ContentUnavailableView("还没有记录", systemImage: "waveform") }
+                    }
                 }
             }
-            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索原文或日期")
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "原文、日期、时间或来源")
             .navigationTitle("查找记录")
             .toolbar { Button("完成", systemImage: "xmark") { dismiss() } }
+            .sheet(item: $detail) { row in ClipEditor(clip: row) }
         }
     }
 }

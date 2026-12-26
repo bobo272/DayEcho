@@ -8,6 +8,7 @@ struct Preferences: View {
     @State private var pairing = false
     @State private var issue: (operation: Operation, message: String)?
     @State private var request: Permission?
+    @State private var proposedSummary: String?
     enum Permission: String, Identifiable {
         case audio = "允许上传录音？", text = "允许发送文字？", evening = "开启每晚自动汇总？", forget = "解除配对？"
         var id: String { rawValue }
@@ -84,18 +85,22 @@ struct Preferences: View {
                 ? .destructive(Text("解除配对")) { book.forget(); resetFeedback() }
                 : .default(Text("确认")) {
                     switch item {
-                    case .audio: book.uploading = true
+                    case .audio:
+                        if book.health?.mode == "live", book.health?.audioEnabled == true {
+                            book.uploading = true
+                        } else { book.message = "转写服务已改变，请检查 Mac 连接后重新确认。" }
                     case .text:
-                        if let route = book.health?.summary, ["codex", "api"].contains(route) {
+                        if let route = proposedSummary, route == book.health?.summary, book.health?.mode == "live",
+                           ["codex", "api"].contains(route) {
                             book.approvedSummary = route
                             book.cloudText = true
-                        }
-                    case .evening: book.autoJournal = true
+                        } else { book.message = "汇总方式已改变，请检查 Mac 连接后重新确认。" }
+                    case .evening: if book.cloudText { book.autoJournal = true }
                     case .forget: break
                     }
                 }
             let info = item == .text
-                ? (book.health?.summary == "codex"
+                ? (proposedSummary == "codex"
                    ? "生成日志时，只将手记和转写文字经 Mac 发给 OpenAI，使用 Codex 订阅额度。额度不足时停止，不会自动改用付费 API。"
                    : "生成日志时，手记和转写文字会经 Mac 发给 OpenAI，使用单独计费的 API 额度。")
                 : item.info
@@ -216,7 +221,10 @@ struct Preferences: View {
     }
     private func gate(_ kind: Permission, _ value: Binding<Bool>) -> Binding<Bool> {
         Binding(get: { value.wrappedValue }, set: { yes in
-            if yes { request = kind } else { value.wrappedValue = false }
+            if yes {
+                if kind == .text { proposedSummary = book.health?.summary }
+                request = kind
+            } else { value.wrappedValue = false }
         })
     }
     private func resetFeedback() {
@@ -239,9 +247,12 @@ private struct PairPanel: View {
     @Environment(\.dismiss) var dismiss
     @State private var raw = ""
     @State private var nearby = "正在查找附近的 Mac…"
+    @State private var scanning = false
+    @State private var discoveryID = 0
+    @Environment(\.openURL) private var openURL
     @State private var issue = ""
     @State private var working = false
-    private var value: Pairing? { try? JSONDecoder().decode(Pairing.self, from: Data(raw.utf8)) }
+    private var value: Pairing? { Pairing.scanned(raw) }
     var body: some View {
         NavigationStack {
             Form {
@@ -252,7 +263,11 @@ private struct PairPanel: View {
                             .foregroundStyle(Palette.ink)
                             .accessibilityHidden(true)
                         Text(nearby).font(.headline)
-                        Text("在 Mac 打开 PlanA.command，再用 Pair.command 复制配对信息。首次连接需验证身份，以后换网可自动重连。")
+                        Button("重新查找", systemImage: "arrow.clockwise") {
+                            nearby = "正在查找附近的 Mac…"
+                            discoveryID += 1
+                        }.font(.footnote).buttonStyle(.borderless)
+                        Text("在 Mac 打开 PlanA.command，再打开 ShowPairing.command。请核对配对码旁的指纹。")
                             .font(.subheadline).foregroundStyle(.secondary)
                             .lineSpacing(3).multilineTextAlignment(.center)
                     }
@@ -260,6 +275,8 @@ private struct PairPanel: View {
                     .listRowBackground(Color.clear)
                 }
                 Section {
+                    Button("扫描 Mac 配对码", systemImage: "qrcode.viewfinder") { scanning = true }
+                        .disabled(working)
                     Label {
                         SecureField("粘贴配对信息", text: $raw)
                             .autocorrectionDisabled().textInputAutocapitalization(.never)
@@ -276,9 +293,16 @@ private struct PairPanel: View {
                     }
                     if !issue.isEmpty {
                         Label(issue, systemImage: "exclamationmark.circle").foregroundStyle(.red).font(.footnote)
+                        Button("检查系统权限", systemImage: "gear") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                        }
+                    }
+                    if !raw.isEmpty && value?.valid != true {
+                        Text("配对信息不完整。请扫描二维码，或在 Mac 重新打开 Pair.command 后粘贴。")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                 } footer: {
-                    Text("只粘贴自己 Mac 生成的配对信息，切勿粘贴 OpenAI API 密钥。核对服务地址和证书指纹，配对后请清空剪贴板。")
+                    Text("也可在 Mac 打开 Pair.command 后粘贴。配对信息包含访问口令，请勿分享。请勿填写 API 密钥。")
                 }
                 Button(action: verify) {
                     HStack {
@@ -287,7 +311,7 @@ private struct PairPanel: View {
                     }.frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.glassProminent).controlSize(.large).tint(Palette.ink)
-                .disabled(working || raw.isEmpty || book.demo)
+                .disabled(working || value?.valid != true || book.demo)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
             }
@@ -301,7 +325,15 @@ private struct PairPanel: View {
                 }
             }
         }.interactiveDismissDisabled(working)
-        .task {
+        .fullScreenCover(isPresented: $scanning) {
+            PairScanner { pair in
+                if let data = try? JSONEncoder().encode(pair) {
+                    raw = String(decoding: data, as: UTF8.self)
+                    issue = ""
+                }
+            }
+        }
+        .task(id: discoveryID) {
             do {
                 let names = try await Gateway.discover()
                 nearby = names.isEmpty ? "未发现广播，仍可粘贴配对信息" : "发现 \(names.count) 台 Mac"
@@ -314,7 +346,7 @@ private struct PairPanel: View {
         Task {
             defer { working = false }
             do { try await book.pair(value); raw = ""; dismiss() }
-            catch { issue = error.localizedDescription }
+            catch { issue = Gateway.diagnostic(error) }
         }
     }
 }

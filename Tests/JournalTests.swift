@@ -78,4 +78,141 @@ final class JournalTests: XCTestCase {
         }
         XCTAssertFalse(Pairing(url:"https://host",token:secret,pin:"xyz").valid)
     }
+    func testPairingCodeAndManualPasteUseSameLocalFormat() throws {
+        let token = "synthetic-test-" + UUID().uuidString
+        let pin = String(repeating: "abcd0123", count: 8)
+        func input(_ host: String, extra: Bool = false, fingerprint: String? = nil) throws -> String {
+            var data = ["url": "https://\(host):8787", "token": token, "pin": fingerprint ?? pin]
+            if extra { data["other"] = "invalid" }
+            return String(decoding: try JSONEncoder().encode(data), as: UTF8.self)
+        }
+        for address in ["10.2.1.4","172.16.0.3","172.31.0.4","192.168.1.8"] {
+            XCTAssertEqual(Pairing.scanned(try input(address))?.pin, pin)
+        }
+        for address in ["127.0.0.1","172.32.0.1","192.168.00.3","10.0.0.1/path","10.0.0.1@host","example.org"] {
+            XCTAssertNil(Pairing.scanned(try input(address)))
+        }
+        XCTAssertNil(Pairing.scanned(try input("10.0.0.1",extra:true)))
+        XCTAssertNil(Pairing.scanned(try input("10.0.0.1",fingerprint:"")))
+        XCTAssertNil(Pairing.scanned(String(repeating:" ",count:1024) + (try input("10.0.0.1"))))
+    }
+}
+
+extension JournalTests {
+    func testDigestRechecksTextDateAndMembership() {
+        let request = DigestRequest(day: a.day, clips: [a,b])
+        var changed = a
+        changed.favorite = true
+        XCTAssertTrue(request.matches([b,changed]))
+        changed.text = "已校对"
+        XCTAssertFalse(request.matches([changed,b]))
+        XCTAssertFalse(request.matches([b]))
+        changed = a
+        changed.start = a.start.addingTimeInterval(60)
+        XCTAssertFalse(request.matches([changed,b]))
+        changed.start = Clock.parse("2026-12-27 10:00")!
+        XCTAssertFalse(request.matches([changed,b]))
+        changed = b
+        changed.text = "补充内容"
+        XCTAssertFalse(request.matches([a,changed]))
+    }
+
+    func testOfflineUploadDoesNotBlockOnDeviceRecognition() {
+        var upload = b
+        upload.cloudAllowed = true
+        upload.pendingNetwork = true
+        var local = b
+        local.id = "local"
+        var archive = Archive(clips: [a,upload,local])
+        XCTAssertEqual(archive.nextTranscription(uploading: true, waitingForMac: true), local)
+        archive.clips[2].problem = "需要模型"
+        XCTAssertNil(archive.nextTranscription(uploading: true, waitingForMac: true))
+        XCTAssertEqual(archive.nextTranscription(uploading: true, waitingForMac: false), upload)
+        XCTAssertEqual(archive.nextTranscription(uploading: false, waitingForMac: true), upload)
+    }
+
+    func testProgressSurvivesReorderingAndInvalidIndices() {
+        let task = Digest.Todo(title: "复习", due: nil, sourceIDs: [a.id])
+        let event = Digest.Plan(title: "上课", start: "2026-12-27 08:30", minutes: 45)
+        let old = JournalEntry(digest: Digest(journal: "旧", notes: [], tasks: [task], plan: [event]),
+                               ids: [a.id], completed: [-1,0,2], scheduled: [0,99])
+        var updated = JournalEntry(digest: Digest(journal: "新", notes: [],
+            tasks: [.init(title: "预习", due: nil, sourceIDs: [a.id]),task],
+            plan: [event,.init(title: "散步", start: "2026-12-27 16:00", minutes: 30)]), ids: [a.id])
+        updated.restoreProgress(from: old)
+        XCTAssertEqual(updated.completed, [1])
+        XCTAssertEqual(updated.scheduled, [0])
+    }
+
+    func testArchiveBackwardCompatibilityAndSearch() throws {
+        var classNote = a
+        classNote.origin = "手记"
+        classNote.hasAudio = false
+        classNote.text = "今天学了 LRU 页面置换"
+        var archive = Archive(clips: [classNote,b])
+        let old = try JSONEncoder().encode(archive)
+        XCTAssertFalse(String(decoding: old, as: UTF8.self).contains("favorite"))
+        archive = try JSONDecoder().decode(Archive.self, from: old)
+        XCTAssertEqual(archive.search("12月26日 lru", filter: .notes), [classNote])
+        XCTAssertEqual(archive.search(" 12:10 ", filter: .pending), [b])
+        XCTAssertEqual(archive.search("watch", filter: .audio), [b])
+        XCTAssertTrue(archive.search("", filter: .favorites).isEmpty)
+        archive.clips[1].favorite = true
+        let saved = try JSONDecoder().decode(Archive.self, from: JSONEncoder().encode(archive))
+        XCTAssertEqual(saved.search("", filter: .favorites).map(\.id), ["b"])
+        XCTAssertEqual(saved.search("", filter: .all).map(\.id), ["b","a"])
+    }
+
+    func testRecognitionCannotUndoEditsDeletionOrPrivacyChanges() {
+        var initial = b
+        initial.cloudAllowed = true
+        var archive = Archive(clips: [initial])
+        var response = initial
+        response.text = "模型结果"
+        archive.clips[0].cloudAllowed = false
+        archive.clips[0].favorite = true
+        XCTAssertTrue(archive.applyTranscript(response, original: initial))
+        XCTAssertEqual(archive.clips[0].favorite, true)
+        XCTAssertEqual(archive.clips[0].cloudAllowed, false)
+        archive.clips[0].text = "自己校对"
+        XCTAssertFalse(archive.applyTranscript(response, original: initial))
+        XCTAssertEqual(archive.clips[0].text, "自己校对")
+        archive.remove(initial.id)
+        XCTAssertFalse(archive.applyTranscript(response, original: initial))
+        XCTAssertTrue(archive.clips.isEmpty)
+    }
+
+    func testExportPreservesCompletionCalendarAndYearBoundary() {
+        let plans: [Digest.Plan] = [
+            .init(title: "第一项",start: "2027-01-01 08:00", minutes: 30),
+            .init(title: "超时",start: "2027-01-01 08:30", minutes: 500),
+            .init(title: "错误日期",start: "2026-12-31 08:00", minutes: 60)]
+        var last = a
+        last.start = Clock.parse("2026-12-31 23:59")!
+        let req = DigestRequest(day: last.day, clips: [last])
+        let d = Digest(journal:"笔记",notes:[],tasks:[.init(title:"复习",due:nil,sourceIDs:["a"])],plan:plans)
+            .vetted(against:req)
+        XCTAssertEqual(d.plan, [plans[0]])
+        var entry = JournalEntry(digest:d, ids:["a"])
+        XCTAssertTrue(entry.markdown.contains("[ ] 复习"))
+        entry.completed.insert(0)
+        entry.scheduled.insert(0)
+        XCTAssertTrue(entry.markdown.contains("[x] 复习"))
+        XCTAssertTrue(entry.markdown.contains("已加入日历"))
+        var archive = Archive(clips:[last],entries:["2027-01-01":entry])
+        archive.remove("a")
+        XCTAssertTrue(archive.entries.isEmpty)
+    }
+
+    func testLargeBacklogAndExactMidnight() {
+        let nextMidnight = Clock.parse("2026-12-27 00:00")!
+        let rows = (0..<4000).map { n in
+            Clip(id:String(n), start:nextMidnight.addingTimeInterval(-Double(n)*60), duration:1, origin:"手表", text:"演示")
+        }
+        let archive = Archive(clips:rows)
+        XCTAssertEqual(archive.clips(on:"2026-12-27").map(\.id),["0"])
+        XCTAssertEqual(archive.clips(on:"2026-12-26").count,1440)
+        XCTAssertEqual(archive.pendingDigests(now:nextMidnight),["2026-12-24","2026-12-25","2026-12-26"])
+        XCTAssertEqual(archive.pendingDigests(now:Clock.parse("2026-12-27 21:30")!).last, "2026-12-27")
+    }
 }

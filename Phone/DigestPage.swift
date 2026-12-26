@@ -29,7 +29,7 @@ struct DigestPage: View {
                     HStack {
                         Text("请核对重要信息").foregroundStyle(.secondary).font(.footnote)
                         Spacer()
-                        ShareLink(item: "# \(day) · 拾声\n\n" + entry.digest.markdown) {
+                        ShareLink(item: "# \(day) · 拾声\n\n" + entry.markdown) {
                             Label("分享", systemImage: "square.and.arrow.up").font(.subheadline.weight(.medium))
                         }.buttonStyle(.glass)
                     }
@@ -125,10 +125,6 @@ struct DigestPage: View {
                 Button { book.tab = 2 } label: {
                     Text("前往设置").frame(maxWidth: .infinity)
                 }.buttonStyle(.glassProminent).controlSize(.large)
-                ShareLink(item: ready.map { "\(Clock.time($0.start))  \($0.text)" }.joined(separator: "\n\n")) {
-                    Label("导出当天原文", systemImage: "square.and.arrow.up")
-                        .font(.subheadline).frame(maxWidth: .infinity).padding(.vertical, 6)
-                }
             }.paperPanel()
         } else {
             if ready.count < rows.count {
@@ -142,6 +138,14 @@ struct DigestPage: View {
                     Label(book.entry == nil ? "生成日记和计划" : "重新整理当天记录", systemImage: "book.pages")
                         .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
                 }.buttonStyle(.glassProminent).controlSize(.large)
+            }
+        }
+        if !ready.isEmpty {
+            ShareLink(item: "# \(day) · 拾声原文\n\n" + ready.map {
+                "\(Clock.time($0.start))  \($0.text)"
+            }.joined(separator: "\n\n")) {
+                Label("导出当天原文", systemImage: "square.and.arrow.up")
+                    .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44)
             }
         }
     }

@@ -11,12 +11,25 @@ enum Clock {
         guard let date = parser.date(from: string), parser.string(from: date) == string else { return nil }
         return date
     }
+    static func interval(_ day: String) -> DateInterval? {
+        guard let noon = parse(day + " 12:00") else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        return calendar.dateInterval(of: .day, for: noon)
+    }
+
     private static func formatter(_ style: String) -> DateFormatter {
+        // A day can contain hundreds of clips. Never share a mutable formatter between threads.
+        let zone = TimeZone.current
+        let key = "DayEcho.format." + style
+        let cache = Thread.current.threadDictionary
+        if let f = cache[key] as? DateFormatter, f.timeZone == zone { return f }
         let f = DateFormatter()
         f.calendar = Calendar(identifier: .gregorian)
         f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = .current
+        f.timeZone = zone
         f.dateFormat = style
+        cache[key] = f
         return f
     }
     static func duration(_ n: TimeInterval) -> String {
@@ -38,6 +51,7 @@ struct Clip: Codable, Identifiable, Equatable {
     // Opt-in is captured as the clip arrives. Later enabling uploads must not expose earlier queued files.
     var cloudAllowed: Bool?
     var pendingNetwork: Bool?
+    var favorite: Bool?
     func canUpload(enabled: Bool) -> Bool { hasAudio && !ready && enabled && cloudAllowed == true }
     var day: String { Clock.day(start) }
     var ready: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -45,12 +59,15 @@ struct Clip: Codable, Identifiable, Equatable {
 }
 
 struct DigestRequest: Codable {
-    struct Line: Codable { let id, time, text: String }
+    struct Line: Codable, Equatable { let id, time, text: String }
     let date: String
     let clips: [Line]
     init(day: String, clips: [Clip]) {
         date = day
-        self.clips = clips.filter { $0.ready && $0.day == day }.sorted { $0.start < $1.start }.map(\.input)
+        self.clips = clips.forDay(day).filter(\.ready).map(\.input)
+    }
+    func matches(_ current: [Clip]) -> Bool {
+        clips == DigestRequest(day: date, clips: current).clips
     }
 }
 struct Digest: Codable, Equatable {
@@ -74,15 +91,28 @@ struct Digest: Codable, Equatable {
             let due = $0.due.flatMap { Clock.parse($0) == nil ? nil : $0 }
             return valid.isEmpty ? nil : Todo(title: $0.title, due: due, sourceIDs: valid)
         }
-        result.plan = plan.filter { Clock.parse($0.start) != nil && (1...1440).contains($0.minutes) }
+        let tomorrow = Clock.interval(input.date).map { Clock.day($0.end) }
+        result.plan = plan.filter { item in
+            guard let start = Clock.parse(item.start), (1...480).contains(item.minutes),
+                  !item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+            return Clock.day(start) == tomorrow
+        }
         return result
     }
 
-    var markdown: String {
+    func markdown(completed: Set<Int>, scheduled: Set<Int>) -> String {
         var lines = [journal]
         if !notes.isEmpty { lines += ["## 纪要"] + notes.map { "### \($0.title)\n\($0.body)" } }
-        if !tasks.isEmpty { lines += ["## 待办"] + tasks.map { "- [ ] \($0.title)  \($0.due ?? "时间待确认")" } }
-        if !plan.isEmpty { lines += ["## 计划草案"] + plan.map { "- \($0.start) · \($0.minutes) 分钟  \($0.title)" } }
+        if !tasks.isEmpty {
+            lines += ["## 待办"] + tasks.enumerated().map { i, task in
+                "- [\(completed.contains(i) ? "x" : " ")] \(task.title)  \(task.due ?? "时间待确认")"
+            }
+        }
+        if !plan.isEmpty {
+            lines += ["## 计划草案"] + plan.enumerated().map { i, event in
+                "- \(event.start) · \(event.minutes) 分钟  \(event.title)" + (scheduled.contains(i) ? "（已加入日历）" : "")
+            }
+        }
         return lines.joined(separator: "\n\n")
     }
 }
@@ -94,6 +124,41 @@ struct JournalEntry: Codable {
     var scheduled = Set<Int>()
     var generated: Date = .now
     var outdated: Bool?
+    var markdown: String { digest.markdown(completed: completed, scheduled: scheduled) }
+
+    mutating func restoreProgress(from old: JournalEntry) {
+        for i in digest.tasks.indices where old.digest.tasks.indices.contains(where: {
+            old.completed.contains($0) && old.digest.tasks[$0] == digest.tasks[i]
+        }) {
+            completed.insert(i)
+        }
+        for i in digest.plan.indices where old.digest.plan.indices.contains(where: {
+            old.scheduled.contains($0) && old.digest.plan[$0] == digest.plan[i]
+        }) {
+            scheduled.insert(i)
+        }
+    }
+}
+
+private extension Array where Element == Clip {
+    func forDay(_ day: String) -> [Clip] {
+        guard let range = Clock.interval(day) else { return [] }
+        return filter { range.start <= $0.start && $0.start < range.end }
+            .sorted { $0.start < $1.start }
+    }
+}
+
+enum RecordFilter: String, CaseIterable {
+    case all = "全部", favorites = "收藏", audio = "录音", notes = "手记", pending = "待转写"
+    func contains(_ row: Clip) -> Bool {
+        switch self {
+        case .all: return true
+        case .favorites: return row.favorite == true
+        case .audio: return row.hasAudio
+        case .notes: return row.origin == "手记"
+        case .pending: return row.hasAudio && !row.ready
+        }
+    }
 }
 
 struct Archive: Codable {
@@ -109,26 +174,65 @@ struct Archive: Codable {
     // Keep deleted IDs, never their content, to prevent a delayed Watch retry restoring a recording.
     var deleted = Set<String>()
     func clips(on day: String) -> [Clip] {
-        clips.filter { $0.day == day }.sorted { $0.start < $1.start }
+        clips.forDay(day)
+    }
+    func nextTranscription(uploading: Bool, waitingForMac: Bool) -> Clip? {
+        clips.first { row in
+            row.hasAudio && !row.ready && row.problem == nil &&
+            !(waitingForMac && row.canUpload(enabled: uploading))
+        }
+    }
+    func search(_ query: String, filter: RecordFilter) -> [Clip] {
+        let words = query.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        return clips.filter { row in
+            filter.contains(row) && words.allSatisfy { word in
+                row.text.localizedStandardContains(word) || row.origin.localizedStandardContains(word)
+                || row.day.contains(word) || Clock.time(row.start).contains(word)
+                || Clock.format(row.start, "M月d日").contains(word)
+            }
+        }.sorted { $0.start > $1.start }
     }
     func knows(_ id: String) -> Bool { deleted.contains(id) || clips.contains { $0.id == id } }
     mutating func remove(_ id: String) {
         if let clip = clips.first(where: { $0.id == id }) {
             entries.removeValue(forKey: clip.day)
+            // Time zone changes can move a clip into a different calendar day.
+            for day in entries.keys.filter({ entries[$0]?.ids.contains(id) == true }) {
+                entries.removeValue(forKey: day)
+            }
             clips.removeAll { $0.id == id }
             deleted.insert(id)
         }
     }
+    /// A manual correction or deletion during recognition wins over a late response.
+    mutating func applyTranscript(_ result: Clip, original: Clip) -> Bool {
+        guard let index = clips.firstIndex(where: { $0.id == original.id }),
+              result.id == original.id, clips[index].text == original.text,
+              clips[index].hasAudio else { return false }
+        clips[index].text = result.text
+        clips[index].problem = result.problem
+        clips[index].pendingNetwork = result.pendingNetwork
+        return true
+    }
+
     func pendingDigests(now: Date) -> [String] {
         let today = Clock.day(now)
-        return Set(clips.filter(\.ready).map(\.day)).sorted().filter { day in
-            if day > today || (day == today && Clock.time(now) < "21:30") { return false }
-            let rows = clips(on: day)
-            guard !rows.contains(where: { !$0.ready && $0.problem == nil && $0.pendingNetwork != true }) else { return false }
-            let included = Set(rows.filter(\.ready).map(\.id))
-            return entries[day]?.outdated == true || Set(entries[day]?.ids ?? []) != included
+        let includeToday = Clock.time(now) >= "21:30"
+        var ready = [String:Set<String>]()
+        var blocked = Set<String>()
+        for clip in clips {
+            let day = clip.day
+            guard day < today || (includeToday && day == today) else { continue }
+            if clip.ready { ready[day, default: []].insert(clip.id) }
+            else if clip.problem == nil && clip.pendingNetwork != true { blocked.insert(day) }
         }
+        return ready.compactMap { day, ids in
+            guard !blocked.contains(day) else { return nil }
+            let needsUpdate = entries[day]?.outdated == true || Set(entries[day]?.ids ?? []) != ids
+            return needsUpdate ? day : nil
+        }.sorted()
     }
+
 }
 
 struct Pairing: Codable {
@@ -143,5 +247,28 @@ struct Pairing: Codable {
         #endif
         return components.scheme == "https" && (pin.isEmpty ||
             (pin.count == 64 && pin.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) || (65...70).contains($0) }))
+    }
+}
+
+extension Pairing {
+    // Accept only the private IPv4 endpoint and URL-safe token produced by the Mac launcher.
+    static func scanned(_ raw: String) -> Pairing? {
+        guard raw.utf8.count <= 1024,
+              let fields = try? JSONDecoder().decode([String: String].self, from: Data(raw.utf8)),
+              fields.count == 3, let url = fields["url"], let token = fields["token"],
+              let pin = fields["pin"] else { return nil }
+        let pair = Pairing(url: url, token: token, pin: pin)
+        guard pair.valid, pair.pin.utf8.count == 64,
+              (32...128).contains(pair.token.utf8.count), Set(pair.token.utf8).count >= 10,
+              pair.token.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0)
+                  || (97...122).contains($0) || $0 == 45 || $0 == 95 }),
+              let components = URLComponents(string: pair.url), let host = components.host,
+              let port = components.port, (1...65535).contains(port),
+              pair.url == "https://\(host):\(port)" else { return nil }
+        let bytes = host.split(separator: ".").compactMap { UInt8($0) }
+        guard bytes.count == 4, bytes.map(String.init).joined(separator: ".") == host,
+              bytes[0] == 10 || (bytes[0] == 172 && (16...31).contains(bytes[1]))
+              || (bytes[0] == 192 && bytes[1] == 168) else { return nil }
+        return pair
     }
 }

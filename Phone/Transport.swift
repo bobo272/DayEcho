@@ -144,6 +144,26 @@ struct Gateway {
         return Set(routes.map(\.name)).sorted()
     }
 
+    static func diagnostic(_ error: Error) -> String {
+        if let notice = error as? Notice { return notice.message }
+        guard let problem = error as? URLError else { return "服务没有返回有效的配对信息，请检查 Mac 服务版本。" }
+        let hint: String
+        switch problem.code {
+        case .cannotConnectToHost, .timedOut:
+            hint = "Mac 没有响应。请检查 Mac 是否唤醒、服务是否运行，或改用允许设备互访的 Wi-Fi。"
+        case .networkConnectionLost, .notConnectedToInternet, .cannotFindHost, .dnsLookupFailed:
+            hint = "未连到 Mac。请检查本地网络权限和 Wi-Fi，访客网络可能阻止设备互访。"
+        case .appTransportSecurityRequiresSecureConnection:
+            hint = "系统拒绝了连接，请使用拾声生成的 HTTPS 配对信息。"
+        case .serverCertificateUntrusted, .serverCertificateHasBadDate, .secureConnectionFailed,
+             .serverCertificateHasUnknownRoot, .cancelled, .userCancelledAuthentication:
+            hint = "无法核验 Mac 身份。请在自己的 Mac 上重新生成配对码并核对指纹。"
+        default:
+            hint = "无法连接 Mac。请核对网络和配对信息。"
+        }
+        return hint + "（" + String(problem.errorCode) + "）"
+    }
+
     /// Retry only the idempotent health check. A POST always goes to a single verified endpoint.
     func resolve() async throws -> (Pairing, Health) {
         guard pairing.valid, !pairing.pin.isEmpty, let url = URL(string: pairing.url),
@@ -156,6 +176,11 @@ struct Gateway {
             try Task.checkCancellation()
             let name = "DayEcho-" + pairing.pin.lowercased().prefix(16)
             let routes = try await MacDiscovery.browse(name: String(name), excluding: host)
+            // The first request can be denied while iOS is showing its permission prompt.
+            // Once Bonjour has been allowed, retry GET once even if the IP stayed the same.
+            if routes.isEmpty && [.notConnectedToInternet, .networkConnectionLost, .timedOut].contains(original.code) {
+                return (pairing, try await call("health", timeout: 5))
+            }
             var reason: Error = original
             for route in routes.prefix(2) {
                 try Task.checkCancellation()
@@ -181,14 +206,15 @@ struct Gateway {
         guard !result.isEmpty else { throw Notice("未识别到文字，可手动编辑或重新尝试。") }
         return result
     }
-    func digest(_ input: DigestRequest) async throws -> Digest {
-        let result: Digest = try await call("v1/digest", body: JSONEncoder().encode(input), timeout: 900)
+    func digest(_ input: DigestRequest, using summary: String) async throws -> Digest {
+        guard ["codex", "api", "mock"].contains(summary) else { throw Notice("不支持此汇总方式。") }
+        let result: Digest = try await call("v1/digest", body: JSONEncoder().encode(input), summary: summary, timeout: 900)
         guard !result.journal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Notice("没有生成正文。") }
         return result.vetted(against: input)
     }
 
     private func call<T:Decodable>(_ path: String, body: Data? = nil, id: String? = nil,
-                                    timeout: TimeInterval = 180) async throws -> T {
+                                    summary: String? = nil, timeout: TimeInterval = 180) async throws -> T {
         try Task.checkCancellation()
         guard pairing.valid, let url = URL(string: pairing.url) else { throw Notice("请先完成服务配对。") }
         let policy = SessionPolicy(url, pin: pairing.pin)
@@ -197,6 +223,9 @@ struct Gateway {
         configuration.urlCredentialStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.timeoutIntervalForResource = timeout
+        if let host = url.host, MacDiscovery.isPrivate(host) {
+            configuration.allowsCellularAccess = false
+        }
         let session = URLSession(configuration: configuration, delegate: policy, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         var request = URLRequest(url: url.appendingPathComponent(path), timeoutInterval: timeout)
@@ -205,6 +234,7 @@ struct Gateway {
             request.httpMethod = "POST"
             request.setValue(id == nil ? "application/json" : "audio/mp4", forHTTPHeaderField: "Content-Type")
             request.setValue(id, forHTTPHeaderField: "X-Clip-ID")
+            request.setValue(summary, forHTTPHeaderField: "X-DayEcho-Summary")
             request.httpBody = body
         }
         let (data, response) = try await session.data(for: request)

@@ -43,7 +43,7 @@ extension JournalStore {
         } catch {
             if revision == routeRevision && !demo {
                 health = nil
-                connectionIssue = (error as? Notice)?.message ?? "暂时连不上 Mac。请检查本地网络权限和 Wi-Fi，拾声会自动重试。"
+                connectionIssue = Gateway.diagnostic(error)
             }
             throw error
         }
@@ -52,16 +52,21 @@ extension JournalStore {
     /// Stop monitoring whenever the scene leaves the foreground. Health requests carry no notes.
     func monitorMac() async {
         let monitor = NWPathMonitor()
-        let events = AsyncStream<Void>(bufferingPolicy: .bufferingNewest(1)) { updates in
-            monitor.pathUpdateHandler = { _ in updates.yield(()) }
-            monitor.start(queue: DispatchQueue(label: "DayEcho.path"))
-            let timer = Task {
-                while !Task.isCancelled {
-                    do { try await Task.sleep(for: .seconds(30)) } catch { return }
-                    updates.yield(())
-                }
+        let (events, updates) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        monitor.pathUpdateHandler = { _ in updates.yield(()) }
+        monitor.start(queue: DispatchQueue(label: "DayEcho.path"))
+        let timer = Task {
+            while !Task.isCancelled {
+                // New paths arrive immediately. Poll slowly on an established connection.
+                do { try await Task.sleep(for: .seconds(health == nil ? 20 : 120)) }
+                catch { return }
+                updates.yield(())
             }
-            updates.onTermination = { _ in monitor.cancel(); timer.cancel() }
+        }
+        defer {
+            timer.cancel()
+            monitor.cancel()
+            updates.finish()
         }
         var lastCheck = Date.distantPast
         for await _ in events {

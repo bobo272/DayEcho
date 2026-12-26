@@ -11,6 +11,8 @@ struct ClipEditor: View {
     @State private var position = 0.0
     @State private var playing = false
     @State private var seeking = false
+    @AppStorage("playbackRate") private var speed = 1.0
+    private let rates = [0.75, 1.0, 1.25, 1.5, 2.0]
     @State private var deletion = false
     @State private var discard = false
     @State private var error = ""
@@ -60,6 +62,16 @@ struct ClipEditor: View {
                         }
                 }
                 if !book.demo {
+                    if let row = current {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button(row.favorite == true ? "取消收藏" : "收藏",
+                                   systemImage: row.favorite == true ? "star.fill" : "star") {
+                                book.toggleFavorite(row.id)
+                            }
+                            .tint(row.favorite == true ? .orange : .primary)
+                            .sensoryFeedback(.selection, trigger: row.favorite)
+                        }
+                    }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("保存", systemImage: "checkmark", action: save)
                             .labelStyle(.iconOnly).accessibilityLabel("保存")
@@ -74,7 +86,7 @@ struct ClipEditor: View {
         }
         .onAppear {
             text = current?.text ?? ""
-            date = book.day
+            date = Calendar.current.isDateInToday(book.day) ? .now : book.day
         }
         .task {
             guard clip == nil, !book.demo else { return }
@@ -103,8 +115,17 @@ struct ClipEditor: View {
 
     private func playback(_ row: Clip) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            PlaybackWaveform(url: Files.audio(row.id), progress: position / max(row.duration, 0.01))
-                .frame(height: 56).accessibilityHidden(true)
+            GeometryReader { frame in
+                PlaybackWaveform(url: Files.audio(row.id), progress: position / max(row.duration, 0.01))
+                    .frame(width: frame.size.width, height: frame.size.height)
+                    .contentShape(.rect)
+                    .onTapGesture { point in
+                        guard frame.size.width > 0 else { return }
+                        let fraction = min(1, max(0, point.x / frame.size.width))
+                        seek(by: row.duration * fraction - position, in: row)
+                    }
+            }
+            .frame(height: 56).accessibilityHidden(true)
             HStack(spacing: 16) {
                 Button { play(row) } label: {
                     Image(systemName: playing ? "pause.fill" : "play.fill")
@@ -129,6 +150,25 @@ struct ClipEditor: View {
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
             }
+            HStack(spacing: 14) {
+                Button("后退 10 秒", systemImage: "gobackward.10") { seek(by: -10, in: row) }
+                    .labelStyle(.iconOnly).disabled(position <= 0)
+                Button("前进 10 秒", systemImage: "goforward.10") { seek(by: 10, in: row) }
+                    .labelStyle(.iconOnly).disabled(position >= row.duration)
+                Spacer()
+                Menu {
+                    Picker("播放速度", selection: $speed) {
+                        ForEach(rates, id: \.self) { rate in
+                            Text(rate.formatted() + "×").tag(rate)
+                        }
+                    }
+                } label: {
+                    Text(speed.formatted() + "×").monospacedDigit().font(.subheadline.weight(.semibold))
+                        .frame(minWidth: 42)
+                }.accessibilityLabel("播放速度").accessibilityValue(speed.formatted() + " 倍")
+            }
+            .buttonStyle(.glass).controlSize(.large)
+            .onChange(of: speed) { _, rate in player?.rate = Float(rate) }
             if let issue = row.problem {
                 Label(issue, systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote).foregroundStyle(.orange)
@@ -216,10 +256,23 @@ struct ClipEditor: View {
         catch { self.error = "保存失败，草稿仍在。\(error.localizedDescription)" }
     }
 
+    private func seek(by interval: TimeInterval, in row: Clip) {
+        position = min(row.duration, max(0, position + interval))
+        player?.currentTime = position
+    }
+
     private func play(_ row: Clip) {
-        if playing { player?.pause(); playing = false; return }
+        if playing {
+            player?.pause()
+            position = player?.currentTime ?? position
+            playing = false
+            return
+        }
         do {
             if player == nil { player = try AVAudioPlayer(contentsOf: Files.audio(row.id)) }
+            if position >= row.duration { position = 0 }
+            player?.enableRate = true
+            player?.rate = Float(rates.contains(speed) ? speed : 1)
             player?.currentTime = position
             playing = player?.play() == true
             if !playing { error = "无法播放该录音。" }

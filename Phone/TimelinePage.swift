@@ -29,6 +29,15 @@ struct TimelinePage: View {
                             ClipRow(clip: row, working: book.activeID == row.id)
                         }
                         .buttonStyle(RowPress())
+                        .contextMenu {
+                            if !book.demo {
+                                Button(row.favorite == true ? "取消收藏" : "收藏",
+                                       systemImage: row.favorite == true ? "star.slash" : "star") {
+                                    book.toggleFavorite(row.id)
+                                }
+                                if row.ready { ShareLink("分享文字", item: row.text) }
+                            }
+                        }
                         .matchedTransitionSource(id: row.id, in: namespace)
                         if row.id != rows.last?.id { Divider().padding(.leading, typeSize.isAccessibilitySize ? 16 : 65) }
                     }
@@ -120,6 +129,9 @@ private struct ClipRow: View {
                 HStack(spacing: 7) {
                     Text(Clock.time(clip.start)).font(.system(.headline,design: .rounded)).monospacedDigit()
                         .layoutPriority(1)
+                    if clip.favorite == true {
+                        Image(systemName: "star.fill").font(.caption).foregroundStyle(.orange).accessibilityLabel("已收藏")
+                    }
                     Text(clip.origin).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     Spacer(minLength: 0)
                     if clip.duration > 0 {
