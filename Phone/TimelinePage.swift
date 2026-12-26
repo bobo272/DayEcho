@@ -7,6 +7,7 @@ struct TimelinePage: View {
     @Binding var files: Bool
     let namespace: Namespace.ID
     @State private var showingSessions = false
+    @State private var checkingSetup = false
     @State private var period = DayTimeline.Period.day
     @State private var filter = RecordFilter.all
     @AppStorage("timelineNewestFirst") private var newestFirst = false
@@ -153,6 +154,7 @@ struct TimelinePage: View {
                 }.paperPanel()
             }
         }
+        .sheet(isPresented: $checkingSetup) { SetupChecklist() }
         .onChange(of: book.demo) { _, _ in period = .day; filter = .all }
         .onChange(of: book.lastManualInsert) { _, id in
             if selected, let id, !visible.contains(where: { $0.id == id }) {
@@ -172,7 +174,7 @@ struct TimelinePage: View {
                         (Calendar.current.isDateInToday(book.day) ? "今天还没有记录" : "这一天还没有记录"))
                     .font(.title3.weight(.semibold))
                 Text(watchActivity == nil
-                     ? "在 Apple Watch 上打开「拾声」并开始记录。\n保存的片段会自动同步到这里。"
+                     ? book.watchConnection.hint
                      : "收到手表保存的片段后会显示在这里。\n轻点上次报告，查看同步说明。")
                     .font(.subheadline).lineSpacing(4).foregroundStyle(.primary.opacity(0.68))
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
@@ -184,7 +186,18 @@ struct TimelinePage: View {
                 Button("导入录音", systemImage: "square.and.arrow.down") { files = true }
                     .buttonStyle(.glass).accessibilityHint("选择 M4A、MP3、WAV 或 CAF 录音")
             }.font(.subheadline.weight(.semibold)).controlSize(.large)
-            Button("查看示例日记") { book.demo = true; book.tab = 1 }.font(.subheadline)
+            let links = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 20))
+            links {
+                if !book.demo && watchActivity == nil {
+                    Button { checkingSetup = true } label: {
+                        Text("使用前检查").frame(minHeight: 44).contentShape(.rect)
+                    }.accessibilityIdentifier("openSetup")
+                    if !typeSize.isAccessibilitySize { Divider().frame(height: 14) }
+                }
+                Button { book.demo = true; book.tab = 1 } label: {
+                    Text("查看示例日记").frame(minHeight: 44).contentShape(.rect)
+                }
+            }.font(.subheadline)
         }.frame(maxWidth: .infinity).padding(.vertical, 26)
     }
 }

@@ -4,6 +4,7 @@ struct Preferences: View {
     @EnvironmentObject var book: JournalStore
     @Environment(\.openURL) private var openURL
     @State private var pairing = false
+    @State private var checkingSetup = false
     @State private var editingSchedule = false
     @State private var request: Permission?
     @State private var proposedSummary: String?
@@ -26,6 +27,18 @@ struct Preferences: View {
                 Section {
                     LabeledContent { Text(book.watch) } label: {
                         setting("Apple Watch", "applewatch", .gray)
+                    }
+                    if !book.demo {
+                        Button {
+                            checkingSetup = true
+                        } label: {
+                            HStack {
+                                setting("使用前检查", "checklist", .teal)
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                                    .foregroundStyle(.tertiary).accessibilityHidden(true)
+                            }
+                        }.accessibilityIdentifier("settingsSetup")
                     }
                     LabeledContent { Text("\(book.archive.clips.count) 条").monospacedDigit() } label: {
                         setting("本机记录", "archivebox.fill", .orange)
@@ -116,6 +129,7 @@ struct Preferences: View {
             .animation(.snappy, value: book.connected)
         }
         .task { await book.refreshModel() }
+        .sheet(isPresented: $checkingSetup) { SetupChecklist() }
         .sheet(isPresented: $pairing) { PairPanel() }
         .sheet(isPresented: $editingSchedule) {
             DigestScheduleEditor(value: book.digestSchedule) { book.updateSchedule($0) }
