@@ -8,6 +8,7 @@ struct PairScanner: View {
     let onScan: (Pairing) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
+    @Environment(\.openURL) private var openURL
     @State private var mode = Mode.checking
     private enum Mode { case checking, scanning, denied, unavailable, invalid, closed }
 
@@ -38,6 +39,12 @@ struct PairScanner: View {
                             : "当前设备暂时无法扫码。可在 Mac 运行 Pair.command 后粘贴配对信息。"))
                 } else {
                     ProgressView("正在准备相机").frame(maxHeight: .infinity)
+                }
+                if mode == .denied {
+                    Button("打开相机权限设置", systemImage: "gear") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    }
+                    .primaryAction()
                 }
                 Button("返回手动粘贴", systemImage: "doc.on.clipboard", action: close)
                     .buttonStyle(.glass).controlSize(.large)
