@@ -102,6 +102,20 @@ Suppose you recorded a class and wrote a personal note at lunch. Open **日志 �
 - Excluded text stays out of new summaries, queued requests, automatic summaries and bulk transcript exports. A change to the pending text cancels that one-time request. The app cannot recall a submitted request. It keeps earlier journals locally and hides the share button if they used a now-excluded record.
 - Audio transcription has its own setting. To keep processing on your iPhone, turn off **使用 OpenAI 转写** and **允许 AI 整理文字** and review anything you share separately. Excluded records remain searchable and available for individual sharing and encrypted backups.
 
+### See tasks and plans across journals
+
+In **日志** (Journal), tap the checklist in the top bar. **待办与日程** combines tasks from all journals with draft plans starting today. A plan written last night for this morning appears under **今天**, even when today's journal is still empty.
+
+- Groups follow deadlines and planned start times in your local time zone. Tasks without a deadline stay under **未定时间**. Tap a circle to check off a task. Expand **已完成** to undo it. Tap a title to open the source journal.
+- Use the calendar button on a future draft, review the event, and confirm in the system editor. Cancelling leaves the draft untouched. DayEcho remembers that you saved it and shows the original draft time. It cannot see later edits or deletions in Calendar.
+- If you excluded a source after summarizing it, that journal stays out of this view until you regenerate it with the new selection. The checklist works offline and sends no requests.
+
+<p align="center">
+  <img src="Screenshots/Agenda.png" width="240" alt="Upcoming tasks and draft events">
+  &nbsp;
+  <img src="Screenshots/Agenda-Dark.png" width="240" alt="Dark appearance with larger text">
+</p>
+
 ### Search summaries and manage tasks
 
 In **查找记录** (Search), choose **全部** (All) to include journal entries and tasks. Open **日志与纪要** to find a phrase from a class summary or a proposed plan. **待办事项** shows unfinished tasks in order of due date, followed by undated and completed items. Tap the circle to change a task's status or the title to open its source journal.
