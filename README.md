@@ -277,13 +277,23 @@ DayEcho orders suggested events by start time and keeps non-overlapping slots wi
 
 Open a [queued day](Screenshots/Reconnect.png) and choose **重连并继续** to check again now. Reconnecting continues only previously approved work. If a connection check fails, pending uploads stay on the phone as a batch and local transcription can continue. A request interrupted after submission is never silently repeated.
 
+### Keep existing permissions after a Wi-Fi change
+
+Open DayEcho while the iPhone and Mac are on the same network. If discovery fails but the devices can reach each other, open `Server/ShowPairing.command` on the Mac. In **设置 → 更新配对**, scan the new code or use `Pair.command` to paste it.
+
+- **仅更新连接地址** keeps your permissions, daily schedule and waiting requests. It appears when there are settings or requests to preserve and the certificate fingerprint, token and port match. DayEcho checks the live service and enabled features before saving. Previously approved work can resume immediately.
+- **重新配对并关闭授权** clears sharing permissions, daily scheduling and pending requests after verification succeeds. DayEcho asks before replacing an existing setup with active permissions or waiting requests. Original recordings, transcripts and journals stay on the phone.
+- After a network error, tap **检查系统权限** and check Local Network. Returning within three minutes to an unchanged first pairing or address update retries verification once. Replacing a setup always requires a separate tap. If camera access is off, open Settings from the scanner or return to paste.
+
+[Address updated](Screenshots/MacReconnected.png) · [Camera access](Screenshots/CameraAccess.png) · Simulated screens.
+
 ### Connection problems
 
 Run [CheckMac.command](Server/CheckMac.command) on your Mac for a read-only check of the login service, network, HTTPS pairing, Bonjour and Codex sign-in. It never calls a model. A successful local check cannot verify the iPhone’s network permission.
 
 - **Pairing fails.** Check Local Network access for DayEcho on the iPhone, the Mac firewall prompt, and whether the network allows devices to communicate. During setup, tap **重新查找**. Once paired, use **立即重连** (Reconnect Now) when offline or **检查连接** (Check Connection) when connected. **上次连通** shows the last successful check during this session. If iOS reports that access is blocked, tap **打开系统设置** to review Local Network access.
 - **Wi-Fi changed.** Open DayEcho on the new network. Plan A updates the Mac's address. The iPhone uses Bonjour to find it and verifies the full certificate fingerprint. If multicast is blocked but direct connections work, choose **更新配对** (Update Pairing) and scan or paste the latest details.
-- **Cloud controls are unavailable.** Exit the demo and check for a live connection to Plan A. Pair again if you change Macs, replace the certificate, or reset the token. Review your sharing settings after pairing again or switching summary providers. Plan A disables audio uploads.
+- **Cloud controls are unavailable.** Exit the demo and check for a live connection to Plan A. Pair again if you change Macs, replace the certificate, or reset the token. Review your permissions after replacing the Mac, changing credentials or switching summary providers. Plan A disables audio uploads.
 
 To stop the service and remove its login item, run the following command.
 
