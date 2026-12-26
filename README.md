@@ -56,6 +56,10 @@ Exit the demo and open a recording in **时间线**. Tap the waveform or drag th
 
 Use the magnifying glass to search across dates. Separate keywords with spaces to match all of them, for example `天文学 14:30`. Narrow the results to favorites, recordings, written notes, or recordings awaiting transcription. Tap a result to open it directly.
 
+Chinese keyboards can also use full-width times such as `１４：３０` and dates such as `2026年12月26日`.
+
+DayEcho saves a single unfinished note on your iPhone. After **草稿已存到本机** appears, you can leave the editor and choose **继续写手记** to resume. A draft stays out of search, exports and summaries until you tap **保存**.
+
 In **日志**, tap **导出当天原文** to share the available text for the selected day. This works offline, with or without an AI summary.
 
 ## Summarize your day with Codex
@@ -74,7 +78,15 @@ Recording, on-device transcription, editing, and export work without a Mac servi
 4. Pairing leaves text sharing off. If you have permission to share the day's notes and transcripts with OpenAI, enable **允许 AI 整理文字** (Allow AI summaries). First try a day containing only a fictional note. Open **日志** and tap **生成日记和计划** (Generate Journal and Plan). Review suggested events before adding them to your calendar.
 5. Optionally enable **每晚自动汇总** (Nightly summaries). iOS chooses when to run the task after 9:30 PM. Reopening the app can process up to three recent unfinished days, including earlier records. The Mac can sleep while you record. It must be awake, signed in, online, and reachable for summaries.
 
+### Summarize when the Mac is back
+
+If your paired Mac is offline and you have enabled Codex summaries, choose **连接后整理** in **日志**. Review the date and number of text entries, then confirm. DayEcho can send that text once within 24 hours when the app is open and the Mac is reachable. The request contains no audio. You can cancel it from the journal or **设置 → 等待 Mac 整理**. A change to the text or the sharing permission invalidates the request. If the request was sent and the response was lost, check the journal before retrying manually. Nightly summaries have a separate setting.
+
+DayEcho orders suggested events by start time and keeps non-overlapping slots within the next day. It cannot check your existing appointments. Review each time in the system calendar editor before saving.
+
 ### Connection problems
+
+Run [CheckMac.command](Server/CheckMac.command) on your Mac for a read-only check of the login service, network, HTTPS pairing, Bonjour and Codex sign-in. It never calls a model. A successful local check cannot verify the iPhone’s network permission.
 
 - **Pairing fails.** Check Local Network access for DayEcho on the iPhone, the Mac firewall prompt, and whether the network allows devices to communicate. Use **重新查找** (Search Again) during setup or **检查连接** (Check Connection) after pairing.
 - **Wi-Fi changed.** Open DayEcho on the new network. Plan A updates the Mac's address. The iPhone uses Bonjour to find it and verifies the full certificate fingerprint. If multicast is blocked but direct connections work, choose **更新配对** (Update Pairing) and scan or paste the latest details.
@@ -99,7 +111,7 @@ Cloud audio transcription and API-based summaries require your own API key and m
 Run these checks on macOS. They use temporary certificates, mock responses, and loopback networking. They require no personal data or paid model calls.
 
 ```sh
-swift test --build-system native
+swift test --scratch-path "$(mktemp -d)"
 (cd Server && python3 -B -m unittest -v)
 ./Server/ShowPairing.command --self-test
 python3 -B Verification/check.py

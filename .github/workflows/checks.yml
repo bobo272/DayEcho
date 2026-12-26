@@ -19,7 +19,7 @@ jobs:
       - name: Check tracked files and Info.plists
         run: |
           set -eu
-          if git ls-files | grep -Ei '(^|/)(pair\.json|\.env[^/]*|Local\.xcconfig|Team\.xcconfig|timeline\.json|.*\.(pem|key|p8|p12|mobileprovision|provisionprofile|ipa|m4a|sqlite.*))$'; then
+          if git ls-files | grep -Ei '(^|/)(pair\.json|\.env[^/]*|Local\.xcconfig|Team\.xcconfig|timeline\.json|note-draft\.json|.*\.(pem|key|p8|p12|mobileprovision|provisionprofile|ipa|m4a|sqlite.*))$'; then
             echo "Private files detected"
             exit 1
           fi
@@ -27,7 +27,7 @@ jobs:
           xcodebuild -version
       - name: Unit tests
         run: |
-          swift test --build-system native
+          swift test --scratch-path "$RUNNER_TEMP/DayEchoTests"
           (cd Server && python3 -B -m unittest -v)
           ./Server/ShowPairing.command --self-test
       - name: Loopback TLS checks
