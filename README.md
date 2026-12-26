@@ -378,6 +378,10 @@ Cloud audio transcription and API-based summaries require your own API key and m
 - Plan A sends text to OpenAI over the network. By default, the Mac caches successful results locally for 24 hours to avoid duplicate requests. Stop the service before joining an untrusted network. Keep the service port off the public internet.
 - Git ignores `Config/Local.xcconfig`. If you select a team directly in Xcode, check the project file for local signing changes before committing.
 
+### Hide the app preview
+
+By default, DayEcho covers its window when you switch apps. This keeps notes, transcripts and open sheets out of the app preview. You can change this in **设置 → 数据与隐私 → 隐藏多任务预览**. It does not lock the app or block screenshots. System surfaces such as a keyboard may still appear, especially when composing text. Anyone who can reopen DayEcho can read your notes.
+
 ## Build and test
 
 Run these checks on macOS. They use temporary certificates, mock responses, and loopback networking. They require no personal data or paid model calls.
