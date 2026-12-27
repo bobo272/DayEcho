@@ -12,7 +12,7 @@ struct IncomingReview: Equatable {
     }
 }
 
-/// A scan can contain many 16-file batches. Keep one receipt decision per recording
+/// A scan can contain multiple batches. Keep one receipt decision per recording
 /// for this scan only. The next scan can retry a failed receipt or a Watch resend.
 struct IncomingReceipts {
     private var decisions: [String: Bool] = [:]

@@ -170,3 +170,70 @@ extension AudioCopiesTests {
         XCTAssertTrue(FileManager.default.fileExists(atPath: other.appendingPathExtension("json").path))
     }
 }
+
+extension AudioCopiesTests {
+    func testTransferBatchesBoundFileCountAndTotalAudioBytes() throws {
+        let dir = try directory()
+        let limit = 8 * 1024 * 1024
+        var sizes: [String: Int] = [:]
+        try Data().write(to: dir.appending(path: "ignore.pending"))
+        for number in 0..<230 {
+            let size = [limit / 2, limit / 2 + 1, limit + 1, 25_000_000, limit, -1]
+            let bytes = number < size.count ? size[number] : 256
+            let base = dir.appending(path: "\(number)")
+            let index = base.appendingPathExtension("json")
+            try Data().write(to: index)
+            sizes[index.lastPathComponent] = bytes
+            if bytes < 0 { continue }
+            let audio = base.appendingPathExtension("m4a")
+            try Data().write(to: audio)
+            let file = try FileHandle(forWritingTo: audio)
+            try file.truncate(atOffset: UInt64(bytes))
+            try file.close()
+        }
+        let batches = try AudioCopies.batches(in: dir)
+        XCTAssertEqual(batches.flatMap { $0.map(\.lastPathComponent) }.sorted(), sizes.keys.sorted())
+        XCTAssertTrue(batches.contains { $0.count == 32 })
+        for batch in batches {
+            XCTAssertTrue((1...32).contains(batch.count))
+            guard batch.count > 1 else { continue }
+            let group = try batch.map { try XCTUnwrap(sizes[$0.lastPathComponent]) }
+            XCTAssertTrue(group.allSatisfy { $0 >= 0 })
+            XCTAssertLessThanOrEqual(group.reduce(0, +), limit)
+        }
+        XCTAssertThrowsError(try AudioCopies.batches(in: dir.appending(path: "absent")))
+    }
+
+    func testIndexedAndLinearInspectionAgreeOnKnownMissingAndDeletedIDs() throws {
+        let dir = try directory()
+        var journal = Archive()
+        var indexes = [URL]()
+        for i in 0..<1_080 {
+            var row = Clip(id: UUID().uuidString, start: .now, duration: 12, origin: "Apple Watch")
+            row.hasAudio = false
+            if i < 1_050 { journal.clips.append(row) }
+            else if i < 1_070 { journal.deleted.insert(row.id) }
+            if i < 1_040 { continue }
+            let index = dir.appending(path: "\(i).json")
+            try JSONEncoder().encode(StagedRecording(row, consent: nil)).write(to: index)
+            indexes.append(index)
+        }
+        indexes.append(dir.appending(path: "missing.json"))
+        for enabled in [false, true] {
+            let results = AudioCopies.inspect(indexes, root: dir, archive: journal, indexed: enabled)
+            XCTAssertEqual(results.count, indexes.count)
+            for (offset, value) in results.enumerated() {
+                switch value {
+                case .ready(let file):
+                    XCTAssertLessThan(offset, 30)
+                    XCTAssertEqual(file.priorPosition, offset < 10 ? 1_040 + offset : nil)
+                    XCTAssertFalse(file.copyNeeded)
+                case .incomplete:
+                    XCTAssertTrue((30..<40).contains(offset))
+                case nil:
+                    XCTAssertEqual(offset, 40)
+                }
+            }
+        }
+    }
+}

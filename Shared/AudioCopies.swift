@@ -23,6 +23,7 @@ enum AudioCopies {
         let record: StagedRecording
         var row: Clip { record.row }
         let copyNeeded: Bool
+        let priorPosition: Int?
         var part: URL { index.deletingPathExtension().appendingPathExtension("m4a") }
     }
 
@@ -31,17 +32,56 @@ enum AudioCopies {
         case incomplete(String)
     }
 
+    /// Bound the synchronous copy work between UI yields. A single large or
+    /// unreadable file gets its own batch. A size hint never decides admission.
+    static func batches(in directory: URL) throws -> [[URL]] {
+        let files = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        let limit = 8 * 1_024 * 1_024
+        var batches: [[URL]] = []
+        var pending: [URL] = []
+        var remaining = limit
+        for index in files where index.pathExtension == "json" {
+            let part = index.deletingPathExtension().appendingPathExtension("m4a")
+            let size = (try? part.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? limit
+            if !pending.isEmpty && (pending.count == 32 || size > remaining || remaining <= 0) {
+                batches.append(pending)
+                pending = []
+                remaining = limit
+            }
+            pending.append(index)
+            remaining -= size
+        }
+        if !pending.isEmpty { batches.append(pending) }
+        return batches
+    }
+
+    /// A temporary lookup avoids walking a large journal for every file.
+    static func inspect(_ indexes: [URL], root: URL, archive: Archive, indexed: Bool) -> [Inspection?] {
+        var positions: [String: Int]?
+        if indexed, indexes.count >= 8, archive.clips.count <= 100_000 {
+            var table = [String: Int](minimumCapacity: archive.clips.count)
+            for position in archive.clips.indices { table[archive.clips[position].id] = position }
+            positions = table
+        }
+        return indexes.map { index in
+            try? inspect(index, root: root, archive: archive, positions: positions)
+        }
+    }
+
     /// Read-only, off the UI thread. Only the journal may publish or remove a copy.
-    static func inspect(_ index: URL, root: URL, archive: Archive) throws -> Inspection? {
+    static func inspect(_ index: URL, root: URL, archive: Archive, positions: [String: Int]? = nil) throws -> Inspection? {
         let record = try JSONDecoder().decode(StagedRecording.self, from: Data(contentsOf: index))
         let row = record.row
         guard JournalIndex.validID(row.id) else { return nil }
-        let previous = archive.clips.first { $0.id == row.id }
+        let position: Int?
+        if let positions { position = positions[row.id] }
+        else { position = archive.clips.firstIndex { $0.id == row.id } }
+        let previous = position.map { archive.clips[$0] }
         let file = root.appending(path: row.id + ".m4a")
         let duration = previous?.duration ?? row.duration
         let skip = archive.deleted.contains(row.id) || previous?.refusesAudioCopy == true
         let copy = !skip && (previous == nil || !playable(file, duration: duration))
-        let result = Candidate(index: index, record: record, copyNeeded: copy)
+        let result = Candidate(index: index, record: record, copyNeeded: copy, priorPosition: position)
         guard !copy || playable(result.part, duration: duration) else { return .incomplete(row.id) }
         return .ready(result)
     }
