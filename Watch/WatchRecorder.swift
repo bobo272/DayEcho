@@ -24,7 +24,9 @@ final class WatchRecorder: NSObject, ObservableObject {
     @Published var errorMessage: String?
 
     private var currentSession: RecordingSession?
-    private var starting = false
+    @Published private var preparation: Task<Void, Never>?
+    var starting: Bool { preparation != nil }
+    var saving: Bool { !recording && pipeline != nil }
     @Published private(set) var restoringOutbox = false
     @Published private(set) var directoryUnavailable = false
     @Published private var unreadableFiles = Set<URL>()
@@ -129,20 +131,24 @@ final class WatchRecorder: NSObject, ObservableObject {
             loadOutbox()
             guard !directoryUnavailable else { return }
         }
-        starting = true
         errorMessage = nil
         status = "正在准备"
-        Task { [self] in
-            defer { starting = false }
-            guard await AVAudioApplication.requestRecordPermission() else {
+        preparation = RecordingPreparation.check(
+            permission: { await AVAudioApplication.requestRecordPermission() },
+            lowSpace: { await RecordingSpace.shouldPause(at: WatchClip.directory, recording: false) }
+        ) { [weak self] result in
+            guard let self else { return }
+            defer { preparation = nil }
+            switch result {
+            case .denied:
                 status = "未授权"
                 errorMessage = "请在隐私设置中允许访问麦克风。"
                 return
-            }
-            guard !(await RecordingSpace.shouldPause(at: WatchClip.directory, recording: false)) else {
+            case .lowSpace:
                 status = "空间不足"
                 errorMessage = "请先同步录音或清理其他文件，手表至少需要 24 MB 可用空间。"
                 return
+            case .ready: break
             }
             self.protectBattery = protect
             WKInterfaceDevice.current().isBatteryMonitoringEnabled = true
@@ -204,6 +210,12 @@ final class WatchRecorder: NSObject, ObservableObject {
     }
 
     func stop(_ reason: String = "手动结束") {
+        if let preparation, !recording {
+            preparation.cancel()
+            self.preparation = nil
+            status = "已取消"
+            return
+        }
         guard recording else { return }
         currentSession?.reason = reason
         detachInput()

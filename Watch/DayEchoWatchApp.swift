@@ -31,7 +31,7 @@ private struct WatchFace: View {
 
     private let ice = Color(red: 0.40, green: 0.83, blue: 1)
     private let red = Color(red: 1, green: 0.25, blue: 0.17)
-    private var busy: Bool { recorder.status == "正在准备" || recorder.status == "正在保存" }
+    private var busy: Bool { recorder.starting || recorder.saving }
     private var quiet: Bool { dimmed || phase != .active || ProcessInfo.processInfo.isLowPowerModeEnabled }
     private var animate: Bool { !quiet && !reduceMotion }
     private var meterMode: RecordingMeter.Mode {
@@ -128,6 +128,7 @@ private struct WatchFace: View {
     }
 
     private var footer: String {
+        if recorder.starting { return "点按中间按钮取消" }
         if recorder.recording, let left = recorder.limit.remaining(at: recorder.elapsed) {
             return "剩余  \(clock(left))"
         }
@@ -140,20 +141,31 @@ private struct WatchFace: View {
         return "已保存  \(clock(recorder.saved))"
     }
 
+    private var recordAction: String {
+        if recorder.starting { return "取消准备" }
+        if recorder.saving { return "正在保存" }
+        return recorder.recording ? "停止录音" : "开始记录"
+    }
+
     private func recordButton(size: CGFloat) -> some View {
         let side = size * (recorder.recording ? 0.41 : 0.80)
         return Button {
-            guard !busy else { return }
-            if recorder.recording {
+            if recorder.starting {
+                recorder.stop()
+            } else if recorder.recording {
                 recorder.stop()
                 WKInterfaceDevice.current().play(.stop)
-            } else {
+            } else if !recorder.saving {
                 confirm = true
             }
         } label: {
             ZStack {
                 Circle().strokeBorder(.white.opacity(0.56), lineWidth: 2)
-                if busy {
+                if recorder.starting {
+                    Image(systemName: "xmark")
+                        .font(.system(size: size * 0.36, weight: .semibold))
+                        .foregroundStyle(ice)
+                } else if recorder.saving {
                     ProgressView().controlSize(.small).tint(ice)
                 } else {
                     RoundedRectangle(cornerRadius: recorder.recording ? side * 0.19 : side / 2,
@@ -167,8 +179,8 @@ private struct WatchFace: View {
             .contentShape(Circle())
         }
         .buttonStyle(RecordPress(animated: animate))
-        .disabled(busy)
-        .accessibilityLabel(busy ? recorder.status : recorder.recording ? "停止录音" : "开始记录")
+        .disabled(recorder.saving)
+        .accessibilityLabel(recordAction)
         .accessibilityHint(recorder.recording || busy ? "" : "确认许可后开始")
     }
 
