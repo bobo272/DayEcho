@@ -48,6 +48,22 @@ Open **记录与同步** (Recordings & Sync) on Apple Watch. A temporary connect
 - The Watch keeps audio until the phone confirms it was saved. If a receipt is missing, the Watch can retry after 15 minutes. The actual time depends on watchOS. Reopening the app checks pending transfers.
 - To try sooner, bring the devices together and tap **重试同步**. DayEcho skips items still in the system transfer queue.
 
+## Recheck recordings on Apple Watch
+
+If the sync button shows a yellow exclamation mark, open **记录与同步 → 重新检查** (Recordings & Sync → Recheck) on the Watch. DayEcho tries to open only the flagged clips again. If the whole folder was unavailable, check free space on the Watch and retry. DayEcho checks the folder before it starts another recording.
+
+- A readable clip rejoins the transfer queue with its saved marks. Rechecking leaves active transfers and receipt deadlines alone. The Watch keeps the original until iPhone confirms receipt.
+- An unreadable clip stays on the Watch. Rechecking cannot reconstruct a damaged file. The iPhone report can show the count separately from clips awaiting confirmation. This status contains no filenames or audio.
+- A new recording can arrive while older clips are being restored. DayEcho now reuses the order of the queue between receipts and puts older clips first when a late file appears.
+
+<p align="center">
+  <img src="../Screenshots/RecheckClips.png" width="29%" alt="Previous evening’s report on the timeline">
+  &nbsp;&nbsp;
+  <img src="../Screenshots/RecheckReport.png" width="29%" alt="Counts and instructions on iPhone">
+</p>
+
+<p align="center">Sample reports in the iPhone simulator</p>
+
 ## Read the latest Watch report
 
 The timeline shows today's last report if the Watch was recording or awaiting receipts. Tap the report or go to **设置 → 录音与耗电** to see the time recorded, audio retained and clips awaiting confirmation. Pending clips may have reached the phone while their receipts are still in transit. To retry, keep the devices nearby, open DayEcho on both and choose **记录与同步 → 重试同步** on the Watch.
