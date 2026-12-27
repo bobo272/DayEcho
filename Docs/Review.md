@@ -66,6 +66,22 @@ When you leave the example journal or return to the app, DayEcho resumes pending
 - With uploads off, audio stays on iPhone. You can save notes while a transcript is being prepared. DayEcho checks for edits, deletions and changes to the summary selection before committing the result.
 - With cloud transcription enabled, a failed connection check leaves the recording on iPhone until the Mac reconnects. If cancellation interrupts a submission and the result is unknown, open that clip and review it before choosing **重试转写**. Retrying may use additional API credit.
 
+## Retry selected recordings
+
+On the timeline, choose a date and optionally filter by time or type, then tap **选择重试**. Only failed recordings in the filtered results appear. For multiple dates, open **设置 → 重新转写**. A list spanning multiple dates starts with nothing selected. Use **选当天** for one date or select individual clips.
+
+- **On iPhone.** Review the clips and duration, then tap the blue **在 iPhone 转写** button. With larger accessibility text, look for **本机转写** and scroll to the end if needed. This attempt stays on the phone even if uploads are enabled. If the Mac is offline, use **改为本机转写** on the timeline to move selected waiting clips to the phone.
+- **Cloud.** This choice requires an existing upload grant and at least one eligible recording. Check the number of clips and the duration before confirming. Audio marked device-only and recordings over 15 minutes stay on iPhone. Sending audio to OpenAI can use API credit. Summary participation is a separate choice.
+- New failures do not join a selection already on screen. If a selected clip has been corrected, deleted or started processing, close the list and choose again.
+
+<p align="center">
+  <img src="../Screenshots/RetrySelection.png" width="29%" alt="Review selected recordings on iPhone">
+  &nbsp;&nbsp;
+  <img src="../Screenshots/RetryDays.png" width="29%" alt="Select recordings across dates">
+</p>
+
+<p align="center">Synthetic clips on the iPhone simulator</p>
+
 ## Dates and long recordings
 
 Tap the date above the timeline. Dots mark days with entries. Choose **有记录** (Recorded days) to jump to an earlier day and see which journals need an update. Demo mode hides your personal dates.
