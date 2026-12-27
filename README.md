@@ -119,7 +119,7 @@ xcodebuild -project DayEcho.xcodeproj -scheme DayEcho -configuration Release \
   -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
 
-The audio check feeds synthetic PCM into a temporary copy of the Watch pipeline on macOS. It checks the final classification window, injects a positive decision in one case, and verifies AAC duration across midnight. It uses no microphone or downloaded voices.
+The audio check feeds synthetic PCM into a temporary copy of the Watch pipeline on macOS. It checks the final classification window and compares the decoded AAC signal on both sides of midnight at 16, 44.1 and 48 kHz. It also simulates a full queue and an input format change to verify the last accepted samples and bookmarks. Some tests inject a speech decision. No microphone or downloaded voices are required.
 
 [GitHub Actions](.github/workflows/checks.yml) checks tracked files, runs the Swift and Python tests, verifies HTTPS communication between the client and server, and builds both apps without signing. Explore the implementation in [Phone](Phone), [Watch](Watch), [Shared](Shared), and [Server](Server).
 
@@ -131,7 +131,7 @@ Run this separately on a Mac with an available iPhone simulator configuration.
 python3 -B Verification/ui_check.py
 ```
 
-The script creates a new simulator and a temporary test project. Four XCTest cases cover setup, draft recovery, text exclusions, large-text navigation, local previews, source review and conflicting index protection. A test double replaces the on-device model in the temporary copy. The preview test checks that the original archive stays byte-for-byte unchanged. The script removes its simulator and scratch project after verification. It never records audio, pairs with a Mac or calls a model.
+The script creates a new simulator and a temporary test project. Five XCTest cases cover setup, draft recovery, text exclusions, large-text navigation, local previews, source review, Chinese date search and conflicting index protection. Search checks distinguish February 26 from December 26 in records, journals and tasks. Both search and preview checks verify that the archive stays byte-for-byte unchanged. A test double replaces the on-device model in the temporary copy. The script removes its simulator and scratch project after verification. It never records audio, pairs with a Mac or calls a model.
 
 ## Third-party software
 

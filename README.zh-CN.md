@@ -119,7 +119,7 @@ xcodebuild -project DayEcho.xcodeproj -scheme DayEcho -configuration Release \
   -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
 
-录音检查在 Mac 的临时目录使用合成采样，检查最后的分析窗口。为稳定验证写入流程，其中一组在真实分类回调时指定为人声，并核对跨午夜的 AAC 文件时长。无需麦克风或下载语音包。
+录音检查在 Mac 的临时目录使用合成采样，核对最后的分析窗口。在 16、44.1 和 48 kHz 下，测试会解码跨午夜的 AAC 文件，比对分段前后的波形和时长。测试还会模拟队列满载和输入格式变化，检查此前收到的音频与重点标记是否保存。部分用例在分类回调时指定为人声，无需麦克风或下载语音包。
 
 [GitHub Actions](.github/workflows/checks.yml) 会执行基础文件检查、Swift 和 Python 测试、跨端 HTTPS 验证及两端未签名构建。可从 [Phone](Phone)、[Watch](Watch)、[Shared](Shared) 和 [Server](Server) 查看各端实现。
 
@@ -131,7 +131,7 @@ xcodebuild -project DayEcho.xcodeproj -scheme DayEcho -configuration Release \
 python3 -B Verification/ui_check.py
 ```
 
-脚本会新建临时模拟器和测试工程。四项 XCTest 覆盖「使用前检查」、重启后继续写草稿、排除手记、大字号换日、本机预览、核对原文和冲突索引保护。只有临时副本使用模型替身，预览前后逐字节比对本机记录。核对完会清理临时模拟器和工程。测试不录音、不配对、不调用模型。
+脚本会新建临时模拟器和测试工程。五项 XCTest 覆盖「使用前检查」、草稿恢复、排除手记、大字号换日、本机预览、核对原文、中文日期搜索和冲突索引保护。测试会核对「2月26日」和「12月26日」的记录、日志与待办，并在预览和搜索前后逐字节比对存档。只有临时副本使用模型替身。测试不录音、不配对、不调用模型，结束后清理模拟器和工程。
 
 ## 第三方组件
 

@@ -103,8 +103,52 @@ final class JournalFlow: XCTestCase {
         XCTAssertFalse(elements.matching(identifier: "reviewLine-1").firstMatch.exists)
         tap("closeSourceReview")
         XCTAssertTrue(result.waitForExistence(timeout: 5))
+        let audioNotice = elements.matching(identifier: "localAudioConsent").firstMatch
+        XCTAssertFalse(audioNotice.exists)
         tap("localClose")
         XCTAssertTrue(result.waitForNonExistence(timeout: 5))
+
+        // Simulate an existing preference in the unpaired simulator with text-only fixtures.
+        app.terminate()
+        launch(["-journal", "-audio", "YES"])
+        tap("localPreview")
+        XCTAssertTrue(audioNotice.waitForExistence(timeout: 5))
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["localCloud"].exists)
+        tap("localClose")
+    }
+
+    func testChineseDateSearch() {
+        launch()
+        defer { app.terminate() }
+        tap("查找记录")
+        let records = app.buttons.matching(identifier: "recordSearchResult")
+        XCTAssertTrue(records.element(boundBy: 1).waitForExistence(timeout: 6))
+        XCTAssertTrue(records.firstMatch.label.contains("2026年12月26日"))
+        let field = app.searchFields.firstMatch
+        field.tap()
+        field.typeText("2月26日")
+        XCTAssertTrue(records.element(boundBy: 1).waitForNonExistence(timeout: 6))
+        XCTAssertTrue(records.firstMatch.label.contains("2026年2月26日"))
+        for (link, result) in [("findJournals", "journalMatch"), ("findTasks", "taskSource")] {
+            tap(link)
+            let matches = app.buttons.matching(identifier: result)
+            XCTAssertTrue(matches.firstMatch.waitForExistence(timeout: 6))
+            XCTAssertEqual(matches.count, 1)
+            XCTAssertTrue(matches.firstMatch.label.contains("2026年2月26日"))
+            app.navigationBars.buttons.firstMatch.tap()
+            XCTAssertTrue(records.firstMatch.waitForExistence(timeout: 6))
+        }
+        tap("手记")
+        XCTAssertTrue(app.buttons["findJournals"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(records.count, 1)
+        XCTAssertTrue(records.firstMatch.label.contains("2026年2月26日"))
+        tap("清除文本")
+        XCTAssertTrue(records.element(boundBy: 1).waitForExistence(timeout: 6))
+        field.tap()
+        field.typeText("２月２６日 天文课")
+        XCTAssertTrue(records.element(boundBy: 1).waitForNonExistence(timeout: 6))
+        XCTAssertTrue(records.firstMatch.label.contains("2026年2月26日"))
     }
 
     func testConflictingIndex() {

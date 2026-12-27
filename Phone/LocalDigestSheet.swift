@@ -31,13 +31,18 @@ struct LocalDigestSheet: View {
                             HStack { selectedCount.fixedSize(); Spacer(); sources.fixedSize() }
                             VStack(alignment: .leading, spacing: 8) { selectedCount; sources }
                         }
+                        if book.uploading {
+                            Label("「使用 OpenAI 转写」已开启，获准的录音仍可能上传。可在设置中关闭。", systemImage: "waveform")
+                                .font(.footnote).accessibilityIdentifier("localAudioConsent")
+                        }
+                        if book.autoJournal || book.archive.queuedSummaries?.isEmpty == false {
+                            Label("已授权的自动汇总或排队请求仍会执行。若只想在本机处理，请先在「日志」或「设置」中关闭。", systemImage: "clock")
+                                .font(.footnote)
+                        }
                         content.task(id: attempt) { await generate() }
                         Text("预览仅在这台 iPhone 上生成，请对照原文核实。关闭后不保存，也不会替换日志。")
                             .font(.footnote).foregroundStyle(.secondary)
-                        if book.autoJournal || book.archive.queuedSummaries?[input.date] != nil {
-                            Label("已授权的自动汇总或排队请求仍会执行。若只想在本机处理，请先在「日志」或「设置」中关闭。", systemImage: "clock")
-                                .font(.footnote)
-                        } else if canSendOnce, result != nil {
+                        if canSendOnce, !book.autoJournal, result != nil {
                             CodexOnceButton(input: input, fromPreview: true)
                         }
                     } else {

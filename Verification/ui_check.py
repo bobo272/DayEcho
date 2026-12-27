@@ -1,6 +1,7 @@
 """Opt-in iPhone UI checks. Use only a new simulator and a disposable Xcode project."""
 
 from contextlib import contextmanager
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -206,6 +207,23 @@ enum OnDeviceSummary {
     root = journal(device)
     require((root / "timeline.json").read_bytes() == original, "Preview changed the archive.")
     print("PASS local preview, excluded text, source review and unchanged journal", flush=True)
+
+    search = {"clips": [], "entries": {}, "deleted": []}
+    for month in (2, 12):
+        # The new simulator shares the host time zone. Use local noon in Apple reference time.
+        when = datetime(2026, month, 26, 12).timestamp() - 978307200
+        day = f"2026-{month:02d}-26"
+        ident = str(uuid.uuid4()).upper()
+        search["clips"].append(dict(id=ident, start=when, duration=0, origin="手记", hasAudio=False, text="天文课"))
+        task = dict(title="复习", sourceIDs=[ident])
+        digest = dict(journal="天文课", notes=[], tasks=[task], plan=[])
+        search["entries"][day] = dict(digest=digest, ids=[ident], generated=when, completed=[], scheduled=[])
+    payload = json.dumps(search).encode()
+    (root / "timeline.json").write_bytes(payload)
+    run("testChineseDateSearch")
+    root = journal(device)
+    require((root / "timeline.json").read_bytes() == payload, "Search changed the archive.")
+    print("PASS February and December search in records, journals and tasks", flush=True)
 
     # A contradictory index must never allow startup cleanup to remove the original.
     ident = str(uuid.UUID(row["id"])).upper()
