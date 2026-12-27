@@ -265,6 +265,7 @@ final class JournalStore: ObservableObject {
         }
     }
 
+    @Published private(set) var incomingReview = IncomingReview()
     private var intake: Task<Void, Never>?
     private var rescan = false
 
@@ -280,11 +281,18 @@ final class JournalStore: ObservableObject {
             defer { intake = nil; enqueue() }
             repeat {
                 rescan = false
+                var scan = IncomingReceipts()
+                defer {
+                    if incomingReview != scan.review { incomingReview = scan.review }
+                }
                 guard let files = try? Files.fm.contentsOfDirectory(at: Files.incoming,
-                                                                    includingPropertiesForKeys: nil) else { return }
+                                                                    includingPropertiesForKeys: nil) else {
+                    scan.storageFailed()
+                    return
+                }
                 let indexes = files.filter { $0.pathExtension == "json" }
                 for start in stride(from: 0, to: indexes.count, by: 16) {
-                    guard await ingestBatch(indexes[start...].prefix(16)) else { return }
+                    guard await ingestBatch(indexes[start...].prefix(16), scan: &scan) else { return }
                     await Task.yield()
                 }
             } while rescan
@@ -293,18 +301,27 @@ final class JournalStore: ObservableObject {
         await task.value
     }
 
-    private func ingestBatch(_ indexes: ArraySlice<URL>) async -> Bool {
+    private func ingestBatch(_ indexes: ArraySlice<URL>, scan: inout IncomingReceipts) async -> Bool {
         let snapshot = archive, root = Files.root, consent = uploading ? audioRevision : nil
         let checked = await Task.detached(priority: .userInitiated) {
-            indexes.map { index in Result { try AudioCopies.inspect(index, root: root, archive: snapshot) } }
+            indexes.map { index in try? AudioCopies.inspect(index, root: root, archive: snapshot) }
         }.value
         var next = archive
         let current = uploading && consent == audioRevision ? RecordingConsent.current() : nil
         var receipts = [String: [URL]]()
         var attached = false
-        for value in checked {
+        for (index, value) in zip(indexes, checked) {
+            let file: AudioCopies.Candidate
+            switch value {
+            case let .ready(valid): file = valid
+            case let .incomplete(id):
+                scan.hold(index, for: id)
+                continue
+            case nil:
+                scan.damagedIndex()
+                continue
+            }
             do {
-                guard let file = try value.get() else { continue }
                 var clip = file.row
                 let previous = next.clips.first { $0.id == clip.id }
                 // Deletions and disabled uploads during inspection take precedence.
@@ -316,7 +333,10 @@ final class JournalStore: ObservableObject {
                     if file.copyNeeded && receipts[clip.id] == nil {
                         let destination = Files.audio(clip.id)
                         try Files.safeCopy(file.part, to: destination)
-                        guard Files.fm.contentsEqual(atPath: file.part.path, andPath: destination.path) else { continue }
+                        guard Files.fm.contentsEqual(atPath: file.part.path, andPath: destination.path) else {
+                            scan.storageFailed()
+                            continue
+                        }
                     }
                     if previous == nil {
                         clip.cloudAllowed = file.record.authorized(by: current)
@@ -331,22 +351,18 @@ final class JournalStore: ObservableObject {
                     }
                 }
                 receipts[clip.id, default: []].append(file.index)
-            } catch { message = "有录音未能接收，原件仍保留在手表上。" }
+            } catch { scan.storageFailed() }
         }
         if next.clips.count != archive.clips.count || attached {
             do { try commit(next) }
             catch {
-                message = "未能保存本批录音，原件仍保留在手表上。请检查储存空间。"
+                scan.storageFailed()
                 return false
             }
         }
-        for (id, files) in receipts where inbox.acknowledge(id) {
-            for index in files {
-                do {
-                    try AudioCopies.removeIfPresent(index.deletingPathExtension().appendingPathExtension("m4a"))
-                    try AudioCopies.removeIfPresent(index)
-                } catch { message = "录音已保存，临时副本将在下次接收时清理。" }
-            }
+        scan.confirm(receipts, send: inbox.acknowledge) { index in
+            try AudioCopies.removeIfPresent(index.deletingPathExtension().appendingPathExtension("m4a"))
+            try AudioCopies.removeIfPresent(index)
         }
         return true
     }

@@ -26,8 +26,13 @@ enum AudioCopies {
         var part: URL { index.deletingPathExtension().appendingPathExtension("m4a") }
     }
 
+    enum Inspection {
+        case ready(Candidate)
+        case incomplete(String)
+    }
+
     /// Read-only, off the UI thread. Only the journal may publish or remove a copy.
-    static func inspect(_ index: URL, root: URL, archive: Archive) throws -> Candidate? {
+    static func inspect(_ index: URL, root: URL, archive: Archive) throws -> Inspection? {
         let record = try JSONDecoder().decode(StagedRecording.self, from: Data(contentsOf: index))
         let row = record.row
         guard JournalIndex.validID(row.id) else { return nil }
@@ -37,8 +42,8 @@ enum AudioCopies {
         let skip = archive.deleted.contains(row.id) || previous?.refusesAudioCopy == true
         let copy = !skip && (previous == nil || !playable(file, duration: duration))
         let result = Candidate(index: index, record: record, copyNeeded: copy)
-        guard !copy || playable(result.part, duration: duration) else { return nil }
-        return result
+        guard !copy || playable(result.part, duration: duration) else { return .incomplete(row.id) }
+        return .ready(result)
     }
 
     /// Called only at startup, before WatchConnectivity can begin a new copy.

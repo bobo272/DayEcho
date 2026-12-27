@@ -38,11 +38,17 @@ final class AudioCopiesTests: XCTestCase {
             let dest = dir.appending(path: row.id + ".m4a")
             var archive = Archive(clips: [row])
             try Data("broken".utf8).write(to: dest)
-            XCTAssertEqual(try AudioCopies.inspect(index, root: dir, archive: archive)?.copyNeeded, true)
+            guard case let .ready(replacement)? = try AudioCopies.inspect(index, root: dir, archive: archive) else {
+                return XCTFail("Missing eligible receipt")
+            }
+            XCTAssertEqual(replacement.copyNeeded, true)
             XCTAssertEqual(try Data(contentsOf: dest), Data("broken".utf8))
             try FileManager.default.removeItem(at: dest)
             archive.remove(row.id)
-            XCTAssertEqual(try AudioCopies.inspect(index, root: dir, archive: archive)?.copyNeeded, false)
+            guard case let .ready(removed)? = try AudioCopies.inspect(index, root: dir, archive: archive) else {
+                return XCTFail("Missing eligible receipt")
+            }
+            XCTAssertEqual(removed.copyNeeded, false)
             XCTAssertFalse(FileManager.default.fileExists(atPath: dest.path))
         }
     }
@@ -108,7 +114,10 @@ extension AudioCopiesTests {
         XCTAssertTrue(FileManager.default.fileExists(atPath: index.path))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).count, 3)
         XCTAssertEqual(try Data(contentsOf: unrelated), Data("other".utf8))
-        XCTAssertNil(try AudioCopies.inspect(index, root: dir, archive: Archive()))
+        guard case let .incomplete(id)? = try AudioCopies.inspect(index, root: dir, archive: Archive()) else {
+            return XCTFail("An interrupted copy must not become eligible for receipt")
+        }
+        XCTAssertEqual(id, try JSONDecoder().decode(Clip.self, from: Data(contentsOf: index)).id)
     }
 
     func testRestartKeepsConflictsAndCorruptIndexesButRepairsOtherTransfers() throws {
