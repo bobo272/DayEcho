@@ -64,6 +64,22 @@ enum AudioCheck {
         }
     }
 
+    private static func verifyReopen(_ clip: WatchClip) throws {
+        let id = UUID()
+        let file = WatchClip.directory.appending(path: id.uuidString + ".m4a")
+        let complete = try Data(contentsOf: clip.file)
+        let partial = Data(complete.prefix(32))
+        try partial.write(to: file)
+        try WatchClip.saveMarks([0, 0, 999], for: id, previous: clip.id)
+        try require((try? WatchClip.recover(file)) == nil, "Accepted truncated audio")
+        try require(try Data(contentsOf: file) == partial, "Failed read modified the original")
+
+        try complete.write(to: file, options: .atomic)
+        let reopened = try WatchClip.recover(file)
+        try require(reopened.id == id && reopened.marks == [0] && reopened.previousClipID == clip.id,
+                    "Lost marks or source after retry")
+    }
+
     private static func run(_ rate: Double, speech: Bool, continuous: Bool) throws {
         let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
         let count = AVAudioFrameCount(rate / 4)
@@ -97,6 +113,7 @@ enum AudioCheck {
             let recovered = try WatchClip.recover(clip.file)
             try require(abs(recovered.duration - duration) < 0.02, "Incorrect AAC length")
         }
+        if let first = report.files.first { try verifyReopen(first) }
         let mode = continuous ? "continuous" : (speech ? "synthetic trigger" : "silence")
         print("PASS \(Int(rate)) Hz, \(mode), \(report.files.count) files")
     }

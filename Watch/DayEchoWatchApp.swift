@@ -192,7 +192,13 @@ private struct WatchFace: View {
                     }
                 }
                 .overlay(alignment: .topTrailing) {
-                    if page == .sync && recorder.pending > 0 {
+                    if page == .sync && recorder.needsReview {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .symbolRenderingMode(.palette).foregroundStyle(.black, .yellow)
+                            .offset(x: 2, y: -2)
+                            .accessibilityHidden(true)
+                    } else if page == .sync && recorder.pending > 0 {
                         Text(recorder.pending > 99 ? "99+" : "\(recorder.pending)")
                             .font(.system(size: 10, weight: .bold).monospacedDigit())
                             .padding(.horizontal, 3).frame(minWidth: 16, minHeight: 16)
@@ -210,6 +216,7 @@ private struct WatchFace: View {
 
     private var syncValue: String {
         if recorder.restoringOutbox { return "正在核对录音" }
+        if recorder.directoryUnavailable { return "无法打开录音目录，点按重新检查" }
         var value = "\(recorder.pending) 段待确认"
         if recorder.pendingReports > 0 { value += "，\(recorder.pendingReports) 份耗电统计待传" }
         if recorder.unreadable > 0 { value += "，\(recorder.unreadable) 段无法读取" }
@@ -256,18 +263,25 @@ private struct WatchFace: View {
             if recorder.restoringOutbox {
                 Label("正在核对录音", systemImage: "hourglass")
             } else {
-                Button {
-                    recorder.retry()
-                    WKInterfaceDevice.current().play(.click)
-                } label: {
-                    Label(recorder.pending > 0 ? "重试同步 · \(recorder.pending) 段" :
-                            (recorder.pendingReports > 0 ? "重试同步统计" : "暂无可传片段"),
-                          systemImage: "arrow.triangle.2.circlepath")
+                if recorder.needsReview {
+                    Button("重新检查", systemImage: "doc.text.magnifyingglass") {
+                        recorder.recheckUnreadable()
+                        WKInterfaceDevice.current().play(.click)
+                    }
+                    Text(recorder.directoryUnavailable ? "暂时无法打开录音目录。" :
+                            "\(recorder.unreadable) 段无法读取，原件已保留。").font(.footnote)
                 }
-                .disabled(recorder.pending == 0 && recorder.pendingReports == 0)
-            }
-            if recorder.unreadable > 0 {
-                Text("\(recorder.unreadable) 段无法读取，原件已保留。").font(.footnote)
+                if recorder.pending > 0 || recorder.pendingReports > 0 || !recorder.needsReview {
+                    Button {
+                        recorder.retry()
+                        WKInterfaceDevice.current().play(.click)
+                    } label: {
+                        Label(recorder.pending > 0 ? "重试同步 · \(recorder.pending) 段" :
+                                (recorder.pendingReports > 0 ? "重试同步统计" : "暂无可传片段"),
+                              systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .disabled(recorder.pending == 0 && recorder.pendingReports == 0)
+                }
             }
             if recorder.pendingReports > 0 {
                 Text("待传耗电统计 · \(recorder.pendingReports) 次").font(.footnote).foregroundStyle(.secondary)

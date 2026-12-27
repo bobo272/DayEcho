@@ -26,7 +26,10 @@ final class WatchRecorder: NSObject, ObservableObject {
     private var currentSession: RecordingSession?
     private var starting = false
     @Published private(set) var restoringOutbox = false
-    @Published private(set) var unreadable = 0
+    @Published private(set) var directoryUnavailable = false
+    @Published private var unreadableFiles = Set<URL>()
+    var unreadable: Int { unreadableFiles.count }
+    var needsReview: Bool { directoryUnavailable || unreadable > 0 }
     private var lastStatus: WatchStatus?
     private var failedStatus: WatchStatus?
     private var protectBattery = true
@@ -42,7 +45,7 @@ final class WatchRecorder: NSObject, ObservableObject {
     private var engine: AVAudioEngine?
     private var pipeline: AudioPipeline?
     private var observers = [NSObjectProtocol]()
-    private var outbox = [UUID: WatchClip]()
+    private var outbox = RecordingOutbox<WatchClip>(start: \.startedAt)
     private var audioDelivery = WatchDelivery(limit: 8)
     private var wakeAt: Date?
     private var watchdog: Task<Void, Never>?
@@ -56,6 +59,27 @@ final class WatchRecorder: NSObject, ObservableObject {
             UserDefaults.standard.removeObject(forKey: activeKey)
             errorMessage = "上次录音意外结束，最后一段可能不完整。请手动重新开始。"
         }
+        loadOutbox()
+        session?.delegate = self
+        session?.activate()
+    }
+
+    private func finishRecovery(_ restored: [(file: URL, clip: WatchClip?)]) {
+        // A receipt can arrive while AVAudioFile is reopening the previous session.
+        var damaged = Set<URL>()
+        for entry in restored where FileManager.default.fileExists(atPath: entry.file.path) {
+            if let clip = entry.clip { outbox[clip.id] = clip }
+            else { damaged.insert(entry.file) }
+        }
+        unreadableFiles = damaged
+        restoringOutbox = false
+        if !damaged.isEmpty && errorMessage == nil {
+            errorMessage = "有片段暂时无法读取。原件已保留，可在「记录与同步」重新检查。"
+        }
+    }
+
+    private func loadOutbox() {
+        guard !starting, pipeline == nil, !restoringOutbox else { return }
         do {
             let fm = FileManager.default
             var directory = WatchClip.directory
@@ -65,39 +89,46 @@ final class WatchRecorder: NSObject, ObservableObject {
             try directory.setResourceValues(flags)
             let files = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
                 .filter { $0.pathExtension == "m4a" }
-            if !files.isEmpty {
-                restoringOutbox = true
-                Task {
-                    let restored = await Task.detached(priority: .utility) {
-                        files.map { (file: $0, clip: try? WatchClip.recover($0)) }
-                    }.value
-                    finishRecovery(restored)
-                    flush()
-                }
-            }
+            directoryUnavailable = false
+            recover(files)
         } catch {
-            errorMessage = "无法读取录音目录，请检查可用空间。"
+            directoryUnavailable = true
+            if errorMessage == nil {
+                errorMessage = "暂时无法打开录音目录。请检查手表可用空间，再到「记录与同步」重新检查。"
+            }
         }
-        session?.delegate = self
-        session?.activate()
     }
 
-    private func finishRecovery(_ restored: [(file: URL, clip: WatchClip?)]) {
-        // A receipt can arrive while AVAudioFile is reopening the previous session.
-        var damaged = 0
-        for entry in restored where FileManager.default.fileExists(atPath: entry.file.path) {
-            if let clip = entry.clip { outbox[clip.id] = clip }
-            else { damaged += 1 }
+    private func recover(_ files: [URL]) {
+        guard !restoringOutbox, !files.isEmpty else { return }
+        restoringOutbox = true
+        Task {
+            let restored = await Task.detached(priority: .utility) {
+                files.map { file in
+                    autoreleasepool { (file: file, clip: try? WatchClip.recover(file)) }
+                }
+            }.value
+            finishRecovery(restored)
+            flush()
         }
-        unreadable = damaged
-        restoringOutbox = false
-        if damaged > 0 && errorMessage == nil {
-            errorMessage = "有未完整保存的片段，已保留在手表。"
+    }
+
+    func recheckUnreadable() {
+        if directoryUnavailable {
+            loadOutbox()
+            if !directoryUnavailable { resumeSync() }
+        } else {
+            // A directory rescan could try to transfer a still-open recording.
+            recover(Array(unreadableFiles))
         }
     }
 
     func start(continuous: Bool = false, protect: Bool = true, limit: RecordingLimit = .manual) {
         guard !starting, pipeline == nil else { return }
+        if directoryUnavailable {
+            loadOutbox()
+            guard !directoryUnavailable else { return }
+        }
         starting = true
         errorMessage = nil
         status = "正在准备"
@@ -318,6 +349,7 @@ final class WatchRecorder: NSObject, ObservableObject {
     }
 
     private func syncReports() {
+        guard !directoryUnavailable else { return }
         defer { scheduleRetry() }
         do {
             let waiting = try reports.load()
@@ -366,11 +398,12 @@ final class WatchRecorder: NSObject, ObservableObject {
     }
 
     private func publishStatus() {
-        guard !restoringOutbox, recording || pipeline == nil, let session,
+        guard !directoryUnavailable, !restoringOutbox, recording || pipeline == nil, let session,
               session.activationState == .activated else { return }
         let mode: WatchStatus.Mode = recording ? (continuous ? .continuous : .speech) : .idle
         let item = WatchStatus(date: .now, mode: mode, elapsed: recording ? Int(elapsed) : 0,
-                               saved: recording ? Int(min(elapsed, saved)) : 0, pending: outbox.count)
+                               saved: recording ? Int(min(elapsed, saved)) : 0, pending: outbox.count,
+                               unreadable: unreadable > 0 ? unreadable : nil)
         guard item.valid(now: .now), item.shouldPublish(after: lastStatus, failed: failedStatus),
               let data = try? JSONEncoder().encode(item) else { return }
         do {
@@ -392,8 +425,7 @@ final class WatchRecorder: NSObject, ObservableObject {
         let busy = Set(session.outstandingFileTransfers.compactMap {
             ($0.file.metadata?["id"] as? String).flatMap(UUID.init(uuidString:))
         })
-        let next = audioDelivery.reserve(outbox.values.sorted { $0.startedAt < $1.startedAt }.map(\.id),
-                                         outstanding: busy, now: Date())
+        let next = audioDelivery.reserve(outbox.oldestFirst(), outstanding: busy, now: Date())
         for id in next {
             if let clip = outbox[id] { session.transferFile(clip.file, metadata: clip.metadata) }
         }
@@ -427,6 +459,7 @@ final class WatchRecorder: NSObject, ObservableObject {
         do {
             if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
             try? FileManager.default.removeItem(at: WatchClip.marksURL(for: id))
+            if unreadableFiles.contains(file) { unreadableFiles.remove(file) }
             outbox[id] = nil
             audioDelivery.forget(id)
             flush()

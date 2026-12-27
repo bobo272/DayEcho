@@ -67,4 +67,37 @@ final class WatchStatusTests: XCTestCase {
         XCTAssertEqual(count,144)
         XCTAssertTrue(sample(86_400,.idle).shouldPublish(after:latest))
     }
+
+    func testOptionalUnreadableCountPreservesEarlierReportsAndPrivacy() throws {
+        let legacy = sample(0, .idle, pending: 0)
+        let data = try JSONEncoder().encode(legacy)
+        XCTAssertEqual(WatchStatus.read(data, now: now)?.unreadableCount, 0)
+        var item = legacy
+        item.unreadable = 2
+        let updated = try JSONEncoder().encode(item)
+        XCTAssertEqual(WatchStatus.read(updated, now: now)?.unreadableCount, 2)
+        let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: updated) as? [String:Any])
+        XCTAssertEqual(Set(fields.keys), ["date","mode","elapsed","saved","pending","unreadable"])
+        for count in [-1, 1_000_001] {
+            item.unreadable = count
+            XCTAssertNil(WatchStatus.read(try JSONEncoder().encode(item), now: now))
+        }
+    }
+
+    func testReviewOnsetAndResolutionBypassThrottlingWithoutPerFileUpdates() {
+        for mode in [WatchStatus.Mode.speech, .idle] {
+            let start = sample(0, mode, pending: 0)
+            var issue = sample(1, mode, pending: 0)
+            issue.unreadable = 3
+            var fewer = sample(2, mode, pending: 0)
+            fewer.unreadable = 2
+            let clear = sample(3, mode, pending: 0)
+            XCTAssertTrue(issue.shouldPublish(after: start))
+            XCTAssertFalse(fewer.shouldPublish(after: issue))
+            XCTAssertFalse(fewer.shouldPublish(after: start, failed: issue))
+            XCTAssertTrue(clear.shouldPublish(after: issue))
+            XCTAssertTrue(clear.shouldPublish(after: nil, failed: fewer))
+            XCTAssertFalse(sample(5, mode, pending: 0).shouldPublish(after: clear))
+        }
+    }
 }

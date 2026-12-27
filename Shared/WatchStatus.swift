@@ -9,6 +9,9 @@ struct WatchStatus: Codable, Equatable {
     let elapsed: Int
     let saved: Int
     let pending: Int
+    // Absent on earlier versions and when every file is readable.
+    var unreadable: Int?
+    var unreadableCount: Int { unreadable ?? 0 }
 
     var active: Bool { mode != .idle }
     var label: String {
@@ -22,7 +25,8 @@ struct WatchStatus: Codable, Equatable {
     func valid(now: Date) -> Bool {
         (-120...86400).contains(now.timeIntervalSince(date)) &&
         (0...2_678_400).contains(elapsed) && (0...elapsed).contains(saved) &&
-        (active || elapsed == 0) && (0...1_000_000).contains(pending)
+        (active || elapsed == 0) && (0...1_000_000).contains(pending) &&
+        (0...1_000_000).contains(unreadableCount)
     }
     static func read(_ data: Data?, now: Date = .now) -> WatchStatus? {
         guard let data, data.count <= 512, let item = try? JSONDecoder().decode(Self.self, from: data),
@@ -34,10 +38,12 @@ struct WatchStatus: Codable, Equatable {
     func shouldPublish(after previous: Self?, failed: Self? = nil) -> Bool {
         if let failed {
             let age = date.timeIntervalSince(failed.date)
-            return mode != failed.mode || (!active && failed.pending > 0 && pending == 0)
+            return mode != failed.mode || (failed.unreadableCount > 0 && unreadableCount == 0)
+                || (!active && failed.pending > 0 && pending == 0)
                 || age < -120 || age >= 60
         }
         guard let old = previous, old.mode == mode else { return true }
+        if (unreadableCount > 0) != (old.unreadableCount > 0) { return true }
         let age = date.timeIntervalSince(old.date)
         if age < -120 { return true }
         if active { return age >= 600 }
