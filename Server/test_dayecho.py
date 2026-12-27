@@ -1,6 +1,8 @@
 """独立集成测试。仅连接本机临时端口，禁用真实凭据、模型、剪贴板。"""
 
+import base64
 import concurrent.futures
+import hashlib
 from contextlib import nullcontext
 import http.client
 import json
@@ -45,7 +47,7 @@ class DayEchoTests(unittest.TestCase):
         threading.Thread(target=self.server.serve_forever, args=(0.03,), daemon=True).start()
         self.addCleanup(self.server.shutdown)
 
-    def request(self, path, body=None, authorize=True, summary=None, budget=False):
+    def request(self, path, body=None, authorize=True, summary=None, budget=False, extra=None):
         conn = http.client.HTTPSConnection(*self.server.server_address, context=self.context, timeout=10)
         try:
             headers = {"Content-Type": "audio/mp4", "X-Clip-ID": self.uid}
@@ -55,6 +57,7 @@ class DayEchoTests(unittest.TestCase):
                 headers["X-DayEcho-Summary"] = summary
             if budget:
                 headers["X-DayEcho-Budget"] = "1"
+            headers.update(extra or {})
             if isinstance(body, dict):
                 headers["Content-Type"] = "application/json"
                 body = engine.compact(body).encode()
@@ -119,6 +122,91 @@ class DayEchoTests(unittest.TestCase):
             api.assert_not_called()
             parser.assert_not_called()
             cli.assert_called_once()
+
+    def test_recover_a_completed_journal_without_a_body_or_new_charge(self):
+        self.live()
+        self.start()
+        key = str(uuid.uuid4())
+        hint = {"X-DayEcho-Results": "1"}
+        headers = {"X-DayEcho-Result-ID": key.upper()}
+        self.assertNotIn("resultLookup", self.request("/health")[1])
+        self.assertTrue(self.request("/health", extra=hint)[1]["resultLookup"])
+        result = engine.digest(self.case, "mock", None)
+        fingerprint = base64.b64encode(hashlib.sha256(engine.compact(self.case).encode()).digest()).decode()
+        with patch("engine.codex_digest", return_value=engine.compact(result)) as cli, \
+                patch("engine.api", side_effect=AssertionError):
+            for _ in range(2):
+                self.assertEqual(self.request("/v1/digest", self.case, summary="codex", extra=headers), (200, result))
+            for _ in range(2):
+                self.assertEqual(self.request("/v1/digest-result", summary="codex", extra=headers),
+                                 (200, {"id": key, "fingerprint": fingerprint, "digest": result}))
+            changed = dict(self.case, date="2026-12-30")
+            self.assertEqual(self.request("/v1/digest", changed, summary="codex", extra=headers)[0], 409)
+            self.assertEqual(self.request("/health", budget=True)[1]["digestBudget"]["used"], 1)
+            cli.assert_called_once()
+        # Moving a listener retains the service. A fresh process has no lookup table on disk.
+        service = self.server.service
+        with dayecho.Server("127.0.0.1", 0, service=service) as other:
+            self.assertEqual(other.service.results.find(key)["digest"], result)
+        self.assertIsNone(dayecho.Service().results.find(key))
+
+    def test_result_lookup_requires_current_approval_and_never_generates(self):
+        self.live()
+        self.start()
+        headers = {"X-DayEcho-Result-ID": str(uuid.uuid4())}
+        path = "/v1/digest-result"
+        with patch.object(self.server.service, "digest", side_effect=AssertionError) as calls:
+            self.assertEqual(self.request(path, authorize=False, summary="codex", extra=headers)[0], 401)
+            self.assertEqual(self.request(path, summary="api", extra=headers)[0], 409)
+            self.assertEqual(self.request(path, summary="codex")[0], 400)
+            self.assertEqual(self.request(path, summary="codex", extra={"X-DayEcho-Result-ID": "ignored"})[0], 400)
+            self.assertEqual(self.request(path, summary="codex", extra=headers)[0], 404)
+            self.assertEqual(self.request(path, self.case, summary="codex", extra=headers)[0], 404)
+            calls.assert_not_called()
+        self.assertEqual(self.request("/health", budget=True)[1]["digestBudget"]["used"], 0)
+
+    def test_result_lookup_during_a_slow_model_does_not_wait_or_submit(self):
+        self.live()
+        self.start()
+        headers = {"X-DayEcho-Result-ID": str(uuid.uuid4())}
+        result = engine.digest(self.case, "mock", None)
+        started, finish = threading.Event(), threading.Event()
+
+        def paused(_):
+            started.set()
+            if not finish.wait(4):
+                raise AssertionError("timeout")
+            return engine.compact(result)
+
+        with patch("engine.codex_digest", side_effect=paused) as cli, concurrent.futures.ThreadPoolExecutor(1) as pool:
+            sending = pool.submit(self.request, "/v1/digest", self.case, summary="codex", extra=headers)
+            try:
+                self.assertTrue(started.wait(2))
+                self.assertEqual(self.request("/v1/digest-result", summary="codex", extra=headers)[0], 404)
+            finally:
+                finish.set()
+            self.assertEqual(sending.result(), (200, result))
+            self.assertEqual(self.request("/v1/digest-result", summary="codex", extra=headers)[1]["digest"], result)
+            cli.assert_called_once()
+
+    def test_recent_journal_memory_and_time_bounds(self):
+        store = dayecho.RecentResults(90)
+        store.MAX_ITEMS = 2
+        value = {"journal": "中文"}
+        store.MAX_BYTES = 2 * len(engine.compact(value).encode())
+        with patch("dayecho.time.time", return_value=100):
+            for key in ("a", "b", "c"):
+                store.remember(key, "test", value)
+            self.assertIsNone(store.find("a"))
+            self.assertIsNotNone(store.find("b"))
+            store.remember("d", "test", {"journal": "text" * 6})
+            self.assertIsNone(store.find("c"))
+            self.assertIsNotNone(store.find("d"))
+            store.remember("huge", "test", {"journal": "text" * 100})
+            self.assertIsNone(store.find("huge"))
+        with patch("dayecho.time.time", return_value=190):
+            self.assertIsNone(store.find("d"))
+            self.assertFalse(store.items)
 
     def test_sorted_non_overlapping_plan_until_midnight(self):
         def slot(title, time, minutes):

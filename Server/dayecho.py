@@ -1,5 +1,6 @@
 """DayEcho 小型个人 HTTPS 服务。Python 3.9+，只使用标准库。"""
 
+import base64
 import datetime as dt
 import hashlib
 import hmac
@@ -121,6 +122,45 @@ class Ledger:
             return result
 
 
+class RecentResults:
+    """A bounded, process-local copy of completed journals for bodyless lookup after a lost reply."""
+
+    MAX_ITEMS = 24
+    MAX_BYTES = 8_000_000
+
+    def __init__(self, ttl):
+        self.ttl = ttl or 86400  # A zero disk TTL uses the existing memory-only policy.
+        self.lock = threading.Lock()
+        self.items = {}
+
+    def cleanup(self):
+        now = time.time()
+        with self.lock:
+            for key, (created, _, _) in list(self.items.items()):
+                if not 0 <= now - created < self.ttl:
+                    del self.items[key]
+
+    def remember(self, key, fingerprint, result):
+        payload = compact(result).encode()
+        if len(payload) > self.MAX_BYTES:
+            return
+        self.cleanup()
+        with self.lock:
+            self.items[key] = (time.time(), fingerprint, payload)
+            size = sum(len(item[2]) for item in self.items.values())
+            while len(self.items) > self.MAX_ITEMS or size > self.MAX_BYTES:
+                size -= len(self.items.pop(next(iter(self.items)))[2])
+
+    def find(self, key):
+        self.cleanup()
+        with self.lock:
+            item = self.items.get(key)
+        if item is None:
+            return None
+        _, fingerprint, payload = item
+        return {"id": key, "fingerprint": fingerprint, "digest": json.loads(payload)}
+
+
 class Service:
     def __init__(self):
         token = os.environ.get("DAYECHO_TOKEN", "")
@@ -143,21 +183,34 @@ class Service:
         if not 0 <= self.seconds <= 86400 or not 0 <= self.calls <= 100:
             raise ValueError("请检查每日预算设置。")
         self.ledger = Ledger(state_dir())
+        self.results = RecentResults(self.ledger.ttl)
         self.digest_lock = threading.Lock()
 
-    def digest(self, data):
+    def digest(self, data, result_id=None, fingerprint=None):
         if self.mode == "mock":
             return engine.digest(data, self.summary, None)
-        # 同一 Mac 的两次整理不能靠同一份剩余次数同时通过检查。
+        # A Wi-Fi handoff shares this lock and the result window with the new listener.
         with self.digest_lock:
-            # Replay a complete earlier result without invoking a provider or reserving budget.
-            if time.monotonic() < self.ledger.compat_until:
-                try:
-                    return engine.digest(data, self.summary, self.cached_summary,
-                                         item_size=lambda item, _: len(compact(item)))
-                except (CacheMiss, Problem):
-                    pass  # Apply normal validation and preflight to the new layout.
-            return engine.digest(data, self.summary, self.summarize, self.check_layer)
+            if result_id:
+                previous = self.results.find(result_id)
+                if previous:
+                    if previous["fingerprint"] != fingerprint:
+                        raise Problem(409, "这次提交的内容已变化，请重新核对。")
+                    return previous["digest"]
+            result = self._generate(data)
+            if result_id:
+                self.results.remember(result_id, fingerprint, result)
+            return result
+
+    def _generate(self, data):
+        # Replay a complete earlier result without invoking a provider or reserving budget.
+        if time.monotonic() < self.ledger.compat_until:
+            try:
+                return engine.digest(data, self.summary, self.cached_summary,
+                                     item_size=lambda item, _: len(compact(item)))
+            except (CacheMiss, Problem):
+                pass  # Apply normal validation and preflight to the new layout.
+        return engine.digest(data, self.summary, self.summarize, self.check_layer)
 
     def cached_summary(self, material, validate):
         fingerprint = sha(material.encode())
@@ -203,12 +256,28 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def result_id(self, service):
+        values = self.headers.get_all("X-DayEcho-Result-ID", [])
+        if not values:
+            return None
+        if service.mode != "live" or self.headers.get_all("X-DayEcho-Summary", []) != [service.summary]:
+            raise Problem(409, "Mac 汇总方式已改变，请重新核对。")
+        try:
+            value = uuid.UUID(values[0])
+        except ValueError:
+            value = None
+        if not value or value.version != 4 or len(values) != 1 or values[0].lower() != str(value):
+            raise Problem(400, "整理结果编号无效。")
+        return str(value)
+
     def request_json(self):
         service = self.server.service
         if not hmac.compare_digest(self.headers.get("Authorization", "").encode(), service.auth):
             raise Problem(401, "配对口令无效，请重新配对。")
         if self.command == "GET" and self.path == "/health":
             health = {"mode": service.mode, "summary": service.summary, "audioEnabled": service.audio_enabled}
+            if service.mode == "live" and self.headers.get_all("X-DayEcho-Results", []) == ["1"]:
+                health["resultLookup"] = True
             if self.headers.get_all("X-DayEcho-Expect", []) == ["100-continue"]:
                 health["acceptsContinue"] = True
             if service.mode == "live" and self.headers.get_all("X-DayEcho-Budget", []) == ["1"]:
@@ -217,9 +286,19 @@ class Handler(BaseHTTPRequestHandler):
                 except sqlite3.Error:
                     pass  # 可选读数失败时仍可验证配对。
             return health
+        if self.command == "GET" and self.path == "/v1/digest-result":
+            key = self.result_id(service)
+            if not key or self.headers.get("Transfer-Encoding") or self.headers.get_all("Content-Length", []) not in ([], ["0"]):
+                raise Problem(400, "取回结果只需编号，不接收正文。")
+            # Never submit text, reserve budget or call a provider on lookup, including a miss.
+            result = service.results.find(key)
+            if result is None:
+                raise Problem(404, "Mac 暂无可取回的结果。可能仍在整理，或服务已重启、结果已过期。")
+            return result
         if self.command != "POST" or self.path not in ("/v1/transcribe", "/v1/digest"):
             raise Problem(404, "没有这个接口。")
         audio = self.path == "/v1/transcribe"
+        result_id = None if audio else self.result_id(service)
         if not audio:
             routes = self.headers.get_all("X-DayEcho-Summary", [])
             # Pin consent to this request, even if the service restarted after /health.
@@ -251,6 +330,9 @@ class Handler(BaseHTTPRequestHandler):
             obj = json.loads(data.decode("utf-8"))
         except (ValueError, RecursionError):
             raise Problem(400, "无法读取 JSON。")
+        if result_id:
+            digest = base64.b64encode(hashlib.sha256(data).digest()).decode("ascii")
+            return service.digest(obj, result_id, digest)
         return service.digest(obj)
 
     def do_GET(self):
@@ -289,6 +371,7 @@ class Server(ThreadingHTTPServer):
         if self.service.mode == "live" and time.monotonic() >= self.next_cleanup:
             if not self.service.ledger.lock.locked():
                 self.service.ledger.cleanup()
+                self.service.results.cleanup()
                 self.next_cleanup = time.monotonic() + 900
 
     def finish_request(self, request, address):
