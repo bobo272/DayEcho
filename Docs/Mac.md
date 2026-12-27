@@ -26,6 +26,20 @@ Connect both devices to the same trusted local network and open DayEcho. Plan A 
 
 DayEcho checks the paired Mac when the network changes in the foreground. If the Mac is offline, retries start after four seconds and gradually slow to once every two minutes. A pending request can shorten the wait. If local network access is denied, enable it in Settings. DayEcho still needs a route to the original Mac and verifies its certificate before sending any content.
 
+## Read the next connection estimate
+
+A Mac can go to sleep while both devices stay on the same Wi-Fi. If a manual check finds the service offline, the iPhone reschedules its next check. Keep DayEcho open. The estimate appears in the Mac section of Settings and in the Journal when you have text to organize.
+
+- **再次检查连接** checks whether the service is available. Previously approved work can resume once the Mac is reachable. Pending work, a change of network or system scheduling can affect the estimate.
+- If **Local Network access** is needed, tap **打开系统设置**, allow access for DayEcho, then return. With accessibility text sizes, this button reads **去设置**.
+- **取消等待** removes the queued request and keeps the source text on iPhone. It leaves work already in progress and separately enabled daily summaries alone.
+
+<p align="center">
+  <img src="../Screenshots/MacNextCheck.png" width="235" alt="Estimated next check for the Mac on the Journal page">
+  &nbsp;
+  <img src="../Screenshots/MacWaiting.png" width="235" alt="A queued request, its expiry and its cancel button">
+</p>
+
 ## Keep existing permissions after a Wi-Fi change
 
 Open DayEcho while the iPhone and Mac are on the same network. If discovery fails but the devices can reach each other, open `Server/ShowPairing.command` on the Mac. In **设置 → 更新配对**, scan the new code or use `Pair.command` to paste it.
