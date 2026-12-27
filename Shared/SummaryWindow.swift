@@ -28,6 +28,37 @@ struct SummaryWindow: Equatable {
     func contains(_ clip: Clip) -> Bool { start <= clip.start && clip.start < end }
 }
 
+/// Only matching IDs cross back to the UI. A changed query, date, zone or archive
+/// must hide all bulk actions on the previous result, even before the next task runs.
+struct ScopeSearch: Equatable, Sendable {
+    let day: String
+    let query: String
+    let revision: UInt
+    var zone = TimeZone.current
+
+    struct Result: Sendable {
+        fileprivate let request: ScopeSearch
+        fileprivate let ids: Set<String>
+    }
+
+    func find(in rows: [Clip]) -> Result? {
+        let terms = query.split(whereSeparator: { $0.isWhitespace }).map(SearchTerm.init)
+        var ids = Set<String>()
+        for (i, row) in rows.enumerated() {
+            if i % 32 == 0, Task.isCancelled { return nil }
+            if terms.allSatisfy({ $0.matches(row) }) { ids.insert(row.id) }
+        }
+        return Result(request: self, ids: ids)
+    }
+
+    /// nil means still searching. An empty array means no matches.
+    func matches(_ rows: [Clip], using result: Result?) -> [Clip]? {
+        if query.isEmpty { return rows }
+        guard let result, result.request == self else { return nil }
+        return rows.filter { result.ids.contains($0.id) }
+    }
+}
+
 /// A bulk decision is valid only for the list displayed when the user made it.
 /// Keeping matches is subtractive. An earlier exclusion cannot turn into an opt-in.
 struct ScopeDecision {

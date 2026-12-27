@@ -7,6 +7,7 @@ struct SummaryScope: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var size
     @State private var query = ""
+    @State private var result: ScopeSearch.Result?
     @State private var window: SummaryWindow?
     @State private var choosingTime = false
     @State private var proposed: ScopeDecision?
@@ -14,13 +15,16 @@ struct SummaryScope: View {
     @State private var failure = ""
 
     var body: some View {
-        let rows = book.archive.clips(on: day)
-        let terms = query.split(whereSeparator: { $0.isWhitespace }).map(SearchTerm.init)
-        let matching = terms.isEmpty ? rows : rows.filter { row in terms.allSatisfy { $0.matches(row) } }
+        let rows = !book.demo && book.key == day ? book.rows : book.archive.clips(on: day)
+        let search = ScopeSearch(day: day, query: query.trimmingCharacters(in: .whitespacesAndNewlines),
+                                 revision: book.archiveRevision)
+        let found = search.matches(rows, using: result)
+        let searching = found == nil
+        let matching = found ?? []
         let visible = window.map { matching.filter($0.contains) } ?? matching
-        let filtered = window != nil || !terms.isEmpty
+        let filtered = window != nil || !search.query.isEmpty
         let selected = visible.filter(\.participates)
-        let outside = filtered ? rows.filter(\.participates).count - selected.count : 0
+        let outside = filtered && !searching ? rows.filter(\.participates).count - selected.count : 0
         let approved = rows.filter(\.summaryReady).count
         NavigationStack {
             List {
@@ -48,7 +52,7 @@ struct SummaryScope: View {
                             }
                         }
                     }
-                    if let restoration, restoration.stillCurrent(rows) {
+                    if !searching, let restoration, restoration.stillCurrent(rows) {
                         Button("恢复刚移除的 \(restoration.ids.count) 条", systemImage: "arrow.uturn.backward") {
                             proposed = restoration
                         }.frame(minHeight: 44).accessibilityIdentifier("restoreScope")
@@ -61,7 +65,9 @@ struct SummaryScope: View {
                     Text("更改立即保存。未选记录不用于之后的日记、待办和当天原文导出，仍可在本机查找与加密备份。")
                 }
                 Section {
-                    if visible.isEmpty {
+                    if searching {
+                        ProgressView("正在查找…").frame(maxWidth: .infinity)
+                    } else if visible.isEmpty {
                         if window != nil {
                             ContentUnavailableView("这个时段没有匹配记录", systemImage: "clock",
                                                    description: Text("试试其他时段，或清除搜索条件。"))
@@ -95,7 +101,7 @@ struct SummaryScope: View {
                         ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
                         : AnyLayout(HStackLayout())
                     layout {
-                        Text("已选 \(selected.count) / \(visible.count)")
+                        if !searching { Text("已选 \(selected.count) / \(visible.count)") }
                         if !size.isAccessibilitySize { Spacer() }
                         if !visible.isEmpty {
                             if selected.isEmpty {
@@ -118,10 +124,17 @@ struct SummaryScope: View {
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: size.isAccessibilitySize ? .automatic : .always),
                         prompt: size.isAccessibilitySize ? "查找" : "查找文字、来源或时间")
             .scrollDismissesKeyboard(.interactively)
+            .task(id: search) {
+                guard !search.query.isEmpty else { result = nil; return }
+                let work = Task.detached(priority: .userInitiated) { search.find(in: rows) }
+                let value = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+                if !Task.isCancelled { result = value }
+            }
             .toolbar {
                 if Clock.interval(day) != nil {
                     ToolbarItem(placement: .topBarLeading) {
                         Button("时段", systemImage: "clock") { choosingTime = true }
+                            .disabled(searching)
                             .accessibilityLabel("按时段筛选").accessibilityIdentifier("scopeTime")
                     }
                 }

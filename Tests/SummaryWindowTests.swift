@@ -10,6 +10,42 @@ final class SummaryWindowTests: XCTestCase {
              origin: "Apple Watch", text: text, excludedFromSummary: excluded ? true : nil)
     }
 
+    func testSearchRejectsStaleBulkActionsAndDistinguishesNoMatches() throws {
+        let rows = [row(0, text: "天文课"), row(100, text: "复习"), row(200, excluded: true, text: "天文课")]
+        let date = rows[0].day
+        let first = ScopeSearch(day: date, query: "天文课", revision: 2)
+        let result = try XCTUnwrap(first.find(in: rows))
+        XCTAssertNil(first.matches(rows, using: nil))
+        let visible = try XCTUnwrap(first.matches(rows, using: result))
+        XCTAssertEqual(visible, [rows[0], rows[2]])
+        XCTAssertEqual(ScopeDecision(.keep, matches: visible, in: rows)?.ids, [rows[1].id])
+        let next = ScopeSearch(day: date, query: "流星雨", revision: 2)
+        XCTAssertNil(next.matches(rows, using: result))
+        XCTAssertEqual(next.matches(rows, using: next.find(in: rows)), [])
+        XCTAssertNil(ScopeSearch(day: date, query: first.query, revision: 3).matches(rows, using: result))
+        let anotherDay = Clock.day(start.addingTimeInterval(2 * 86_400))
+        XCTAssertNil(ScopeSearch(day: anotherDay, query: first.query, revision: 2).matches(rows, using: result))
+        var moved = first
+        moved.zone = try XCTUnwrap(TimeZone(secondsFromGMT: first.zone.secondsFromGMT() == 0 ? 3600 : 0))
+        XCTAssertNil(moved.matches(rows, using: result))
+        XCTAssertEqual(ScopeSearch(day: date, query: "", revision: 3).matches(rows, using: result), rows)
+    }
+
+    func testScopeSearchPreservesChineseDatesAndCancellation() async throws {
+        var feb = row(0, text: "天文课")
+        feb.start = try XCTUnwrap(Clock.parse("2026-02-26 10:00"))
+        var dec = row(1, text: "天文课")
+        dec.start = try XCTUnwrap(Clock.parse("2026-12-26 10:00"))
+        let search = ScopeSearch(day: feb.day, query: "２月２６日 天文课", revision: 1)
+        let rows = [feb, dec]
+        XCTAssertEqual(search.matches(rows, using: search.find(in: rows)), [feb])
+        let cancelled = await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return search.find(in: rows)
+        }.value
+        XCTAssertNil(cancelled)
+    }
+
     func testAdjacentLessonsUseStartTimeWithoutTrimming() throws {
         let one = try XCTUnwrap(SummaryWindow(from: start, minutes: 45, in: day))
         let two = try XCTUnwrap(SummaryWindow(from: one.end, minutes: 90, in: day))
