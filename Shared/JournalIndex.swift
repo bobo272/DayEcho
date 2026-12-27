@@ -10,16 +10,26 @@ enum JournalIndex {
     struct TranscriptSave {
         let archive: Archive
         let data: Data
+        let history: JournalHistory?
         private let revision: UInt
 
         init?(_ result: Clip, original: Clip, in current: Archive, revision: UInt,
-              consent: UUID?, now: Date = .now) throws {
+              consent: UUID?, now: Date = .now, history: JournalHistory? = nil,
+              reuseHistory: Bool = false) throws {
             var next = current
             guard next.applyTranscript(result, original: original) else { return nil }
             next.pruneSummaries(consent: consent, now: now)
             self.revision = revision
             archive = next
-            data = try JSONEncoder().encode(next)
+            if reuseHistory {
+                let encoded = try JournalHistory.encode(next, updating: original.id,
+                                                        revision: revision, previous: history)
+                data = encoded.data
+                self.history = encoded.history
+            } else {
+                data = try JSONEncoder().encode(next)
+                self.history = nil
+            }
         }
 
         func stillCurrent(revision: UInt, consent: UUID?, now: Date = .now) -> Bool {
