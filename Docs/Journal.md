@@ -4,6 +4,12 @@
 
 To try a summary, [connect a Mac](Mac.md) and use a date with just one fictional note. Review the proposed schedule before saving anything to Calendar.
 
+## Switching dates
+
+Choose another day with the calendar, list or arrows to start at the top of its timeline and journal. Incoming clips, transcription updates and reselecting the same date leave the current position alone. Saving a new note still brings it into view.
+
+The tab bar expands at the top of the page. At accessibility text sizes, all three tabs stay visible while you scroll.
+
 ## Choose which text to summarize
 
 Suppose you recorded a class and wrote a personal note at lunch. Open **日志 → 整理范围** (Journal → Included records), search by keyword or time and deselect the lunch note. **导出所选原文** exports the selected text offline so you can review it before requesting a summary.

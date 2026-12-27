@@ -125,7 +125,7 @@ xcodebuild -project DayEcho.xcodeproj -scheme DayEcho -configuration Release \
 python3 -B Verification/ui_check.py
 ```
 
-脚本会新建临时模拟器和测试工程，验证「使用前检查」、重启后继续写草稿、排除手记和冲突索引保护。核对两项 XCTest 结果后会清理临时模拟器和工程。测试只用虚构手记与占位文件，不录音、不配对、不调用模型。
+脚本会新建临时模拟器和测试工程。三项 XCTest 覆盖「使用前检查」、重启后继续写草稿、排除手记、大字号换日和冲突索引保护。核对测试结果后会清理临时模拟器和工程。测试只用虚构手记与占位文件，不录音、不配对、不调用模型。
 
 ## 第三方组件
 

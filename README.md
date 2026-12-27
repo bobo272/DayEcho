@@ -125,7 +125,7 @@ Run this separately on a Mac with an available iPhone simulator configuration.
 python3 -B Verification/ui_check.py
 ```
 
-The script creates a new simulator and a temporary test project. It checks setup, draft recovery after relaunch, exclusion from summaries and recovery from a conflicting index. It verifies both XCTest results, then removes its simulator and scratch project. It uses a fictional note and a placeholder file, with no recording, pairing or model request.
+The script creates a new simulator and a temporary test project. Three XCTest cases cover setup, draft recovery, text exclusions, date navigation at a larger text size and conflicting index protection. It checks the results and removes its simulator and scratch project. The tests use fictional notes and a placeholder file. They never record audio, pair with a Mac or call a model.
 
 ## Third-party software
 
