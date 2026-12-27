@@ -157,6 +157,32 @@ final class JournalFlow: XCTestCase {
         XCTAssertTrue(records.firstMatch.label.contains("2026年2月26日"))
     }
 
+    func testFilteredPreview() {
+        launch(["-journal", "-audio", "NO"])
+        defer { app.terminate() }
+        tap("summaryScope")
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 6))
+        field.tap()
+        field.typeText("Lunar")
+        tap("previewMatches")
+        let items = app.descendants(matching: .any)
+        let result = items.matching(identifier: "localResult").firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["localCloud"].exists)
+        tap("localSources")
+        XCTAssertTrue(items.matching(identifier: "reviewLine-0").firstMatch.waitForExistence(timeout: 6))
+        XCTAssertFalse(items.matching(identifier: "reviewLine-1").firstMatch.exists)
+        tap("closeSourceReview")
+        tap("localClose")
+        XCTAssertTrue(result.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "Lunar")
+        tap("清除文本")
+        XCTAssertTrue(app.buttons["previewMatches"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["已选 2 / 3"].waitForExistence(timeout: 5))
+    }
+
     func testConflictingIndex() {
         launch()
         defer { app.terminate() }

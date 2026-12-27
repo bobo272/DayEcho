@@ -6,7 +6,7 @@ struct SourceReviewPage: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        if !book.demo && book.ready && review.input == book.journalInput {
+        if !book.demo && book.ready && review.isCurrent(book.journalInput) {
             NavigationStack {
                 let rows = book.rows
                 let excluded = rows.filter { !$0.participates }.count
@@ -56,10 +56,14 @@ private struct ReviewedLines: View {
                     }
                     LabeledContent(review.input.date, value: "\(lines.count) 条原文")
                     if let details { LabeledContent("原文字符数", value: details.characters.formatted()) }
-                    if pending > 0 { LabeledContent("已选待转写", value: "\(pending) 条") }
-                    if excluded > 0 { LabeledContent("已排除", value: "\(excluded) 条") }
+                    if !review.isFilteredPreview {
+                        if pending > 0 { LabeledContent("已选待转写", value: "\(pending) 条") }
+                        if excluded > 0 { LabeledContent("已排除", value: "\(excluded) 条") }
+                    }
                 } footer: {
-                    Text("仅在本机预览。整理时会附上日期、时间和记录编号，不含录音。")
+                    Text(review.isFilteredPreview
+                         ? "这里只显示本次预览的原文。当天整理范围不变。"
+                         : "仅在本机预览。整理时会附上日期、时间和记录编号，不含录音。")
                 }
             }
             Section {

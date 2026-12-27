@@ -13,11 +13,11 @@ struct LocalDigestSheet: View {
     @State private var progress = ""
 
     private var current: Bool {
-        !expired && !book.demo && book.ready && input == book.journalInput
+        !expired && !book.demo && book.ready && selection.isCurrent(book.journalInput)
     }
 
     private var canSendOnce: Bool {
-        !book.cloudText && book.connected && OneTimeSummary.supports(book.health)
+        !selection.isFilteredPreview && !book.cloudText && book.connected && OneTimeSummary.supports(book.health)
             && book.writingDay == nil && book.archive.queuedSummaries?[input.date] == nil
             && book.archive.unconfirmedSummaries?[input.date]?.holds(input) != true
     }
@@ -40,7 +40,9 @@ struct LocalDigestSheet: View {
                                 .font(.footnote)
                         }
                         content.task(id: attempt) { await generate() }
-                        Text("预览仅在这台 iPhone 上生成，请对照原文核实。关闭后不保存，也不会替换日志。")
+                        Text(selection.isFilteredPreview
+                             ? "只在 iPhone 上预览已勾选的匹配文字。关闭后不保存，当天整理范围不变。"
+                             : "预览仅在这台 iPhone 上生成，请对照原文核实。关闭后不保存，也不会替换日志。")
                             .font(.footnote).foregroundStyle(.secondary)
                         if canSendOnce, !book.autoJournal, result != nil {
                             CodexOnceButton(input: input, fromPreview: true)

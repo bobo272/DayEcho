@@ -33,7 +33,8 @@ Suppose you recorded a class and wrote a personal note at lunch. Open **日志 �
 
 1. Choose a date in **日志** (Journal), open **整理范围** (Included records) and tap the clock in the top left. You can also enter a search term first.
 2. Pick the start time and choose 45 minutes, 90 minutes or a custom end time. Tap **筛选** (Filter) to see matches. Your selection stays the same.
-3. Check how many selected records are hidden. To exclude those records from this day’s summaries, tap **只保留匹配项** (Keep matches only), review the count and confirm. Previously excluded notes stay excluded. Clearing the time filter with the × button keeps saved changes.
+3. To review just this class, tap **本机预览匹配的 … 条** (Preview matches on iPhone). Only checked matches with text are included. You can inspect the source text. Closing the preview leaves the day’s selection and queued requests intact. This view has no send button. Previously authorized background tasks may still run independently.
+4. To exclude other records from this day’s summaries, tap **只保留匹配项** (Keep matches only), review the count and confirm. Previously excluded notes stay excluded. Clearing the time filter with the × button keeps saved changes.
 
 If you made a mistake, tap the undo arrow and confirm before leaving this screen. The option is available while the day’s records stay unchanged. It does not restore a canceled request.
 

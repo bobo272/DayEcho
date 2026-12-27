@@ -131,7 +131,7 @@ Run this separately on a Mac with an available iPhone simulator configuration.
 python3 -B Verification/ui_check.py
 ```
 
-The script creates a new simulator and a temporary test project. Five XCTest cases cover setup, draft recovery, text exclusions, large-text navigation, local previews, source review, Chinese date search and conflicting index protection. Search checks distinguish February 26 from December 26 in records, journals and tasks. Both search and preview checks verify that the archive stays byte-for-byte unchanged. A test double replaces the on-device model in the temporary copy. The script removes its simulator and scratch project after verification. It never records audio, pairs with a Mac or calls a model.
+The script creates a new simulator and a temporary test project. Six XCTest cases cover setup, draft recovery, text exclusions, large-text navigation, daily and filtered local previews, source review, Chinese date search and conflicting index protection. Search checks distinguish February 26 from December 26 in records, journals and tasks. Both search and preview checks verify that the archive stays byte-for-byte unchanged. A test double replaces the on-device model in the temporary copy. The script removes its simulator and scratch project after verification. It never records audio, pairs with a Mac or calls a model.
 
 ## Third-party software
 

@@ -225,6 +225,16 @@ enum OnDeviceSummary {
     require((root / "timeline.json").read_bytes() == payload, "Search changed the archive.")
     print("PASS February and December search in records, journals and tasks", flush=True)
 
+    # Two matches, one excluded. Keep the selected non-match in the daily journal.
+    hidden = dict(row, text="Lunar private 4712")
+    outside = dict(selected, id=str(uuid.uuid4()).upper(), text="Another subject")
+    projected = json.dumps(dict(record, clips=[hidden, selected, outside])).encode()
+    (root / "timeline.json").write_bytes(projected)
+    run("testFilteredPreview")
+    root = journal(device)
+    require((root / "timeline.json").read_bytes() == projected, "Filtered preview changed the selection.")
+    print("PASS filtered preview keeps the full daily selection and respects exclusions", flush=True)
+
     # A contradictory index must never allow startup cleanup to remove the original.
     ident = str(uuid.UUID(row["id"])).upper()
     row.update(hasAudio=True, duration=1, origin="Apple Watch")

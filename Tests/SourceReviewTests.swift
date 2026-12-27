@@ -39,6 +39,39 @@ final class SourceReviewTests: XCTestCase {
         XCTAssertEqual(review.input.plainText, export)
     }
 
+    func testFilteredLocalPreviewLeavesDailySelectionAlone() throws {
+        let first = row("09:15", "月相")
+        let last = row("09:59", "复习")
+        let hidden = row("09:23", "私密", excluded: true)
+        let pending = row("09:44", "  ")
+        let other = row("10:00", "午饭")
+        let all = DigestRequest(day: day, clips: [last, hidden, pending, first, other])
+        let original = try all.encodedBody()
+        let preview = try XCTUnwrap(SourceReview(matching: [last, pending, hidden, first], in: all))
+        XCTAssertTrue(preview.isFilteredPreview)
+        XCTAssertTrue(preview.isCurrent(all))
+        XCTAssertEqual(preview.input.clips, [first.input, last.input])
+        XCTAssertEqual(try LocalSummary.pages(preview.input), ["09:15  月相\n09:59  复习"])
+        XCTAssertEqual(preview.matching("午饭"), [])
+        XCTAssertEqual(try all.encodedBody(), original)
+        XCTAssertFalse(SourceReview(input: all).isFilteredPreview)
+        XCTAssertNil(SourceReview(matching: [hidden, pending], in: all))
+    }
+
+    func testFilteredPreviewCannotReuseStaleMatchesOrBecomeADailyRequest() throws {
+        var clip = row("09:15", "café")
+        let approved = DigestRequest(day: day, clips: [clip])
+        let review = try XCTUnwrap(SourceReview(matching: [clip], in: approved))
+        XCTAssertTrue(review.isFilteredPreview, "Even when every selected record matches")
+        XCTAssertFalse(review.isCurrent(DigestRequest(day: "2026-05-19", clips: [clip])))
+        clip.text = "cafe\u{301}"
+        XCTAssertFalse(review.isCurrent(DigestRequest(day: day, clips: [clip])))
+        XCTAssertNil(SourceReview(matching: [clip], in: approved))
+        clip.excludedFromSummary = true
+        XCTAssertFalse(review.isCurrent(DigestRequest(day: day, clips: [clip])))
+        XCTAssertNil(SourceReview(matching: [row("10:30", "未授权")], in: approved))
+    }
+
     func testChangeToReviewedTextOrInclusionInvalidatesTheScreen() {
         let rows = [row("13:00", "原文"), row("17:00", "")]
         let review = SourceReview(input: DigestRequest(day: day, clips: rows))

@@ -10,6 +10,7 @@ struct SummaryScope: View {
     @State private var result: ScopeSearch.Result?
     @State private var window: SummaryWindow?
     @State private var choosingTime = false
+    @State private var preview: SourceReview?
     @State private var proposed: ScopeDecision?
     @State private var restoration: ScopeDecision?
     @State private var failure = ""
@@ -40,6 +41,22 @@ struct SummaryScope: View {
                         }
                         .accessibilityLabel("清除时段")
                         .accessibilityValue(window.label)
+                    }
+                    if filtered, !searching, !book.demo, book.ready, book.key == day {
+                        let count = selected.filter(\.ready).count
+                        if count > 0 {
+                            Button {
+                                guard let selection = SourceReview(matching: selected, in: book.journalInput) else {
+                                    failure = "文字已变化，请重新核对。"
+                                    return
+                                }
+                                preview = selection
+                            } label: {
+                                Label("本机预览匹配的 \(count) 条", systemImage: "iphone")
+                            }
+                            .accessibilityIdentifier("previewMatches")
+                            .accessibilityHint("只预览已勾选的文字，不更改当天整理范围。")
+                        }
                     }
                     if outside > 0 {
                         VStack(alignment: .leading, spacing: 4) {
@@ -147,6 +164,7 @@ struct SummaryScope: View {
                     ScopeTimeSheet(day: interval, rows: matching, window: $window)
                 }
             }
+            .sheet(item: $preview) { LocalDigestSheet(selection: $0) }
             .alert(confirmationTitle,
                    isPresented: Binding(get: { proposed != nil }, set: { if !$0 { proposed = nil } }),
                    presenting: proposed) { decision in

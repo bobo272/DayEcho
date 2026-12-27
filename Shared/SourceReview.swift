@@ -1,10 +1,30 @@
 #if !os(watchOS)
 import Foundation
 
-/// These lines are the proposed request. The display and its search never read the full archive.
+/// A filtered preview can only narrow the approved text. It never changes the day's selection.
 struct SourceReview: Identifiable, Sendable {
     let id = UUID()
     let input: DigestRequest
+    private let fullDay: DigestRequest?
+
+    init(input: DigestRequest) {
+        self.input = input
+        fullDay = nil
+    }
+
+    init?(matching rows: [Clip], in approved: DigestRequest) {
+        let subset = DigestRequest(day: approved.date, clips: rows)
+        let ids = Set(subset.clips.map(\.id))
+        guard !ids.isEmpty, approved.clips.filter({ ids.contains($0.id) }) == subset.clips else { return nil }
+        input = subset
+        fullDay = approved
+    }
+
+    var isFilteredPreview: Bool { fullDay != nil }
+
+    func isCurrent(_ approved: DigestRequest) -> Bool {
+        (fullDay ?? input) == approved
+    }
 
     struct Details: Sendable {
         let characters: Int
@@ -13,6 +33,7 @@ struct SourceReview: Identifiable, Sendable {
 
     func details() -> Details {
         let characters = input.clips.reduce(0) { $0 + $1.text.count }
+        if isFilteredPreview { return Details(characters: characters, limitIssue: nil) }
         do {
             _ = try input.encodedBody()
             return Details(characters: characters, limitIssue: nil)
