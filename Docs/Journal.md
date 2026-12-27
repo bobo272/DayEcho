@@ -10,6 +10,8 @@ Choose another day with the calendar, list or arrows to start at the top of its 
 
 The tab bar expands at the top of the page. At accessibility text sizes, all three tabs stay visible while you scroll.
 
+On narrower iPhones the Journal date button can omit the weekday to keep the agenda, search and add buttons visible. Tap it to see the calendar. VoiceOver still has the full date and weekday. At accessibility sizes, the date list puts the year on its own line and search shows the selected type next to the filter icon.
+
 ## Choose which text to summarize
 
 Suppose you recorded a class and wrote a personal note at lunch. Open **日志 → 整理范围** (Journal → Included records), search by keyword or time and deselect the lunch note. **导出所选原文** exports the selected text offline so you can review it before requesting a summary.

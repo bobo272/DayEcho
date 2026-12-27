@@ -4,6 +4,14 @@
 
 The Watch starts recording only after you confirm. Test a short clip with your own voice first. Speech detection keeps the microphone active, including during quiet periods.
 
+## Cancel before recording starts
+
+Tap the center **×** while the Watch shows **正在准备** (Preparing). Once you see **已取消** (Cancelled), a late permission or storage check cannot start that recording. A system permission dialog may still require a separate response.
+
+Once recording starts, tap the red square to stop. While the Watch shows **正在保存** (Saving), wait for the current clip to finish. Earlier recordings and pending transfers stay intact.
+
+[Cancel during preparation](../Screenshots/WatchPreparing.png) · Layout preview rendered with sample data.
+
 ## Stop after one class
 
 On the Watch, open **录音设置 → 本次时长** (Recording settings → Duration). Choose 30, 45, 60, 90 or 120 minutes. Start the recording yourself after getting everyone's permission. The next recording returns to manual stop after this one starts.
