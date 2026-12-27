@@ -5,9 +5,9 @@ import XCTest
 final class JournalFlow: XCTestCase {
     private let app = XCUIApplication()
 
-    private func launch() {
+    private func launch(_ extra: [String] = []) {
         continueAfterFailure = false
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + extra
         app.launch()
     }
 
@@ -50,6 +50,36 @@ final class JournalFlow: XCTestCase {
         let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", marker)).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         XCTAssertTrue(row.label.contains("不参与整理"))
+    }
+
+    func testDayChangeAndLargeText() {
+        launch(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"])
+        defer { app.terminate() }
+        let picker = app.buttons["选择日期"].firstMatch
+        let previous = app.buttons["前一天"].firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 8), "Date picker is missing")
+        let initial = picker.value as? String
+        XCTAssertNotNil(initial)
+        app.swipeUp()
+        app.swipeUp()
+        XCTAssertFalse(previous.isHittable)
+        let journal = app.tabBars.buttons["日志"].firstMatch
+        XCTAssertTrue(journal.waitForExistence(timeout: 5), "Large text should keep tabs available")
+        tap("选择日期")
+        tap("有记录")
+        let days = app.buttons.matching(identifier: "recordedDay")
+        XCTAssertTrue(days.firstMatch.waitForExistence(timeout: 5), "Date list did not open")
+        XCTAssertEqual(days.count, 2)
+        days.element(boundBy: 1).tap()
+        XCTAssertTrue(days.firstMatch.waitForNonExistence(timeout: 5), "Date selection did not dismiss")
+        XCTAssertNotEqual(picker.value as? String, initial)
+        XCTAssertTrue(previous.waitForExistence(timeout: 5), "Previous-day control missing after date change")
+        XCTAssertTrue(previous.isHittable, "Changing the date should show the top of the new day")
+        XCTAssertTrue(journal.waitForExistence(timeout: 5), "Journal tab is missing after date selection")
+        journal.tap()
+        tap("summaryScope")
+        tap("finishSummaryScope")
+        XCTAssertTrue(app.buttons["finishSummaryScope"].firstMatch.waitForNonExistence(timeout: 5), "Scope sheet did not close")
     }
 
     func testConflictingIndex() {

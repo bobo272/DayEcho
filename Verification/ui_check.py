@@ -134,9 +134,16 @@ def check(folder, fixture, device):
 
     def run(name):
         bundle = folder / (name + ".xcresult")
-        subprocess.run(options + ["test-without-building", "-resultBundlePath", bundle,
-                                  "-only-testing:" + TESTS + "/JournalFlow/" + name],
-                       cwd=folder, check=True, timeout=240)
+        run_test = subprocess.run(options + ["test-without-building", "-resultBundlePath", bundle,
+                                             "-only-testing:" + TESTS + "/JournalFlow/" + name],
+                                  cwd=folder, timeout=240)
+        if run_test.returncode and bundle.is_dir():
+            summary = json.loads(subprocess.check_output(
+                ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", bundle], timeout=30))
+            failures = [item.get("failureText") for item in summary.get("testFailures", [])]
+            if failures:
+                raise RuntimeError(f"{name} failed: {failures[0]}")
+        run_test.check_returncode()
         # An empty test selection may exit successfully. Verify the individual XCTest result.
         nodes = json.loads(subprocess.check_output(
             ["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", bundle],
@@ -159,6 +166,18 @@ def check(folder, fixture, device):
     require(row["excludedFromSummary"] is True and row["text"] == "Solar eclipse 4712"
             and not (root / "note-draft.json").exists(), "Draft content or sharing choice changed.")
     print("PASS setup, relaunch, private draft and local save", flush=True)
+
+    # Populate two long days in the temporary app. Both dates use the original note's local-only flag.
+    notes = [dict(row, id=str(uuid.uuid4()).upper(), start=row["start"] - offset,
+                  text=f"Observation {i + 1} · Sun and Moon")
+             for offset in (0, 2 * 86400) for i in range(24)]
+    (root / "timeline.json").write_bytes(json.dumps(dict(record, clips=notes)).encode())
+    run("testDayChangeAndLargeText")
+    root = journal(device)
+    saved = json.loads((root / "timeline.json").read_bytes())
+    require(len(saved["clips"]) == len(notes) and all(c["excludedFromSummary"] for c in saved["clips"]),
+            "Browsing changed the selected text.")
+    print("PASS new day starts at the top and large text can open the selection", flush=True)
 
     # A contradictory index must never allow startup cleanup to remove the original.
     ident = str(uuid.UUID(row["id"])).upper()
