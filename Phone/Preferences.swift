@@ -3,6 +3,7 @@ import SwiftUI
 struct Preferences: View {
     @EnvironmentObject var book: JournalStore
     @Environment(\.openURL) private var openURL
+    @State private var retryReview: TranscriptRetry?
     @State private var pairing = false
     @State private var checkingSetup = false
     @AppStorage(AppPreviewPrivacy.preference) private var hidePreview = true
@@ -93,19 +94,19 @@ struct Preferences: View {
                         }
                     }
                 }
-                let failures = book.archive.clips.filter { $0.problem != nil }
-                let failed = failures.count
-                let online = book.uploading ? failures.filter(\.canRetryOnline).count : 0
-                if failed > 0 {
+                let failures = book.archive.clips.filter(\.failedTranscript)
+                if !failures.isEmpty && !book.demo {
                     Section {
-                        Button("重试 \(failed) 条失败录音", systemImage: "arrow.clockwise") {
-                            book.retry()
-                        }.disabled(book.busy || book.demo)
-                    } footer: {
-                        if online == 0 { Text("将在 iPhone 本地重试。") }
-                        else if online == failed { Text("重试会将这 \(online) 条失败录音提交到 OpenAI。") }
-                        else { Text("其中 \(online) 条录音将提交到 OpenAI，其余 \(failed - online) 条仅在 iPhone 上重试。") }
-                    }
+                        Button {
+                            retryReview = book.reviewRetry(failures)
+                        } label: {
+                            LabeledContent {
+                                Text("\(failures.count) 段").monospacedDigit()
+                            } label: {
+                                setting("重新转写", "arrow.clockwise", .orange)
+                            }
+                        }.accessibilityIdentifier("allRetries")
+                    } footer: { Text("按日期选择转写失败的录音。可以只在 iPhone 上重试。") }
                 }
                 Section {
                     NavigationLink {
@@ -134,6 +135,7 @@ struct Preferences: View {
             .animation(.snappy, value: book.connected)
         }
         .task { await book.refreshModel() }
+        .sheet(item: $retryReview) { TranscriptRetrySheet(review: $0) }
         .sheet(isPresented: $checkingSetup) { SetupChecklist() }
         .sheet(isPresented: $pairing) { PairPanel() }
         .sheet(isPresented: $editingSchedule) {

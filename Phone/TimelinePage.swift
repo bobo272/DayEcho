@@ -6,6 +6,7 @@ struct TimelinePage: View {
     @Binding var adding: Bool
     @Binding var files: Bool
     let namespace: Namespace.ID
+    @State private var retryReview: TranscriptRetry?
     @State private var showingSessions = false
     @State private var checkingSetup = false
     @State private var period = DayTimeline.Period.day
@@ -69,19 +70,25 @@ struct TimelinePage: View {
                     }.paperPanel().accessibilityIdentifier("waitingForLocalModel")
                 }
             }
-            if !book.demo, book.uploading, book.waitingForMac, timeline.waitingForMac > 0 {
+            let waiting = selected ? visible.filter(\.awaitingMac) : timeline.waitingForMac
+            if !book.demo, book.uploading, book.waitingForMac, !waiting.isEmpty {
                 VStack(alignment: .leading, spacing: 9) {
                     Label("暂时连不上 Mac", systemImage: "wifi.slash").font(.headline)
-                    Text("当天有 \(timeline.waitingForMac) 段录音留在手机，连接恢复后继续转写。").font(.subheadline).foregroundStyle(Palette.detail)
+                    Text("\(waiting.count) 段录音留在手机，连接恢复后继续转写。").font(.subheadline).foregroundStyle(Palette.detail)
                     if let reason = book.connectionIssue {
                         Text(reason).font(.footnote).foregroundStyle(Palette.detail)
                     }
-                    HStack {
+                    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading))
+                        : AnyLayout(HStackLayout())
+                    layout {
                         Button(book.checkingMac ? "正在重连…" : "现在重连") {
                             Task { await book.checkMacAndResume() }
                         }.buttonStyle(.glass).disabled(book.checkingMac || book.busy)
                         Button("连接设置") { book.tab = 2 }.buttonStyle(.glass)
                     }
+                    Button("改为本机转写", systemImage: "iphone") {
+                        retryReview = book.reviewRetry(waiting, deviceOnly: true)
+                    }.buttonStyle(.glass).accessibilityIdentifier("moveToDevice")
                 }.paperPanel()
             }
             if let draft = book.draft, !book.demo, !rows.isEmpty {
@@ -106,6 +113,20 @@ struct TimelinePage: View {
             } else {
                 if !book.demo && (rows.count > 1 || selected) {
                     TimelineControls(timeline: timeline, period: $period, filter: $filter, newestFirst: $newestFirst)
+                }
+                let failures = selected ? visible.filter(\.failedTranscript) : timeline.failedTranscripts
+                if !book.demo && !failures.isEmpty {
+                    Button {
+                        retryReview = book.reviewRetry(failures)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Label("\(failures.count) 段转写失败", systemImage: "arrow.clockwise.circle")
+                                .foregroundStyle(.primary)
+                            Spacer(minLength: 0)
+                            Text("选择重试").foregroundStyle(Palette.ink)
+                        }.font(.subheadline.weight(.medium)).padding(.horizontal, 5)
+                            .frame(minHeight: 44).contentShape(.rect)
+                    }.buttonStyle(RowPress()).accessibilityIdentifier("visibleRetries")
                 }
                 if visible.isEmpty {
                     ContentUnavailableView("没有符合条件的记录", systemImage: "line.3.horizontal.decrease",
@@ -170,6 +191,7 @@ struct TimelinePage: View {
                 }.paperPanel()
             }
         }
+        .sheet(item: $retryReview) { TranscriptRetrySheet(review: $0) }
         .sheet(isPresented: $checkingSetup) { SetupChecklist() }
         .onChange(of: book.demo) { _, _ in period = .day; filter = .all }
         .onChange(of: book.lastManualInsert) { _, id in
@@ -285,7 +307,11 @@ private struct ClipRow: View {
                     Text(clip.preview()).font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                         .lineSpacing(3).foregroundStyle(.primary.opacity(0.73))
                 } else if let issue = clip.problem {
-                    Text(issue).font(.subheadline).foregroundStyle(.orange)
+                    Label {
+                        Text(issue).foregroundStyle(Palette.detail)
+                    } icon: {
+                        Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                    }.font(.subheadline)
                 } else {
                     HStack(spacing: 6) {
                         if working, let progress {

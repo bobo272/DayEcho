@@ -69,8 +69,20 @@ final class DayTimelineTests: XCTestCase {
         other.id = "other"
         other.start = clip("12:30",date:"2026-12-19").start
         let source = Archive(clips:[online,rejected,local,other])
-        XCTAssertEqual(DayTimeline(rows:source.clips(on:online.day)).waitingForMac,1)
-        XCTAssertEqual(DayTimeline(rows:[rejected,local]).waitingForMac,0)
-        XCTAssertEqual(DayTimeline(rows:[]).waitingForMac,0)
+        XCTAssertEqual(DayTimeline(rows:source.clips(on:online.day)).waitingForMac,[online])
+        XCTAssertEqual(DayTimeline(rows:[rejected,local]).waitingForMac,[])
+        XCTAssertEqual(DayTimeline(rows:[]).waitingForMac,[])
+    }
+    func testFailedListExcludesAlreadyCorrectedOrRemovedRecordings() {
+        var problem = clip("08:00"), edited = clip("09:00"), removed = clip("11:00")
+        problem.text = ""
+        problem.problem = "未检测到人声"
+        edited.problem = problem.problem
+        removed.problem = problem.problem
+        removed.text = ""
+        removed.hasAudio = false
+        let day = DayTimeline(rows: [problem, edited, removed])
+        XCTAssertEqual(day.failedTranscripts, [problem])
+        XCTAssertTrue(day.waitingForMac.isEmpty)
     }
 }

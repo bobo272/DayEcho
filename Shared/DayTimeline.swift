@@ -19,13 +19,14 @@ struct DayTimeline {
     let rows: [Clip]
     private let periods: [Period]
     private var totals: [Period: [RecordFilter: Int]] = [:]
-    var waitingForMac: Int {
-        rows.lazy.filter { $0.pendingNetwork == true && $0.canUpload(enabled: true) && $0.awaitingTranscript }.count
-    }
+    let waitingForMac: [Clip]
+    let failedTranscripts: [Clip]
 
     /// Archive.clips(on:) already returns oldest first, including clips that share a timestamp.
     init(rows: [Clip], calendar: Calendar = .current) {
         self.rows = rows
+        waitingForMac = rows.filter(\.awaitingMac)
+        failedTranscripts = rows.filter(\.failedTranscript)
         periods = rows.map { Period(hour: calendar.component(.hour, from: $0.start)) }
         for (row, period) in zip(rows, periods) {
             for kind in RecordFilter.allCases where kind.contains(row) {

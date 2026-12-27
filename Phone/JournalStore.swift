@@ -219,6 +219,11 @@ final class JournalStore: ObservableObject {
 
     private func didSave(_ next: Archive) {
         archive = next
+        // Switching the last waiting item to iPhone must not hold up local work or the next digest.
+        if waitingForMac && !next.clips.contains(where: { $0.awaitingTranscript && $0.canUpload(enabled: uploading) }) {
+            waitingForMac = false
+            lastFailure = nil
+        }
         if uncommittedRevocation {
             uncommittedRevocation = false
             RecordingConsent.update(uploading)
@@ -554,14 +559,22 @@ final class JournalStore: ObservableObject {
 
     func cancelModel() { modelRequest?.cancel() }
 
-    func retry(_ id: String? = nil) {
+    private var retryApproval: UUID? {
+        uploading && connected && !uncommittedRevocation ? audioRevision : nil
+    }
+
+    func reviewRetry(_ rows: [Clip], deviceOnly: Bool = false) -> TranscriptRetry? {
+        guard ready, !demo else { return nil }
+        return TranscriptRetry(rows, approval: deviceOnly ? nil : retryApproval)
+    }
+
+    func retry(_ review: TranscriptRetry, selected: Set<String>, useCloud: Bool) throws {
+        guard ready, !demo else { throw TranscriptRetry.Failure.changed }
         var next = archive
-        for i in next.clips.indices where (id == nil && next.clips[i].problem != nil) || id == next.clips[i].id {
-            next.clips[i].problem = nil
-            next.clips[i].pendingNetwork = nil
-            next.clips[i].cloudAllowed = uploading && next.clips[i].canRetryOnline
-        }
-        do { try commit(next); enqueue() } catch { message = error.localizedDescription }
+        try review.apply(to: &next, selected: selected, useCloud: useCloud,
+                         approval: retryApproval, activeID: activeID)
+        try commit(next)
+        if useCloud { reconnect() } else { enqueue() }
     }
 
     @Published var waitingForMac = false

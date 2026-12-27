@@ -11,6 +11,7 @@ struct ClipEditor: View {
         let initial: String
     }
     @State private var sections: Sections?
+    @State private var retryReview: TranscriptRetry?
     @State private var showingMarks = false
     @State private var showingParts = false
     @State private var activePart: Clip?
@@ -137,6 +138,7 @@ struct ClipEditor: View {
                     }
                 }
             }
+            .sheet(item: $retryReview) { TranscriptRetrySheet(review: $0) }
             .sheet(isPresented: $showingParts) {
                 if let series, let row = current {
                     ContinuousPlayback(series: series, selection: row.id, approved: $approved) { id, offset in
@@ -408,8 +410,11 @@ struct ClipEditor: View {
                     .controlSize(.regular).frame(minHeight: 44)
             }
             if let issue = row.problem {
-                Label(issue, systemImage: "exclamationmark.triangle.fill")
-                    .font(.footnote).foregroundStyle(.orange)
+                Label {
+                    Text(issue).foregroundStyle(Palette.detail)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }.font(.footnote)
             }
             if !row.ready {
                 if transcribing {
@@ -429,10 +434,16 @@ struct ClipEditor: View {
                     Text(book.model).font(.footnote).foregroundStyle(.secondary)
                     LocalModelControls()
                 } else {
-                    Button("重试转写", systemImage: "arrow.clockwise") { book.retry(row.id) }
-                        .disabled(book.activeID != nil || book.demo)
+                    Button("重试转写", systemImage: "arrow.clockwise") {
+                        guard let review = book.reviewRetry([row]) else { return }
+                        if review.onlineItems(in: review.initial).isEmpty {
+                            do { try book.retry(review, selected: review.initial, useCloud: false) }
+                            catch { self.error = error.localizedDescription }
+                        } else { retryReview = review }
+                    }.disabled(book.activeID == row.id || book.demo)
+                        .accessibilityIdentifier("retryOne")
                     if book.uploading && row.canRetryOnline {
-                        Text("重试将把这段录音发给 OpenAI 转写。").font(.footnote).foregroundStyle(.secondary)
+                        Text("可以在 iPhone 转写。选择云端会另行确认。").font(.footnote).foregroundStyle(.secondary)
                     } else if row.localOnly == true {
                         Text("这份录音仅在 iPhone 上转写。").font(.footnote).foregroundStyle(.secondary)
                     }
