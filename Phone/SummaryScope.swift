@@ -90,7 +90,8 @@ struct SummaryScope: View {
                                                    description: Text("试试其他时段，或清除搜索条件。"))
                         } else { ContentUnavailableView.search(text: query) }
                     } else {
-                        ForEach(visible) { row in
+                        // A second sheet can expose covered list rows to accessibility during source review.
+                        ForEach(preview == nil ? visible : []) { row in
                             Button {
                                 change(!row.participates, [row.id])
                             } label: {
