@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Calls recorded by this Mac. This counter knows nothing about the provider's subscription.
@@ -60,7 +61,47 @@ extension DigestRequest {
     }
 }
 
+/// Retain a timestamp and a hash of the submitted JSON, never a copy of its text.
+struct SubmittedSummary: Codable, Equatable {
+    let sent: Date
+    private let fingerprint: Data
+    var resumeAfter: Date { sent.addingTimeInterval(24 * 3600) }
+
+    init(body: Data, now: Date = .now) {
+        sent = now
+        fingerprint = Data(SHA256.hash(data: body))
+    }
+
+    func matches(_ request: DigestRequest) -> Bool? {
+        guard let body = try? request.encodedBody() else { return nil }
+        return fingerprint == Data(SHA256.hash(data: body))
+    }
+
+    /// Crossing midnight must not repeat a POST. An unchanged request always needs review.
+    func holds(_ request: DigestRequest, now: Date = .now) -> Bool {
+        now < resumeAfter || matches(request) != false
+    }
+}
+
 extension Archive {
+    mutating func recordSubmission(_ day: String, body: Data, now: Date = .now) {
+        if unconfirmedSummaries == nil { unconfirmedSummaries = [:] }
+        unconfirmedSummaries?[day] = SubmittedSummary(body: body, now: now)
+    }
+
+    mutating func finishSubmission(_ day: String) {
+        unconfirmedSummaries?[day] = nil
+        if unconfirmedSummaries?.isEmpty == true { unconfirmedSummaries = nil }
+    }
+
+    func canSummarizeAutomatically(_ day: String, schedule: DigestSchedule, now: Date = .now) -> Bool {
+        guard !attemptedToday(day, now: now), pendingDigests(now: now, schedule: schedule).contains(day)
+        else { return false }
+        guard let previous = unconfirmedSummaries?[day] else { return true }
+        let request = DigestRequest(day: day, clips: clips)
+        return !previous.holds(request, now: now)
+    }
+
     func attemptedToday(_ day: String, now: Date = .now) -> Bool {
         automaticAttempts?[day] == Clock.day(now)
     }

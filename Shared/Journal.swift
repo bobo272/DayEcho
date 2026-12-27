@@ -259,6 +259,8 @@ struct Archive: Codable {
     var queuedSummaries: [String:QueuedSummary]?
     // Only local calendar dates. Never copied to a text backup.
     var automaticAttempts: [String:String]?
+    // Local-only markers for requests without a saved result. Never included in text backups.
+    var unconfirmedSummaries: [String:SubmittedSummary]?
     var sessions: [RecordingSession]?
     mutating func addSession(_ item: RecordingSession) {
         guard item.valid, sessions?.contains(where: { $0.id == item.id }) != true else { return }
@@ -319,6 +321,14 @@ struct Archive: Codable {
             }
             clips.removeAll { $0.id == id }
             deleted.insert(id)
+            if let pending = unconfirmedSummaries {
+                for day in pending.keys {
+                    guard let range = Clock.interval(day) else { continue }
+                    if !clips.contains(where: { range.start <= $0.start && $0.start < range.end }) {
+                        finishSubmission(day)
+                    }
+                }
+            }
         }
     }
     /// A manual correction or deletion during recognition wins over a late response.
