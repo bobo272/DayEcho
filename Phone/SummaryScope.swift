@@ -5,6 +5,7 @@ struct SummaryScope: View {
     let day: String
     @EnvironmentObject private var book: JournalStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var size
     @State private var query = ""
     @State private var proposed = Set<String>()
     @State private var confirm = false
@@ -19,7 +20,7 @@ struct SummaryScope: View {
         NavigationStack {
             List {
                 Section {
-                    LabeledContent(day, value: "\(approved) 条文字可整理")
+                    LabeledContent(day, value: "可整理 \(approved) 条")
                     if book.archive.queuedSummaries?[day] != nil {
                         Label("更改待发文字会取消这次「连接后整理」。", systemImage: "clock")
                             .font(.footnote).foregroundStyle(Palette.detail)
@@ -55,9 +56,12 @@ struct SummaryScope: View {
                         }
                     }
                 } header: {
-                    HStack {
+                    let layout = size.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+                        : AnyLayout(HStackLayout())
+                    layout {
                         Text("已选 \(selected.count) / \(visible.count)")
-                        Spacer()
+                        if !size.isAccessibilitySize { Spacer() }
                         if !visible.isEmpty {
                             if selected.isEmpty {
                                 Button(terms.isEmpty ? "全选" : "选择匹配项") {
@@ -77,7 +81,8 @@ struct SummaryScope: View {
             }
             .navigationTitle("整理范围")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "查找文字、来源或时间")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: size.isAccessibilitySize ? "查找" : "查找文字、来源或时间")
             .scrollDismissesKeyboard(.interactively)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

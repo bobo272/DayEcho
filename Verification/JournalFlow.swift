@@ -77,6 +77,10 @@ final class JournalFlow: XCTestCase {
         XCTAssertTrue(previous.isHittable, "Changing the date should show the top of the new day")
         XCTAssertTrue(journal.waitForExistence(timeout: 5), "Journal tab is missing after date selection")
         journal.tap()
+        let scope = app.buttons["summaryScope"].firstMatch
+        XCTAssertTrue(scope.waitForExistence(timeout: 5), "Selection button missing")
+        XCTAssertEqual(scope.label, "整理范围")
+        XCTAssertEqual(scope.value as? String, "已选 0 条，共 24 条")
         tap("summaryScope")
         tap("finishSummaryScope")
         XCTAssertTrue(app.buttons["finishSummaryScope"].firstMatch.waitForNonExistence(timeout: 5), "Scope sheet did not close")

@@ -104,13 +104,26 @@ struct DigestPage: View {
             if !book.demo {
                 if !rows.isEmpty {
                     Button { choosingScope = true } label: {
-                        HStack {
-                            Label("整理范围", systemImage: "checklist")
-                            Spacer()
-                            Text("\(included.count) / \(rows.count) 条").monospacedDigit().foregroundStyle(Palette.detail)
+                        HStack(spacing: 8) {
+                            let label = Label("整理范围", systemImage: "checklist")
+                            let count = Text("\(included.count) / \(rows.count) 条").monospacedDigit()
+                                .foregroundStyle(Palette.detail)
+                            ViewThatFits(in: .horizontal) {
+                                HStack {
+                                    label.fixedSize()
+                                    Spacer()
+                                    count.fixedSize()
+                                }
+                                VStack(alignment: .leading, spacing: 6) {
+                                    label.labelStyle(.titleOnly)
+                                    count.font(.subheadline)
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                            }
                             Image(systemName: "chevron.right").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
                         }.frame(minHeight: 44).paperPanel(14)
                     }.buttonStyle(RowPress()).accessibilityIdentifier("summaryScope")
+                        .accessibilityLabel("整理范围")
+                        .accessibilityValue("已选 \(included.count) 条，共 \(rows.count) 条")
                 }
                 actions(day: day, rows: rows, included: included, ready: ready)
             }

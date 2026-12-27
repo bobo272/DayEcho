@@ -34,10 +34,17 @@ extension View {
 
 struct DayHeading: View {
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var verticalSize
     @EnvironmentObject var book: JournalStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var journal: Bool
 
+    private var landscape: Bool { verticalSize == .compact }
+    private var lowerInset: CGFloat {
+        if landscape { return 48 }
+        if typeSize.isAccessibilitySize { return 84 }
+        return journal ? 91 : 111
+    }
     private var today: Bool { Calendar.current.isDateInToday(book.day) }
 
     var body: some View {
@@ -49,12 +56,16 @@ struct DayHeading: View {
         let hasNotes = rows.contains { $0.origin == "手记" }
         VStack(alignment: .leading, spacing: 7) {
             if journal {
-                Label(Clock.format(book.day, "yyyy") + " 年", systemImage: "book.pages")
-                    .font(.subheadline.weight(.medium))
-                Text(today ? "今天的日志" : "这一天的日志")
+                if !landscape {
+                    Label(Clock.format(book.day, "yyyy") + " 年", systemImage: "book.pages")
+                        .font(.subheadline.weight(.medium))
+                }
+                let title = typeSize.isAccessibilitySize ? "当天日志" : "这一天的日志"
+                Text(today ? "今天的日志" : title)
                     .font(.largeTitle.bold()).tracking(-0.5)
+                let readyText = typeSize.isAccessibilitySize ? "可整理 \(summaryCount) 条" : "\(summaryCount) 条文字可整理"
                 Text(book.entry.map { "根据 \($0.ids.count) 条记录整理" } ??
-                     (rows.isEmpty ? "还没有记录" : "\(summaryCount) 条文字可整理"))
+                     (rows.isEmpty ? "还没有记录" : readyText))
                     .font(.subheadline)
             } else if let last = rows.last, rows.allSatisfy({ $0.origin == "手记" }) {
                 Label(today ? "今日手记" : "这一天的手记", systemImage: "pencil.line")
@@ -84,17 +95,23 @@ struct DayHeading: View {
                     Label(book.watch, systemImage: "applewatch")
                         .font(.subheadline.weight(.medium))
                 } else {
-                    Text("\(rows.count) 条记录  ·  \(ready) 条" + (hasNotes ? "有文字" : "已转写"))
-                        .font(.subheadline.weight(.medium)).monospacedDigit()
+                    let count = "\(rows.count) 条记录"
+                    let progress = "\(ready) 条" + (hasNotes ? "有文字" : "已转写")
+                    ViewThatFits(in: .horizontal) {
+                        Text(count + "  ·  " + progress).fixedSize()
+                        Text(count + "\n" + progress)
+                    }
+                    .font(.subheadline.weight(.medium)).monospacedDigit()
                 }
             }
         }
         .foregroundStyle(Palette.title)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 25).padding(.top, 21)
-        .padding(.bottom, (journal ? 91 : 111) + (typeSize.isAccessibilitySize ? 64 : 0))
+        .padding(.horizontal, 25).padding(.top, landscape ? 8 : 21)
+        .padding(.bottom, lowerInset)
         .background {
-            DayScape(evening: journal).padding(.top, -146)
+            DayScape(evening: journal, largeText: typeSize.isAccessibilitySize, landscape: landscape)
+                .padding(.top, -146)
         }
     }
 }
@@ -102,6 +119,16 @@ struct DayHeading: View {
 // Decorative contours, independent of playback amplitudes. The sky continues behind the toolbar.
 private struct DayScape: View {
     let evening: Bool
+    let largeText: Bool
+    let landscape: Bool
+
+    private var compact: Bool { landscape || largeText }
+    private var discHeight: CGFloat {
+        if landscape { return 46 }
+        if largeText { return 56 }
+        return evening ? 113 : 141
+    }
+
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         let dark = scheme == .dark
@@ -118,8 +145,8 @@ private struct DayScape: View {
             Canvas { context, size in
                 let w = size.width, h = size.height
                 guard w > 0, h > 0 else { return }
-                let center = CGPoint(x: w * 0.788, y: h - (evening ? 113 : 141))
-                let r = min(w * (evening ? 0.082 : 0.079), 42)
+                let center = CGPoint(x: w * 0.788, y: h - discHeight)
+                let r = min(w * (evening ? 0.082 : 0.079), compact ? 22 : 42)
                 let disc = Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: 2*r, height: 2*r))
                 context.fill(disc, with: .linearGradient(Gradient(colors: [.white, .white.opacity(0.53)]),
                       startPoint: CGPoint(x:center.x,y:center.y-r), endPoint: CGPoint(x:center.x,y:center.y+r)))
@@ -134,7 +161,7 @@ private struct DayScape: View {
                 let colors: [Color] = evening
                     ? [Color(red:0.67,green:0.47,blue:0.85),Color(red:0.4,green:0.4,blue:0.9),Color(red:0.16,green:0.25,blue:0.73)]
                     : [Color(red:0.17,green:0.61,blue:0.98),Color(red:0.035,green:0.37,blue:0.96),Color(red:0.00,green:0.57,blue:0.94)]
-                let height: CGFloat = evening ? 0.8 : 1
+                let height: CGFloat = compact ? 0.4 : (evening ? 0.8 : 1)
                 func path(_ i: Int, _ t: CGFloat) -> Path {
                     func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: w*x, y: h - y*height) }
                     var p = Path()

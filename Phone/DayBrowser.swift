@@ -65,22 +65,31 @@ struct DayBrowser: View {
                     description: Text("保存录音或手记后，可从这里快速回看。"))
             } else {
                 List(index.rows) { row in
+                    let current = row.id == book.key
                     Button {
                         book.day = row.date
                         dismiss()
                     } label: {
                         HStack(spacing: 16) {
                             VStack(alignment: .leading, spacing: 6) {
-                                Text(Clock.format(row.date, "yyyy年M月d日"))
+                                if size.isAccessibilitySize {
+                                    HStack {
+                                        Text(Clock.format(row.date, "yyyy年")).foregroundStyle(.secondary)
+                                        Spacer(minLength: 4)
+                                        if current { currentMark }
+                                    }.font(.subheadline)
+                                }
+                                Text(Clock.format(row.date, size.isAccessibilitySize ? "M月d日" : "yyyy年M月d日"))
                                     .font(.headline).foregroundStyle(.primary)
                                 Text(description(row)).font(.subheadline).foregroundStyle(.secondary)
                             }
-                            Spacer(minLength: 4)
-                            if row.id == book.key {
-                                Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityLabel("当前日期")
-                            } else {
-                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                                    .accessibilityHidden(true)
+                            if !size.isAccessibilitySize {
+                                Spacer(minLength: 4)
+                                if current { currentMark }
+                                else {
+                                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                                        .accessibilityHidden(true)
+                                }
                             }
                         }
                         .padding(.vertical, 4).contentShape(.rect)
@@ -91,6 +100,10 @@ struct DayBrowser: View {
         } else {
             ProgressView("正在查找日期…").frame(maxHeight: .infinity)
         }
+    }
+
+    private var currentMark: some View {
+        Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityLabel("当前日期")
     }
 
     private func description(_ row: DayIndex.Row) -> String {

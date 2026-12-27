@@ -68,6 +68,7 @@ struct Root: View {
     @State private var agenda = false
     @State private var draftDay = Date()
     @State private var scrolledTabs = Set<Int>()
+    @State private var narrowBar = false
     @Namespace private var clips
 
     var body: some View {
@@ -85,6 +86,8 @@ struct Root: View {
             Tab("设置", systemImage: "gearshape", value: 2) { Preferences() }
         }
         .tabBarMinimizeBehavior(allowMinimizing ? .onScrollDown : .never)
+        // Leave space for the journal's third toolbar action on narrower iPhones.
+        .onGeometryChange(for: Bool.self) { $0.size.width < 395 } action: { narrowBar = $0 }
         .sheet(item: $detail) { row in
             if !reduceMotion, book.tab == 0 {
                 ClipEditor(clip: row).navigationTransition(.zoom(sourceID: row.id, in: clips))
@@ -151,7 +154,9 @@ struct Root: View {
                 }
                 .frame(maxWidth: 680).frame(maxWidth: .infinity)
             }
-            .scrollIndicators(.hidden)
+            .scrollIndicators(typeSize.isAccessibilitySize ? .visible : .hidden)
+            // The system glass needs a stronger edge only as text passes underneath it.
+            .scrollEdgeEffectStyle(scrolledTabs.contains(journal ? 1 : 0) ? .hard : .automatic, for: .top)
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentOffset.y + geometry.contentInsets.top > 12
             } action: { _, scrolled in
@@ -166,15 +171,17 @@ struct Root: View {
                         draftDay = book.day
                         picker = true
                     } label: {
-                        HStack(spacing: 7) {
+                        let short = narrowBar && journal && !book.demo
+                        HStack(spacing: short ? 4 : 7) {
                             Image(systemName: "calendar").font(.subheadline)
-                            Text(Clock.format(book.day, "M月d日") + (typeSize.isAccessibilitySize ? "" : " " + weekday))
+                            Text(Clock.format(book.day, "M月d日") + (short || typeSize.isAccessibilitySize ? "" : " " + weekday))
                                 .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
                             Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(.secondary)
-                        }.padding(.horizontal, 13)
+                        }.padding(.horizontal, short ? 1 : 13)
                     }
                     .tint(Palette.title)
-                    .accessibilityLabel("选择日期").accessibilityValue(Clock.format(book.day, "yyyy年M月d日"))
+                    .accessibilityLabel("选择日期")
+                    .accessibilityValue(Clock.format(book.day, "yyyy年M月d日") + " " + weekday)
                 }
                 if book.demo {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -203,9 +210,25 @@ struct Root: View {
     }
 
     private func dayControls(_ journal: Bool) -> some View {
+        let heading = Text(journal ? "一天回顾" : "时间线").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                heading.fixedSize()
+                Spacer(minLength: 3)
+                dayButtons.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                heading
+                HStack {
+                    Spacer(minLength: 0)
+                    dayButtons
+                }
+            }
+        }.padding(.leading, 23).padding(.trailing, 17).padding(.bottom, 12)
+    }
+
+    private var dayButtons: some View {
         HStack(spacing: 10) {
-            Text(journal ? "一天回顾" : "时间线").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 3)
             if !Calendar.current.isDateInToday(book.day) {
                 Button { changeDay(.now) } label: {
                     Text("今天").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
@@ -219,7 +242,8 @@ struct Root: View {
                             changeDay(Calendar.current.date(byAdding: .day, value: n, to: book.day) ?? book.day)
                         } label: {
                             Image(systemName: n > 0 ? "chevron.right" : "chevron.left")
-                                .font(.subheadline.bold()).frame(width: 44, height: 44).contentShape(Rectangle())
+                                .font(.subheadline.bold()).dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                                .frame(width: 44, height: 44).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .glassEffect(.regular.interactive(!reduceMotion), in: .circle)
@@ -228,7 +252,7 @@ struct Root: View {
                 }
             }
             .foregroundStyle(.primary)
-        }.padding(.leading, 23).padding(.trailing, 17).padding(.bottom, 12)
+        }
     }
 
     private func changeDay(_ day: Date) {
@@ -260,9 +284,15 @@ private struct RecordSearch: View {
             VStack(spacing: 0) {
                 if typeSize >= .xxLarge {
                     HStack {
-                        Text("记录类型")
+                        if typeSize.isAccessibilitySize {
+                            Image(systemName: "line.3.horizontal.decrease")
+                                .font(.subheadline).foregroundStyle(.secondary).accessibilityHidden(true)
+                        } else {
+                            Text("记录类型")
+                        }
                         Spacer()
                         types.pickerStyle(.menu)
+                            .accessibilityIdentifier("searchTypes")
                     }.padding(.horizontal).padding(.vertical, 6)
                 } else {
                     types.pickerStyle(.segmented)
@@ -319,6 +349,7 @@ private struct RecordSearch: View {
                         prompt: typeSize.isAccessibilitySize ? "查找" : "原文、纪要、待办或日期")
             .searchFocused($searchFocused)
             .navigationTitle("查找记录")
+            .navigationBarTitleDisplayMode(typeSize.isAccessibilitySize ? .inline : .automatic)
             .toolbar {
                 Button("完成", systemImage: "xmark") { dismiss() }
                     .accessibilityIdentifier("recordSearchClose")
