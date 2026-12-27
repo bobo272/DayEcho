@@ -628,10 +628,27 @@ class DayEchoTests(unittest.TestCase):
         with patch("engine.codex_digest", return_value=stub) as cli:
             status, payload = self.request("/v1/digest", self.case, summary="codex")
             self.assertEqual(status, 429)
+            self.assertIs(payload.get("submitted"), False)
             self.assertEqual(cli.call_count, 0)
             self.assertIn("4 次", payload["error"])
             self.assertIn("3 次", payload["error"])
             self.assertEqual(self.request("/health", budget=True)[1]["digestBudget"]["used"], 0)
+
+    def test_zero_budget_with_receipt_then_provider_limit(self):
+        self.live()
+        os.environ["DAYECHO_DAILY_SUMMARIES"] = "0"
+        self.start()
+        headers = {"X-DayEcho-Result-ID": str(uuid.uuid4())}
+        with patch("engine.codex_digest", side_effect=engine.Problem(429, "upstream")) as cli:
+            status, payload = self.request("/v1/digest", self.case, summary="codex", extra=headers)
+            self.assertEqual(status, 429)
+            self.assertIs(payload.get("submitted"), False)
+            cli.assert_not_called()
+            self.server.service.calls = 1
+            status, payload = self.request("/v1/digest", self.case, summary="codex", extra=headers)
+            self.assertEqual(status, 429)
+            self.assertNotIn("submitted", payload)
+            cli.assert_called_once()
 
     def test_budget_concurrent_replay_and_exhausted_cache(self):
         stub = self.long_lesson(4)
@@ -668,7 +685,9 @@ class DayEchoTests(unittest.TestCase):
         stub = self.long_lesson(4)
         with patch("engine.codex_digest", side_effect=[stub] * 3 + ["{}"]) as cli:
             self.assertEqual(self.request("/v1/digest", self.case)[0], 502)
-            self.assertEqual(self.request("/v1/digest", self.case)[0], 429)
+            status, payload = self.request("/v1/digest", self.case)
+            self.assertEqual(status, 429)
+            self.assertNotIn("submitted", payload)
             self.assertEqual(cli.call_count, 4)
 
     def test_health_budget_opt_in_and_rollover(self):

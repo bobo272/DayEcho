@@ -26,6 +26,39 @@ final class SubmittedSummaryTests: XCTestCase {
         XCTAssertNil(loaded.automaticAttempts)
     }
 
+    func testInitialBudgetRefusalKeepsDailyLimitButAllowsNextDayInScope() throws {
+        let row = note()
+        var archive = Archive(clips: [row])
+        let body = try DigestRequest(day: row.day, clips: [row]).encodedBody()
+        archive.markAutomaticAttempt(row.day, now: sent)
+        let marker = archive.recordSubmission(row.day, body: body, now: sent)
+        XCTAssertTrue(archive.undoRefusedSubmission(row.day, matching: marker, restoring: nil))
+        let loaded = try JSONDecoder().decode(Archive.self, from: JSONEncoder().encode(archive))
+        XCTAssertNil(loaded.unconfirmedSummaries)
+        XCTAssertTrue(loaded.attemptedToday(row.day, now: sent))
+        XCTAssertFalse(loaded.canSummarizeAutomatically(row.day, schedule: .standard, now: sent))
+        let tomorrow = sent.addingTimeInterval(120)
+        XCTAssertTrue(loaded.canSummarizeAutomatically(row.day, schedule: .standard, now: tomorrow))
+        let todayOnly = DigestSchedule(minute: 0, scope: .today)
+        XCTAssertFalse(loaded.canSummarizeAutomatically(row.day, schedule: todayOnly, now: tomorrow))
+    }
+
+    func testRefusedRetryRestoresPriorHoldWithoutOverwritingNewerChanges() throws {
+        let row = note()
+        var archive = try submitting(row)
+        let original = try XCTUnwrap(archive.unconfirmedSummaries?[row.day])
+        let body = try DigestRequest(day: row.day, clips: [row]).encodedBody()
+        let retry = archive.recordSubmission(row.day, body: body, now: sent.addingTimeInterval(10))
+        XCTAssertTrue(archive.undoRefusedSubmission(row.day, matching: retry, restoring: original))
+        XCTAssertEqual(archive.unconfirmedSummaries?[row.day], original)
+        let newer = archive.recordSubmission(row.day, body: body, now: sent.addingTimeInterval(30))
+        XCTAssertFalse(archive.undoRefusedSubmission(row.day, matching: retry, restoring: original))
+        XCTAssertEqual(archive.unconfirmedSummaries?[row.day], newer)
+        archive.remove(row.id)
+        XCTAssertFalse(archive.undoRefusedSubmission(row.day, matching: newer, restoring: original))
+        XCTAssertNil(archive.unconfirmedSummaries)
+    }
+
     func testChangedContentNeedsTimeAndOngoingEligibility() throws {
         let row = note()
         var archive = try submitting(row)

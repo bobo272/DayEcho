@@ -90,8 +90,9 @@ If the Mac finished a summary but the phone disconnected before saving it, open 
 
 With daily summaries enabled, an interrupted submission can leave the phone without a saved result. Check **日志** (Journal) for the status of the affected date.
 
+- **Insufficient budget at the first check.** If the Mac confirms that it made no model call, the phone keeps the daily attempt limit. When you next open the app on a later day, eligible dates in **最近三天** (Recent three days) can run again. With **仅当天** (Today only), summarize earlier days manually. Update both the iPhone app and Mac service. Earlier unresolved submissions still require review.
 - **Manual retry.** Review the date and selected text before confirming. The Mac or model may have received the earlier request. Retrying may use additional credit. A previous journal stays in place until a new result is saved.
-- **Automatic summaries.** The phone pauses the affected date for 24 hours, even across midnight. Identical text still requires a manual retry after that. Changed text follows the configured schedule and date range. A successful save clears the pause. The daily automatic attempt limit still applies.
+- **Uncertain outcome.** After a timeout, provider rate limit or failure partway through a grouped summary, the phone pauses the affected date for 24 hours, even across midnight. Identical text still requires a manual retry after that. Changed text follows the configured schedule and date range. A successful save clears the pause. The daily automatic attempt limit still applies.
 - **Failed connection check.** No text was submitted. The phone can try again when it reconnects. It also checks for new recordings awaiting transcription before sending an automatic summary.
 
 The phone stores a timestamp and a content hash. When recovery is available, it also stores a random ID and a pairing check value. Encrypted text backups omit these markers. An explicit **连接后整理** request remains a separate, one-time approval.

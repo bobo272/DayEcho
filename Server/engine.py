@@ -280,7 +280,7 @@ def digest(data, mode, generate, preflight=None, *, item_size=model_size):
         materials = [compact({"date": day, "tomorrow": tomorrow, kind: group, "partial": len(groups) > 1})
                      for group in groups]
         if preflight:
-            preflight(materials)
+            preflight(materials, first=level == 0)
         merged = []
         for group, material in zip(groups, materials):
             src = ({c["id"] for c in group} if kind == "clips" else

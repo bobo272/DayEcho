@@ -126,10 +126,22 @@ struct SubmittedSummary: Codable, Equatable {
 }
 
 extension Archive {
+    @discardableResult
     mutating func recordSubmission(_ day: String, body: Data, now: Date = .now,
-                                   receipt: SummaryReceipt? = nil) {
+                                   receipt: SummaryReceipt? = nil) -> SubmittedSummary {
+        let marker = SubmittedSummary(body: body, now: now, receipt: receipt)
         if unconfirmedSummaries == nil { unconfirmedSummaries = [:] }
-        unconfirmedSummaries?[day] = SubmittedSummary(body: body, now: now, receipt: receipt)
+        unconfirmedSummaries?[day] = marker
+        return marker
+    }
+
+    /// Undo only this POST's marker. Keep today's attempt and any earlier unresolved submission.
+    mutating func undoRefusedSubmission(_ day: String, matching marker: SubmittedSummary,
+                                        restoring previous: SubmittedSummary?) -> Bool {
+        guard unconfirmedSummaries?[day] == marker else { return false }
+        if let previous { unconfirmedSummaries?[day] = previous }
+        else { finishSubmission(day) }
+        return true
     }
 
     mutating func finishSubmission(_ day: String) {

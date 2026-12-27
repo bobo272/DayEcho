@@ -38,6 +38,10 @@ class CacheMiss(Exception):
     pass
 
 
+class InitialBudgetRefusal(Problem):
+    """The Mac rejected the first layer before this request could call a provider."""
+
+
 class Ledger:
     """本机单进程串行化付费调用，先登记预算，再提交请求。"""
     def __init__(self, path):
@@ -86,7 +90,7 @@ class Ledger:
             day = dt.date.today().isoformat()
             return {"day": day, "used": self.used(db, day, "digest"), "limit": limit}
 
-    def check_layer(self, keys, limit):
+    def check_layer(self, keys, limit, *, first=False):
         with self.lock, closing(sqlite3.connect(self.db)) as db:
             missing = sum(self.cached(db, key) is None for key in set(keys))
             if not missing:
@@ -95,7 +99,8 @@ class Ledger:
             # 新分组通常还要合并一次。输出长度未知，逐层复核，每次调用仍单独扣减。
             estimate = missing + int(len(keys) > 1)
             if estimate > remaining:
-                raise Problem(429, f"接下来预计需调用模型 {estimate} 次，Mac 今日还可调用 {remaining} 次。"
+                refusal = InitialBudgetRefusal if first else Problem
+                raise refusal(429, f"接下来预计需调用模型 {estimate} 次，Mac 今日还可调用 {remaining} 次。"
                                    "请在「整理范围」减少记录，或明天再试。")
 
     def run(self, kind, key, fingerprint, units, limit, produce):
@@ -220,9 +225,9 @@ class Service:
             raise CacheMiss
         return validate(cached[1])
 
-    def check_layer(self, materials):
+    def check_layer(self, materials, *, first=False):
         keys = [self.summary + ":" + sha(material.encode()) for material in materials]
-        self.ledger.check_layer(keys, self.calls)
+        self.ledger.check_layer(keys, self.calls, first=first)
 
     def summarize(self, material, validate):
         call = engine.codex_digest if self.summary == "codex" else engine.api_digest
@@ -339,7 +344,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             payload, code = compact(self.request_json()).encode(), 200
         except Problem as exc:
-            payload, code = compact({"error": str(exc)}).encode(), exc.status
+            reply = {"error": str(exc)}
+            if isinstance(exc, InitialBudgetRefusal):
+                reply["submitted"] = False
+            payload, code = compact(reply).encode(), exc.status
         except Exception as exc:
             print("请求处理失败", type(exc).__name__, file=sys.stderr)
             payload, code = compact({"error": "服务异常，请查看 Mac 状态。"}).encode(), 500

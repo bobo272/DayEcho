@@ -147,7 +147,15 @@ struct Gateway {
     }
 
     struct Transcript: Decodable { let text: String }
-    struct ErrorReply: Decodable { let error: String }
+    struct ErrorReply: Decodable {
+        let error: String
+        let submitted: Bool?
+    }
+
+    struct InitialBudgetRefusal: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
 
     func health() async throws -> Health { try await call("health", timeout: 10) }
 
@@ -291,8 +299,12 @@ struct Gateway {
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard 200..<300 ~= code else {
             if code == 401 { throw Notice("配对口令无效。请在 Mac 上重新打开 ShowPairing.command 后扫码。") }
-            let message = (try? JSONDecoder().decode(ErrorReply.self, from: data))?.error
-            throw Notice(message ?? "服务请求失败（\(code)）。")
+            let reply = try? JSONDecoder().decode(ErrorReply.self, from: data)
+            // Older servers, provider limits and later layers cannot rule out a charged call.
+            if path == "v1/digest", code == 429, let reply, reply.submitted == false {
+                throw InitialBudgetRefusal(message: reply.error)
+            }
+            throw Notice(reply?.error ?? "服务请求失败（\(code)）。")
         }
         return try JSONDecoder().decode(T.self, from: data)
     }

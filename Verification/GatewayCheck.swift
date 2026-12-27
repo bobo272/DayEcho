@@ -53,6 +53,16 @@ struct GatewayCheck {
         let budget = try await client.health().digestBudget
         guard budget?.remaining == 0, budget?.used == 1 else { throw Failed(stage: "取回改变了预算") }
         print("通过 · 用完模拟预算后按编号取回两次，正文与来源不变")
+        var other = row
+        other.text = "另一条示例手记"
+        let fresh = DigestRequest(day: row.day, clips: [other])
+        do {
+            _ = try await client.digest(.init(fresh), using: "codex",
+                                        receipt: SummaryReceipt(mac: pair, provider: "codex"))
+            throw Failed(stage: "预算耗尽后新请求仍然成功")
+        } catch is Gateway.InitialBudgetRefusal {
+            print("通过 · Mac 首轮预算不足，明确告知手机尚未调用模型")
+        }
     }
 
     static func check(_ pair: Pairing) async throws {

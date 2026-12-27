@@ -910,12 +910,24 @@ final class JournalStore: ObservableObject {
             }
             // Persist queue consumption and the automatic retry guard together, only after preflight.
             if autoJournal && (automatic || consumeQueue) { prepared.markAutomaticAttempt(forDay) }
+            let previous = archive.unconfirmedSummaries?[forDay]
+            var marker: SubmittedSummary?
             if autoJournal || receipt != nil {
-                prepared.recordSubmission(forDay, body: packet.body, receipt: receipt)
+                marker = prepared.recordSubmission(forDay, body: packet.body, receipt: receipt)
             }
-            if autoJournal || receipt != nil || consumeQueue { try commit(prepared) }
+            if marker != nil || consumeQueue { try commit(prepared) }
             refreshBudget = status.digestBudget != nil
-            let value = try await client.digest(packet, using: provider, receipt: receipt)
+            let value: Digest
+            do {
+                value = try await client.digest(packet, using: provider, receipt: receipt)
+            } catch let refusal as Gateway.InitialBudgetRefusal {
+                // Apply to the latest archive so edits and queue changes survive the round trip.
+                var next = archive
+                if let marker, next.undoRefusedSubmission(forDay, matching: marker, restoring: previous) {
+                    try commit(next)
+                }
+                throw refusal
+            }
             guard authorized() else { return }
             guard input.matches(archive.clips) else { throw Notice("整理期间记录有变动，请重新整理。") }
             try saveDigest(value, for: input)
