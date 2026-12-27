@@ -44,6 +44,22 @@ DayEcho orders suggested events by start time and keeps non-overlapping slots wi
 
 Open a [queued day](../Screenshots/Reconnect.png) and choose **重连并继续** to check again now. Reconnecting continues only previously approved work. If a connection check fails, pending uploads stay on the phone as a batch and local transcription can continue. A request interrupted after submission is never silently repeated.
 
+## Recover a journal from your Mac
+
+If the Mac finished a summary but the phone disconnected before saving it, open **日志** (Journal), choose the original date and tap **从 Mac 取回** (Retrieve from Mac). This looks up a completed result by ID. It sends no text or audio and makes no model call, even if the Mac’s daily call limit is exhausted.
+
+- **Missing button.** Update both the phone and Mac service to 1.41 or later. Keep the original pairing, provider, text permission and selected text. A one-time text grant has no recovery ID.
+- **No result yet.** Try looking it up again later. A failed lookup leaves the journal and notes untouched. **重试整理…** (Retry) sends the text again after confirmation and may consume additional credit.
+- **Availability.** The phone offers lookup for 24 hours after submission. The current Mac process keeps up to 24 recent results, 8 MB in total. A restart, a shorter cache lifetime or eviction may end availability sooner. After a Wi-Fi change you can try again if the same service is still running and reachable.
+
+<p align="center">
+  <img src="../Screenshots/RecoverJournal.png" width="29%" alt="Retrieve a completed journal">
+  &nbsp;&nbsp;
+  <img src="../Screenshots/RecoverDark.png" width="29%" alt="Dark appearance">
+</p>
+
+<p align="center">Synthetic notes on the iPhone simulator</p>
+
 ## Interrupted summaries
 
 With daily summaries enabled, an interrupted submission can leave the phone without a saved result. Check **日志** (Journal) for the status of the affected date.
@@ -52,7 +68,7 @@ With daily summaries enabled, an interrupted submission can leave the phone with
 - **Automatic summaries.** The phone pauses the affected date for 24 hours, even across midnight. Identical text still requires a manual retry after that. Changed text follows the configured schedule and date range. A successful save clears the pause. The daily automatic attempt limit still applies.
 - **Failed connection check.** No text was submitted. The phone can try again when it reconnects. It also checks for new recordings awaiting transcription before sending an automatic summary.
 
-The phone records only a timestamp and a hash for this check. Encrypted text backups omit these markers. An explicit **连接后整理** request remains a separate, one-time approval.
+The phone stores a timestamp and a content hash. When recovery is available, it also stores a random ID and a pairing check value. Encrypted text backups omit these markers. An explicit **连接后整理** request remains a separate, one-time approval.
 
 <p align="center">
   <img src="../Screenshots/SummaryHold.png" width="29%" alt="Automatic summaries paused">
