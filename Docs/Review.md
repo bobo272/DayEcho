@@ -66,6 +66,8 @@ When you leave the example journal or return to the app, DayEcho resumes pending
 - With uploads off, audio stays on iPhone. You can save notes while a transcript is being prepared. DayEcho checks for edits, deletions and changes to the summary selection before committing the result.
 - With cloud transcription enabled, a failed connection check leaves the recording on iPhone until the Mac reconnects. If cancellation interrupts a submission and the result is unknown, open that clip and review it before choosing **重试转写**. Retrying may use additional API credit.
 
+On iPhone, a long journal can reuse unchanged history across consecutive transcription saves. Each finished recording still gets a complete, atomic save. An edit, deletion, new note or memory warning clears the temporary cache. The journal format stays the same.
+
 ## Retry selected recordings
 
 On the timeline, choose a date and optionally filter by time or type, then tap **选择重试**. Only failed recordings in the filtered results appear. For multiple dates, open **设置 → 重新转写**. A list spanning multiple dates starts with nothing selected. Use **选当天** for one date or select individual clips.
