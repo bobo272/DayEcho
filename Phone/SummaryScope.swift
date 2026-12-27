@@ -7,20 +7,52 @@ struct SummaryScope: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var size
     @State private var query = ""
-    @State private var proposed = Set<String>()
-    @State private var confirm = false
+    @State private var window: SummaryWindow?
+    @State private var choosingTime = false
+    @State private var proposed: ScopeDecision?
+    @State private var restoration: ScopeDecision?
     @State private var failure = ""
 
     var body: some View {
         let rows = book.archive.clips(on: day)
         let terms = query.split(whereSeparator: { $0.isWhitespace }).map(SearchTerm.init)
-        let visible = terms.isEmpty ? rows : rows.filter { row in terms.allSatisfy { $0.matches(row) } }
+        let matching = terms.isEmpty ? rows : rows.filter { row in terms.allSatisfy { $0.matches(row) } }
+        let visible = window.map { matching.filter($0.contains) } ?? matching
+        let filtered = window != nil || !terms.isEmpty
         let selected = visible.filter(\.participates)
+        let outside = filtered ? rows.filter(\.participates).count - selected.count : 0
         let approved = rows.filter(\.summaryReady).count
         NavigationStack {
             List {
                 Section {
                     LabeledContent(day, value: "可整理 \(approved) 条")
+                    if let window {
+                        Button { self.window = nil } label: {
+                            HStack {
+                                Label(window.label, systemImage: "clock").monospacedDigit()
+                                Spacer()
+                                Image(systemName: "xmark.circle.fill")
+                            }.frame(minHeight: 44)
+                        }
+                        .accessibilityLabel("清除时段")
+                        .accessibilityValue(window.label)
+                    }
+                    if outside > 0 {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("还有 \(outside) 条已选记录未显示")
+                                .font(.footnote).foregroundStyle(Palette.detail)
+                            if !selected.isEmpty {
+                                Button("只保留匹配项") {
+                                    proposed = ScopeDecision(.keep, matches: visible, in: rows)
+                                }.buttonStyle(.borderless).frame(minHeight: 44)
+                            }
+                        }
+                    }
+                    if let restoration, restoration.stillCurrent(rows) {
+                        Button("恢复刚移除的 \(restoration.ids.count) 条", systemImage: "arrow.uturn.backward") {
+                            proposed = restoration
+                        }.frame(minHeight: 44).accessibilityIdentifier("restoreScope")
+                    }
                     if book.archive.queuedSummaries?[day] != nil {
                         Label("更改待发文字会取消这次「连接后整理」。", systemImage: "clock")
                             .font(.footnote).foregroundStyle(Palette.detail)
@@ -30,7 +62,10 @@ struct SummaryScope: View {
                 }
                 Section {
                     if visible.isEmpty {
-                        ContentUnavailableView.search(text: query)
+                        if window != nil {
+                            ContentUnavailableView("这个时段没有匹配记录", systemImage: "clock",
+                                                   description: Text("试试其他时段，或清除搜索条件。"))
+                        } else { ContentUnavailableView.search(text: query) }
                     } else {
                         ForEach(visible) { row in
                             Button {
@@ -64,36 +99,62 @@ struct SummaryScope: View {
                         if !size.isAccessibilitySize { Spacer() }
                         if !visible.isEmpty {
                             if selected.isEmpty {
-                                Button(terms.isEmpty ? "全选" : "选择匹配项") {
-                                    proposed = Set(visible.map(\.id))
-                                    confirm = true
+                                Button(filtered ? "选择匹配项" : "全选") {
+                                    proposed = ScopeDecision(.include, matches: visible, in: rows)
                                 }.frame(minHeight: 44)
                             } else {
-                                Button(terms.isEmpty ? "全部取消" : "取消匹配项") {
+                                Button(filtered ? "取消匹配项" : "全部取消") {
                                     change(false, Set(selected.map(\.id)))
                                 }.frame(minHeight: 44)
                             }
                         }
                     }
                 } footer: {
-                    Text("仅更改上方列出的记录。新收到的片段、录音转写方式和已生成的日志不受影响。已发送的请求无法撤回。")
+                    Text("新收到的片段不会沿用筛选。录音转写方式和已有日志不受影响。已发送的请求无法撤回。")
                 }
             }
             .navigationTitle("整理范围")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: size.isAccessibilitySize ? .automatic : .always),
                         prompt: size.isAccessibilitySize ? "查找" : "查找文字、来源或时间")
             .scrollDismissesKeyboard(.interactively)
             .toolbar {
+                if Clock.interval(day) != nil {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("时段", systemImage: "clock") { choosingTime = true }
+                            .accessibilityLabel("按时段筛选").accessibilityIdentifier("scopeTime")
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }.accessibilityIdentifier("finishSummaryScope")
                 }
             }
-            .alert("让这 \(proposed.count) 条记录参与整理？", isPresented: $confirm) {
-                Button("允许参与整理") { change(true, proposed) }
+            .sheet(isPresented: $choosingTime) {
+                if let interval = Clock.interval(day) {
+                    ScopeTimeSheet(day: interval, rows: matching, window: $window)
+                }
+            }
+            .alert(confirmationTitle,
+                   isPresented: Binding(get: { proposed != nil }, set: { if !$0 { proposed = nil } }),
+                   presenting: proposed) { decision in
+                Button(decision.kind == .keep ? "确认保留" : "允许参与整理") {
+                    guard decision.stillCurrent(book.archive.clips(on: day)) else {
+                        failure = "当天记录已变化，请重新核对整理范围。"
+                        return
+                    }
+                    change(decision.kind == .include, decision.ids, restore: decision.restoration)
+                }
                 Button("取消", role: .cancel) {}
-            } message: {
-                Text("开启文字整理后，选中的文字可在手动整理或已授权的每日自动汇总时发送。")
+            } message: { decision in
+                if decision.kind == .keep {
+                    if size.isAccessibilitySize {
+                        Text("移除 \(decision.ids.count) 条，不删原文和录音。")
+                    } else {
+                        Text("从当天整理范围移除 \(decision.ids.count) 条。录音和文字会保留，未选记录仍不参与。")
+                    }
+                } else {
+                    Text("开启文字整理后，选中的文字可在手动整理或已授权的每日自动汇总时发送。")
+                }
             }
             .alert("未更改整理范围", isPresented: Binding(get: { !failure.isEmpty }, set: { if !$0 { failure = "" } })) {
                 Button("好", role: .cancel) {}
@@ -101,8 +162,18 @@ struct SummaryScope: View {
         }
     }
 
-    private func change(_ include: Bool, _ ids: Set<String>) {
-        do { try book.setParticipation(include, ids: ids, day: day) }
-        catch { failure = error.localizedDescription }
+    private var confirmationTitle: String {
+        guard let proposed else { return "" }
+        if proposed.kind == .keep {
+            return size.isAccessibilitySize ? "只保留 \(proposed.kept) 条？" : "只保留匹配的 \(proposed.kept) 条已选记录？"
+        }
+        return "让这 \(proposed.ids.count) 条记录参与整理？"
+    }
+
+    private func change(_ include: Bool, _ ids: Set<String>, restore: ScopeDecision? = nil) {
+        do {
+            try book.setParticipation(include, ids: ids, day: day)
+            restoration = restore
+        } catch { failure = error.localizedDescription }
     }
 }
