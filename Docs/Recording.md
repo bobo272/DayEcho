@@ -68,6 +68,12 @@ A clear result means there is nothing pending on the phone at the time of the sc
 
 <p align="center"><img src="../Screenshots/TransferReview.png" width="245" alt="Receipt and file status with the iPhone recheck button"></p>
 
+## Receiving a backlog
+
+After time away from the phone, the Watch may deliver many clips together. Keep both apps installed until you can play the recordings on iPhone. Older clips can appear under the previous date. Tap the date at the top to check.
+
+The iPhone groups up to 32 clips, normally within 8 MiB of audio. Larger clips are handled individually. The phone saves the audio and a complete index before sending receipts. An edit, deletion, restored recording or memory warning invalidates any affected cache. Existing journals need no migration.
+
 ## Recheck recordings on Apple Watch
 
 If the sync button shows a yellow exclamation mark, open **记录与同步 → 重新检查** (Recordings & Sync → Recheck) on the Watch. DayEcho tries to open only the flagged clips again. If the whole folder was unavailable, check free space on the Watch and retry. DayEcho checks the folder before it starts another recording.
