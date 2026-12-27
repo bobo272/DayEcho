@@ -1,6 +1,48 @@
 #if !os(iOS)
 import Foundation
 
+/// Sort a restored batch lazily, then reuse that order across delivery callbacks.
+/// Only the file metadata is held here. The recordings stay on disk until acknowledged.
+struct RecordingOutbox<Clip> {
+    private var files = [UUID: Clip]()
+    private var order: [UUID]?
+    private let start: (Clip) -> Date
+
+    init(start: @escaping (Clip) -> Date) { self.start = start }
+
+    var count: Int { files.count }
+    var isEmpty: Bool { files.isEmpty }
+
+    subscript(id: UUID) -> Clip? {
+        get { files[id] }
+        set {
+            if let clip = newValue {
+                let old = files.updateValue(clip, forKey: id)
+                guard order != nil else { return }
+                if let old {
+                    if start(old) != start(clip) { order = nil }
+                } else if let last = order?.last, let tail = files[last], start(tail) >= start(clip) {
+                    order = nil
+                } else {
+                    order?.append(id)
+                }
+            } else if files.removeValue(forKey: id) != nil {
+                order?.removeAll { $0 == id }
+            }
+        }
+    }
+
+    mutating func oldestFirst() -> [UUID] {
+        if let order { return order }
+        let ids = files.sorted { a, b in
+            let lhs = start(a.value), rhs = start(b.value)
+            return lhs == rhs ? a.key.uuidString < b.key.uuidString : lhs < rhs
+        }.map(\.key)
+        order = ids
+        return ids
+    }
+}
+
 /// Coordination only. The audio files and the session outbox remain the source of truth.
 struct WatchDelivery {
     private struct Attempt {

@@ -115,4 +115,65 @@ final class WatchDeliveryTests: XCTestCase {
             XCTAssertEqual(queue.next(after: start), start.addingTimeInterval(120))
         }
     }
+
+    func testOutboxReflectsEditsAndLateRecoveryWithoutDuplicates() {
+        var box = RecordingOutbox<Date>(start: { $0 })
+        XCTAssertTrue(box.oldestFirst().isEmpty)
+        for i in [3, 4, 2, 1, 0] { box[ids[i]] = start.addingTimeInterval(Double(i)) }
+        XCTAssertEqual(box.oldestFirst(), Array(ids.prefix(5)))
+        box[ids[4]] = start.addingTimeInterval(-1)
+        box[ids[1]] = start.addingTimeInterval(1)
+        XCTAssertEqual(box.oldestFirst(), [ids[4], ids[0], ids[1], ids[2], ids[3]])
+        for i in [4, 1, 3, 4, 9] { box[ids[i]] = nil }
+        XCTAssertEqual(box.oldestFirst(), [ids[0], ids[2]])
+        XCTAssertEqual(box.count, 2)
+        XCTAssertNil(box[ids[1]])
+        XCTAssertEqual(box[ids[0]], start)
+    }
+
+    func testEqualCaptureTimesHaveTheSameOrderAfterRestart() {
+        var box = RecordingOutbox<Date>(start: { $0 })
+        for id in ids {
+            box[id] = start
+            _ = box.oldestFirst()
+        }
+        XCTAssertEqual(box.oldestFirst(), ids.sorted { $0.uuidString < $1.uuidString })
+    }
+
+    func testWaitingAndAcknowledgingDoNotResortTheDay() {
+        var reads = 0
+        var box = RecordingOutbox<Date>(start: { reads += 1; return $0 })
+        let day = (0..<1_153).map { _ in UUID() }
+        for i in day.indices.reversed() { box[day[i]] = start.addingTimeInterval(Double(i)) }
+        var queue = WatchDelivery(limit: 8)
+        XCTAssertEqual(reads, 0)
+        var sent = queue.reserve(box.oldestFirst(), outstanding: [], now: start)
+        let sortCost = reads
+        XCTAssertGreaterThan(sortCost, 0)
+        for id in day {
+            XCTAssertTrue(queue.reserve(box.oldestFirst(), outstanding: [], now: start).isEmpty)
+            box[id] = nil
+            queue.forget(id)
+            sent += queue.reserve(box.oldestFirst(), outstanding: [], now: start)
+        }
+        XCTAssertEqual(sent, day)
+        XCTAssertEqual(reads, sortCost)
+        XCTAssertTrue(box.isEmpty)
+        XCTAssertTrue(box.oldestFirst().isEmpty)
+    }
+
+    func testOutboxMatchesReferenceAcrossMixedUpdates() {
+        var box = RecordingOutbox<Date>(start: { $0 })
+        var expected = [UUID: Date]()
+        for n in 0..<360 {
+            let id = ids[(n * 5 + n / 7) % ids.count]
+            let time = n % 4 == 1 ? nil : start.addingTimeInterval(TimeInterval((n * 13) % 9))
+            box[id] = time
+            expected[id] = time
+            let sorted = expected.sorted {
+                $0.value == $1.value ? $0.key.uuidString < $1.key.uuidString : $0.value < $1.value
+            }
+            XCTAssertEqual(box.oldestFirst(), sorted.map(\.key))
+        }
+    }
 }
