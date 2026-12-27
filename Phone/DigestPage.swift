@@ -203,12 +203,17 @@ struct DigestPage: View {
         } else {
             let prior = book.archive.unconfirmedSummaries?[day]
             let retry = prior?.holds(input) == true
+            let recoverable = prior.map { book.canRetrieve($0, for: input) } ?? false
             if book.writingDay == nil, let prior, retry {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("上次整理没有保存到日志", systemImage: "exclamationmark.circle")
+                    Label("上次整理未保存", systemImage: "exclamationmark.circle")
                         .font(.subheadline.weight(.semibold))
                     Group {
-                        if !book.autoJournal {
+                        if recoverable && book.localNetworkDenied {
+                            Text("请先允许拾声访问本地网络，再从 Mac 取回日志。")
+                        } else if recoverable {
+                            Text("Mac 可能已完成整理。取回时只查询编号，不重发原文，也不消耗模型额度。")
+                        } else if !book.autoJournal {
                             Text("请先核对已有日志。重试可能再次使用额度。")
                         } else if Date.now < prior.resumeAfter {
                             let until = Clock.format(prior.resumeAfter, "M月d日 HH:mm")
@@ -217,8 +222,24 @@ struct DigestPage: View {
                             Text("已暂停自动重发。请核对文字后手动重试。")
                         }
                     }.font(.footnote).foregroundStyle(Palette.detail)
+                    if recoverable && book.localNetworkDenied {
+                        Button("连接设置") { book.tab = 2 }
+                            .buttonStyle(.glass).controlSize(.large).padding(.top, 6)
+                            .accessibilityIdentifier("retrieveSettings")
+                    } else if recoverable {
+                        Button { Task { await book.retrieve(prior, for: input) } } label: {
+                            Label("从 Mac 取回", systemImage: "arrow.down.doc")
+                                .frame(maxWidth: .infinity, minHeight: 34)
+                        }.primaryAction().accessibilityIdentifier("retrieveJournal")
+                            .padding(.top, 6)
+                        Button { submit(input) } label: {
+                            Text("重试整理…").font(.subheadline.weight(.medium))
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }.accessibilityIdentifier("submitJournal")
+                            .accessibilityHint("重新提交文字，可能再次消耗额度")
+                    }
                 }.frame(maxWidth: .infinity, alignment: .leading).paperPanel(16)
-                    .accessibilityElement(children: .combine).accessibilityIdentifier("summaryRetryNotice")
+                    .accessibilityElement(children: .contain).accessibilityIdentifier("summaryRetryNotice")
             } else if book.autoJournal, book.archive.attemptedToday(day), book.writingDay == nil,
                book.entry?.outdated == true || Set(book.entry?.ids ?? []) != Set(ready.map(\.id)) {
                 Label("今天已尝试自动整理。仍可手动重试。", systemImage: "clock")
@@ -246,8 +267,9 @@ struct DigestPage: View {
                     }
                 }.paperPanel()
             } else if let writing = book.writingDay {
-                ProgressView("正在整理 \(writing) 的记录…").frame(maxWidth: .infinity)
-            } else if book.connected, book.health == nil, book.approvedSummary == "codex" {
+                ProgressView(book.retrievingResult ? "正在取回 \(writing) 的日志…" : "正在整理 \(writing) 的记录…")
+                    .frame(maxWidth: .infinity)
+            } else if !recoverable, book.connected, book.health == nil, book.approvedSummary == "codex" {
                 VStack(alignment: .leading, spacing: 12) {
                     Label(book.checkingMac ? "正在连接 Mac" : "Mac 暂时离线", systemImage: "laptopcomputer")
                         .font(.headline)
@@ -264,7 +286,7 @@ struct DigestPage: View {
                     Button(retry ? "现在重试…" : "现在重试") { submit(input) }
                         .frame(maxWidth: .infinity).disabled(book.checkingMac)
                 }.paperPanel()
-            } else {
+            } else if !recoverable {
                 Button { submit(input) } label: {
                     let title = book.entry == nil ? "生成日记和计划" : "重新整理当天记录"
                     Label(retry ? "重试整理…" : title, systemImage: retry ? "arrow.clockwise" : "book.pages")

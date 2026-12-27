@@ -10,7 +10,11 @@ struct GatewayCheck {
             guard pair.valid, URL(string: pair.url)?.host == "127.0.0.1", !pair.pin.isEmpty else {
                 throw Failed(stage: "只允许回环地址和临时配对信息")
             }
-            try await check(pair)
+            if CommandLine.arguments.dropFirst().first == "--results" {
+                try await checkResult(pair)
+            } else {
+                try await check(pair)
+            }
         } catch let failure as Failed {
             print("失败 · \(failure.stage)")
             exit(1)
@@ -19,6 +23,36 @@ struct GatewayCheck {
             print("失败 · \(problem.domain) \(problem.code)")
             exit(1)
         }
+    }
+
+    static func checkResult(_ pair: Pairing) async throws {
+        let status = try await Gateway(pairing: pair).health()
+        guard status.resultLookup, status.summary == "codex", status.audioEnabled == false,
+              status.digestBudget?.remaining == 1, let start = Clock.parse("2026-12-31 10:00")
+        else { throw Failed(stage: "取回测试服务状态不符") }
+        let client = Gateway(pairing: pair, verified: status)
+        let row = Clip(id: UUID().uuidString, start: start, duration: 0, origin: "手记",
+                       hasAudio: false, text: "示例课程记录")
+        let input = DigestRequest(day: row.day, clips: [row])
+        let packet = try Gateway.Submission(input)
+        let receipt = SummaryReceipt(mac: pair, provider: "codex")
+        let marker = SubmittedSummary(body: packet.body, receipt: receipt)
+        do {
+            _ = try await client.recover(marker, for: input, using: "codex")
+            throw Failed(stage: "不存在的结果被接受")
+        } catch let failure as Notice where failure.message.contains("暂无可取回") {
+            print("通过 · 取回未知结果时保留原文")
+        }
+        let first = try await client.digest(packet, using: "codex", receipt: receipt)
+        for _ in 0..<2 {
+            let saved = try await client.recover(marker, for: input, using: "codex")
+            guard saved == first, saved.tasks.first?.sourceIDs == [row.id] else {
+                throw Failed(stage: "取回内容或来源不符")
+            }
+        }
+        let budget = try await client.health().digestBudget
+        guard budget?.remaining == 0, budget?.used == 1 else { throw Failed(stage: "取回改变了预算") }
+        print("通过 · 用完模拟预算后按编号取回两次，正文与来源不变")
     }
 
     static func check(_ pair: Pairing) async throws {

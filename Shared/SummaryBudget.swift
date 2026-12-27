@@ -22,17 +22,19 @@ struct ServiceHealth: Decodable {
     let audioEnabled: Bool?
     var digestBudget: SummaryBudget? = nil
     var acceptsContinue = false
+    var resultLookup = false
 }
 
 extension ServiceHealth {
     // An older server or a missing reading must never prevent pairing.
     init(from decoder: Decoder) throws {
-        enum Key: CodingKey { case mode, summary, audioEnabled, digestBudget, acceptsContinue }
+        enum Key: CodingKey { case mode, summary, audioEnabled, digestBudget, acceptsContinue, resultLookup }
         let values = try decoder.container(keyedBy: Key.self)
         mode = try values.decode(String.self, forKey: .mode)
         summary = try values.decode(String.self, forKey: .summary)
         audioEnabled = try values.decodeIfPresent(Bool.self, forKey: .audioEnabled)
         acceptsContinue = (try? values.decode(Bool.self, forKey: .acceptsContinue)) == true
+        resultLookup = mode == "live" && (try? values.decode(Bool.self, forKey: .resultLookup)) == true
         if mode == "live", let item = try? values.decode(SummaryBudget.self, forKey: .digestBudget), item.valid {
             digestBudget = item
         }
@@ -61,20 +63,60 @@ extension DigestRequest {
     }
 }
 
+/// Allow an address change, but never send the lookup ID to a different pairing or provider.
+struct SummaryReceipt: Codable, Equatable {
+    let id: UUID
+    private let binding: Data
+
+    init(mac: Pairing, provider: String) {
+        id = UUID()
+        binding = Data(HMAC<SHA256>.authenticationCode(for: Self.input(id, mac, provider),
+                                                        using: SymmetricKey(data: Data(mac.token.utf8))))
+    }
+
+    private static func input(_ id: UUID, _ mac: Pairing, _ provider: String) -> Data {
+        Data("DayEcho journal result \(id.uuidString) \(mac.pin.lowercased()) \(provider)".utf8)
+    }
+
+    func accepts(mac: Pairing, provider: String) -> Bool {
+        mac.valid && HMAC<SHA256>.isValidAuthenticationCode(binding, authenticating: Self.input(id, mac, provider),
+                                                            using: SymmetricKey(data: Data(mac.token.utf8)))
+    }
+}
+
+struct RecoveredSummary: Decodable {
+    let id: UUID
+    let fingerprint: Data
+    let digest: Digest
+}
+
 /// Retain a timestamp and a hash of the submitted JSON, never a copy of its text.
 struct SubmittedSummary: Codable, Equatable {
     let sent: Date
     private let fingerprint: Data
+    let receipt: SummaryReceipt?
     var resumeAfter: Date { sent.addingTimeInterval(24 * 3600) }
 
-    init(body: Data, now: Date = .now) {
+    init(body: Data, now: Date = .now, receipt: SummaryReceipt? = nil) {
         sent = now
+        self.receipt = receipt
         fingerprint = Data(SHA256.hash(data: body))
     }
 
     func matches(_ request: DigestRequest) -> Bool? {
         guard let body = try? request.encodedBody() else { return nil }
         return fingerprint == Data(SHA256.hash(data: body))
+    }
+
+    func canRecover(_ request: DigestRequest, mac: Pairing, provider: String, now: Date = .now) -> Bool {
+        sent <= now && now < resumeAfter && receipt?.accepts(mac: mac, provider: provider) == true &&
+        matches(request) == true
+    }
+
+    func checked(_ response: RecoveredSummary, for request: DigestRequest) -> Digest? {
+        guard response.id == receipt?.id, response.fingerprint == fingerprint, matches(request) == true,
+              !response.digest.journal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return response.digest.vetted(against: request)
     }
 
     /// Crossing midnight must not repeat a POST. An unchanged request always needs review.
@@ -84,9 +126,10 @@ struct SubmittedSummary: Codable, Equatable {
 }
 
 extension Archive {
-    mutating func recordSubmission(_ day: String, body: Data, now: Date = .now) {
+    mutating func recordSubmission(_ day: String, body: Data, now: Date = .now,
+                                   receipt: SummaryReceipt? = nil) {
         if unconfirmedSummaries == nil { unconfirmedSummaries = [:] }
-        unconfirmedSummaries?[day] = SubmittedSummary(body: body, now: now)
+        unconfirmedSummaries?[day] = SubmittedSummary(body: body, now: now, receipt: receipt)
     }
 
     mutating func finishSubmission(_ day: String) {

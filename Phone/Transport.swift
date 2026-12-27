@@ -138,10 +138,12 @@ struct Gateway {
     let pairing: Pairing
     typealias Health = ServiceHealth
     private let acceptsContinue: Bool
+    private let resultLookup: Bool
 
     init(pairing: Pairing, verified status: Health? = nil) {
         self.pairing = pairing
         acceptsContinue = status?.acceptsContinue == true
+        resultLookup = status?.resultLookup == true
     }
 
     struct Transcript: Decodable { let text: String }
@@ -227,15 +229,31 @@ struct Gateway {
         }
     }
 
-    func digest(_ request: Submission, using summary: String) async throws -> Digest {
+    func digest(_ request: Submission, using summary: String, receipt: SummaryReceipt? = nil) async throws -> Digest {
         guard ["codex", "api", "mock"].contains(summary) else { throw Notice("不支持此汇总方式。") }
-        let result: Digest = try await call("v1/digest", body: request.body, summary: summary, timeout: 900)
+        if let receipt, !resultLookup || !receipt.accepts(mac: pairing, provider: summary) {
+            throw Notice("连接已改变，请重新核对 Mac。")
+        }
+        let result: Digest = try await call("v1/digest", body: request.body, summary: summary,
+                                            resultID: receipt?.id, timeout: 900)
         guard !result.journal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Notice("没有生成正文。") }
         return result.vetted(against: request.input)
     }
 
+    func recover(_ marker: SubmittedSummary, for input: DigestRequest, using summary: String) async throws -> Digest {
+        guard resultLookup, let receipt = marker.receipt, marker.canRecover(input, mac: pairing, provider: summary)
+        else { throw Notice("请核对原来的 Mac、整理方式和文字。") }
+        let response: RecoveredSummary = try await call("v1/digest-result", summary: summary,
+                                                        resultID: receipt.id, timeout: 20)
+        guard let value = marker.checked(response, for: input) else {
+            throw Notice("结果和上次提交的文字不匹配，未更改日志。")
+        }
+        return value
+    }
+
     private func call<T:Decodable>(_ path: String, body: Data? = nil, id: String? = nil,
-                                    summary: String? = nil, timeout: TimeInterval = 180) async throws -> T {
+                                    summary: String? = nil, resultID: UUID? = nil,
+                                    timeout: TimeInterval = 180) async throws -> T {
         try Task.checkCancellation()
         guard pairing.valid, let url = URL(string: pairing.url) else { throw Notice("请先完成服务配对。") }
         let policy = SessionPolicy(url, pin: pairing.pin)
@@ -251,7 +269,10 @@ struct Gateway {
         defer { session.finishTasksAndInvalidate() }
         var request = URLRequest(url: url.appendingPathComponent(path), timeoutInterval: timeout)
         request.setValue("Bearer \(pairing.token)", forHTTPHeaderField: "Authorization")
+        request.setValue(summary, forHTTPHeaderField: "X-DayEcho-Summary")
+        request.setValue(resultID?.uuidString, forHTTPHeaderField: "X-DayEcho-Result-ID")
         if path == "health" {
+            request.setValue("1", forHTTPHeaderField: "X-DayEcho-Results")
             request.setValue("1", forHTTPHeaderField: "X-DayEcho-Budget")
             request.setValue("100-continue", forHTTPHeaderField: "X-DayEcho-Expect")
         }
@@ -259,7 +280,6 @@ struct Gateway {
             request.httpMethod = "POST"
             request.setValue(id == nil ? "application/json" : "audio/mp4", forHTTPHeaderField: "Content-Type")
             request.setValue(id, forHTTPHeaderField: "X-Clip-ID")
-            request.setValue(summary, forHTTPHeaderField: "X-DayEcho-Summary")
             // Let the Mac reject a changed route without starting a large upload.
             if acceptsContinue && body.count >= 65_536 {
                 request.setValue("100-continue", forHTTPHeaderField: "Expect")

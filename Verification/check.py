@@ -1,4 +1,4 @@
-"""Run on macOS with python3 -B Verification/check.py. Only the loopback mock is used."""
+"""Run on macOS with python3 -B Verification/check.py. Only synthetic responses on loopback."""
 
 import json
 import os
@@ -7,11 +7,37 @@ import subprocess
 import sys
 import tempfile
 import threading
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Server"))
 import dayecho
 import launcher
+
+
+def check_results(client, host, pairing):
+    # Exercise the real ledger and transport with synthetic output. No external provider is available.
+    def sample(material):
+        return dayecho.compact(dayecho.engine.digest(json.loads(material), "mock", None))
+
+    with patch.dict(os.environ, DAYECHO_MODE="live", DAYECHO_SUMMARY="codex", DAYECHO_AUDIO="0",
+                    DAYECHO_DAILY_SUMMARIES="1"), \
+            patch.object(dayecho.engine, "codex_digest", side_effect=sample) as provider, \
+            patch.object(dayecho.engine, "api", side_effect=AssertionError) as api, \
+            dayecho.Server(host, 0, os.environ["DAYECHO_CERT"], os.environ["DAYECHO_KEY"]) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            local = dict(pairing, url=f"https://{host}:{server.server_port}")
+            result = subprocess.run([client, "--results"], input=json.dumps(local).encode(),
+                                    env={"PATH": os.environ["PATH"]}, timeout=45)
+            if result.returncode:
+                raise SystemExit("按编号取回日志的接口检查失败。")
+            provider.assert_called_once()
+            api.assert_not_called()
+        finally:
+            server.shutdown()
+            worker.join()
 
 
 def main():
@@ -47,6 +73,7 @@ def main():
             finally:
                 server.shutdown()
                 worker.join()
+        check_results(client, host, pairing)
 
 
 if __name__ == "__main__":

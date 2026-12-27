@@ -37,6 +37,7 @@ final class JournalStore: ObservableObject {
     }
     @Published var activeID: String?
     @Published var writingDay: String?
+    @Published private(set) var retrievingResult = false
     @Published var service: Pairing?
     @Published private(set) var localModel: SpeechModel?
     @Published private(set) var preparingModel = false
@@ -744,6 +745,54 @@ final class JournalStore: ObservableObject {
         await generateDigest(choice.input.date, trigger: .manual, reviewed: choice.input, once: true)
     }
 
+    private func saveDigest(_ value: Digest, for input: DigestRequest) throws {
+        var next = archive
+        var entry = JournalEntry(digest: value, ids: input.clips.map(\.id))
+        if let old = next.entries[input.date] { entry.restoreProgress(from: old) }
+        next.entries[input.date] = entry
+        next.finishSubmission(input.date)
+        try commit(next)
+    }
+
+    func canRetrieve(_ marker: SubmittedSummary, for input: DigestRequest) -> Bool {
+        guard ready, !demo, cloudText, let service, archive.queuedSummaries?[input.date] == nil,
+              archive.unconfirmedSummaries?[input.date] == marker else { return false }
+        return marker.canRecover(input, mac: service, provider: approvedSummary)
+    }
+
+    /// A failed lookup never falls through to generation, even on an older server.
+    func retrieve(_ marker: SubmittedSummary, for input: DigestRequest) async {
+        guard writingDay == nil, key == input.date else { return }
+        let route = routeRevision, consent = textRevision, provider = approvedSummary
+        func current() -> Bool {
+            guard route == routeRevision, consent == textRevision, approvedSummary == provider else { return false }
+            let latest = DigestRequest(day: input.date, clips: archive.clips)
+            return input.clips == latest.clips && canRetrieve(marker, for: latest)
+        }
+        guard current() else { message = "文字、配对或授权已变化，请重新核对。"; return }
+        writingDay = input.date
+        retrievingResult = true
+        defer { retrievingResult = false; writingDay = nil }
+        do {
+            let (endpoint, status) = try await verifiedMac()
+            try Task.checkCancellation()
+            guard current() else { return }
+            guard status.textProvider == provider, status.resultLookup else {
+                throw Notice("这个 Mac 服务暂不支持取回结果。没有重新提交。")
+            }
+            let value = try await Gateway(pairing: endpoint, verified: status)
+                .recover(marker, for: input, using: provider)
+            try Task.checkCancellation()
+            guard current() else { return }
+            try saveDigest(value, for: input)
+        } catch {
+            guard !Task.isCancelled, current() else { return }
+            let detail = error is URLError || error is LocalNetworkDenied
+                ? Gateway.diagnostic(error) : error.localizedDescription
+            message = "未取回结果，没有重新提交文字。\n\(detail)"
+        }
+    }
+
     enum SummaryTrigger: Equatable { case manual, automatic, queued(UUID) }
 
     func makeDigest(_ forDay: String, trigger: SummaryTrigger = .manual, reviewed: DigestRequest? = nil) async {
@@ -798,6 +847,8 @@ final class JournalStore: ObservableObject {
             guard input.matches(archive.clips) else { throw Notice("记录已修改，本次没有发送文字。请重新整理。") }
             guard ["api", "codex"].contains(provider) else { throw Notice("不支持此汇总方式。") }
             let packet = try Gateway.Submission(input)
+            // A one-time approval never creates a lookup receipt.
+            let receipt = !once && status.resultLookup ? SummaryReceipt(mac: endpoint, provider: provider) : nil
             var prepared = archive
             var consumeQueue = false
             if case let .queued(id) = trigger {
@@ -810,22 +861,16 @@ final class JournalStore: ObservableObject {
                 consumeQueue = true
             }
             // Persist queue consumption and the automatic retry guard together, only after preflight.
-            if autoJournal {
-                if automatic || consumeQueue { prepared.markAutomaticAttempt(forDay) }
-                prepared.recordSubmission(forDay, body: packet.body)
+            if autoJournal && (automatic || consumeQueue) { prepared.markAutomaticAttempt(forDay) }
+            if autoJournal || receipt != nil {
+                prepared.recordSubmission(forDay, body: packet.body, receipt: receipt)
             }
-            if autoJournal || consumeQueue { try commit(prepared) }
+            if autoJournal || receipt != nil || consumeQueue { try commit(prepared) }
             refreshBudget = status.digestBudget != nil
-            let value = try await client.digest(packet, using: provider)
+            let value = try await client.digest(packet, using: provider, receipt: receipt)
             guard authorized() else { return }
             guard input.matches(archive.clips) else { throw Notice("整理期间记录有变动，请重新整理。") }
-            var next = archive
-            let old = next.entries[forDay]
-            var entry = JournalEntry(digest: value, ids: input.clips.map(\.id))
-            if let old { entry.restoreProgress(from: old) }
-            next.entries[forDay] = entry
-            next.finishSubmission(forDay)
-            try commit(next)
+            try saveDigest(value, for: input)
         } catch {
             // Automatic requests remain eligible after a failed preflight. Show the cause
             // inline in Settings and let the foreground monitor retry on reconnection.
