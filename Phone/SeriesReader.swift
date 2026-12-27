@@ -99,24 +99,12 @@ struct SeriesReader: View {
             }
             .font(.footnote.weight(.medium))
             .foregroundStyle(Palette.detail)
-            highlighted(text, words: words).lineSpacing(4).multilineTextAlignment(.leading)
+            Text.highlighting(text, words: words).lineSpacing(4).multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 8)
         .contentShape(.rect)
-    }
-
-    private func highlighted(_ text: String, words: [String]) -> Text {
-        guard !words.isEmpty else { return Text(text) }
-        var value = AttributedString(text)
-        for word in words {
-            if let range = value.range(of: word, options: [.caseInsensitive, .widthInsensitive, .diacriticInsensitive]) {
-                value[range].backgroundColor = .yellow.opacity(0.35)
-                value[range].inlinePresentationIntent = .stronglyEmphasized
-            }
-        }
-        return Text(value)
     }
 
     @ViewBuilder private func stamp(_ line: SeriesTranscript.Line) -> some View {
@@ -153,5 +141,19 @@ struct SeriesReader: View {
         .padding(.horizontal, 18).padding(.vertical, 9)
         .frame(maxWidth: .infinity)
         .background(.bar)
+    }
+}
+
+extension Text {
+    static func highlighting(_ text: String, words: [String]) -> Text {
+        guard !words.isEmpty else { return Text(text) }
+        var value = AttributedString(text)
+        for word in words {
+            if let range = value.range(of: word, options: [.caseInsensitive, .widthInsensitive, .diacriticInsensitive]) {
+                value[range].backgroundColor = .yellow.opacity(0.35)
+                value[range].inlinePresentationIntent = .stronglyEmphasized
+            }
+        }
+        return Text(value)
     }
 }
