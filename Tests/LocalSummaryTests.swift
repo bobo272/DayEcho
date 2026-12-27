@@ -71,6 +71,42 @@ final class LocalSummaryTests: XCTestCase {
         let second = String(repeating: "复习记录", count: 120) + "！"
         let input = DigestRequest(day: day, clips: [note(first + second)])
         XCTAssertEqual(try LocalSummary.pages(input), ["12:00  " + first, "12:00  " + second])
+
+        let separate = DigestRequest(day: day, clips: [note(first), note(second, at: day + " 12:05")])
+        XCTAssertEqual(try LocalSummary.pages(separate), ["12:00  " + first, "12:05  " + second])
+    }
+
+    func testFiveMinuteClipsFitOneLectureWithoutLosingTimesOrText() throws {
+        let clips = (0..<9).map { index in
+            let time = String(format: "08:%02d", index * 5)
+            let text = String(repeating: "第\(index)节，记录月相。", count: 126)
+            return note(text, at: day + " " + time)
+        }
+        let input = DigestRequest(day: day, clips: clips)
+        let pages = try LocalSummary.pages(input)
+        XCTAssertLessThanOrEqual(pages.count, LocalSummary.maxPages)
+        var original = [String: String]()
+        for page in pages {
+            XCTAssertLessThanOrEqual(page.utf8.count, LocalSummary.pageBytes)
+            for row in page.split(separator: "\n") {
+                XCTAssertTrue(row.dropFirst(5).hasPrefix("  "))
+                original[String(row.prefix(5)), default: ""] += row.dropFirst(7)
+            }
+        }
+        XCTAssertEqual(original.count, clips.count)
+        for line in input.clips {
+            XCTAssertTrue(try XCTUnwrap(original[line.time]).utf8.elementsEqual(line.text.utf8))
+        }
+    }
+
+    func testRepackingMovesAnOversizedFirstGraphemeToTheNextPage() throws {
+        let first = String(repeating: "a", count: 2981)
+        let clips = (1...12).map { minute in
+            note("👩🏽‍🔬" + String(repeating: "月", count: 510), at: day + String(format: " 12:%02d", minute))
+        }
+        let pages = try LocalSummary.pages(DigestRequest(day: day, clips: [note(first)] + clips))
+        XCTAssertEqual(pages.first, "12:00  " + first)
+        XCTAssertTrue(try XCTUnwrap(pages.dropFirst().first).hasPrefix("12:01  👩🏽‍🔬"))
     }
 
     @MainActor

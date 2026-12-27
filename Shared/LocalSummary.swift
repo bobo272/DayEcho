@@ -34,6 +34,21 @@ enum LocalSummary {
 
     static func pages(_ input: DigestRequest) throws -> [String] {
         guard !input.clips.isEmpty else { throw Failure.empty }
+        var budget = pageBytes * maxPages
+        for line in input.clips {
+            try Task.checkCancellation()
+            budget -= line.time.utf8.count + 2 + line.text.utf8.count
+            guard budget >= 0 else { throw Failure.tooLong }
+        }
+        // Preserve whole clips when possible. A lecture split into five-minute files
+        // may only fit if the next clip can use the space left on the preceding page.
+        do { return try paginate(input, keepClipsTogether: true) }
+        catch Failure.tooLong where input.clips.count > 1 {
+            return try paginate(input, keepClipsTogether: false)
+        }
+    }
+
+    private static func paginate(_ input: DigestRequest, keepClipsTogether: Bool) throws -> [String] {
         var pages = [String]()
         var page = ""
         func finishPage() throws {
@@ -44,12 +59,14 @@ enum LocalSummary {
         for line in input.clips {
             try Task.checkCancellation()
             let prefix = line.time + "  "
-            let size = prefix.utf8.count + line.text.utf8.count
-            guard size <= pageBytes * maxPages else { throw Failure.tooLong }
-            if !page.isEmpty && page.utf8.count + 1 + size > pageBytes { try finishPage() }
+            let room = pageBytes - page.utf8.count - 1 - prefix.utf8.count
+            if !page.isEmpty && line.text.utf8.count > room,
+               keepClipsTogether || room < (line.text.first?.utf8.count ?? 0) {
+                try finishPage()
+            }
             if !page.isEmpty { page += "\n" }
             page += prefix
-            if size <= pageBytes {
+            if page.utf8.count + line.text.utf8.count <= pageBytes {
                 page += line.text
                 continue
             }
@@ -57,7 +74,7 @@ enum LocalSummary {
             var rest = line.text[...]
             while !rest.isEmpty {
                 try Task.checkCancellation()
-                let end = try pageEnd(in: rest, capacity: pageBytes - prefix.utf8.count)
+                let end = try pageEnd(in: rest, capacity: pageBytes - page.utf8.count)
                 page += rest[..<end]
                 rest = rest[end...]
                 if rest.isEmpty { break }
