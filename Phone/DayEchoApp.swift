@@ -35,6 +35,9 @@ struct DayEchoApp: App {
                     guard phase == .active else { return }
                     await store.waitForDigestTime()
                 }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                    store.releaseCaches()
+                }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
                     store.clockChanged()
                 }

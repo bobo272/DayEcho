@@ -6,7 +6,11 @@ import BackgroundTasks
 final class JournalStore: ObservableObject {
     private(set) var archiveRevision: UInt = 0
     @Published var archive = Archive() {
-        didSet { archiveRevision &+= 1; cachedTimeline = nil }
+        didSet {
+            archiveRevision &+= 1
+            cachedTimeline = nil
+            transcriptHistory = nil
+        }
     }
     @Published var day = Date.now
     @Published private(set) var lastManualInsert: String?
@@ -106,6 +110,13 @@ final class JournalStore: ObservableObject {
     var ready: Bool { archiveIssue == nil }
     private let inbox = Inbox()
     private let processing = TranscriptionWorker()
+    private var transcriptHistory: JournalHistory?
+    private var reuseHistory = true
+    func releaseCaches() {
+        cachedTimeline = nil
+        transcriptHistory = nil
+        if activeID != nil { reuseHistory = false }
+    }
     func cancelBackground() { processing.cancel() }
     static let taskID = (Bundle.main.bundleIdentifier ?? "DayEcho") + ".evening"
     var key: String { Clock.day(day) }
@@ -232,15 +243,19 @@ final class JournalStore: ObservableObject {
 
     private func commitTranscript(_ result: Clip, original: Clip, upload: UUID?) async throws {
         let snapshot = archive, revision = archiveRevision, consent = summaryConsentID
+        let history = transcriptHistory, reuse = reuseHistory
         let prepared = try await Task.detached(priority: .userInitiated) {
-            try JournalIndex.TranscriptSave(result, original: original, in: snapshot,
-                                            revision: revision, consent: consent)
+            let allowed = reuse && JournalHistory.allowsReuse(of: Files.archive, count: snapshot.clips.count)
+            return try JournalIndex.TranscriptSave(result, original: original, in: snapshot,
+                                                   revision: revision, consent: consent,
+                                                   history: history, reuseHistory: allowed)
         }.value
         guard let prepared, ready, upload == nil || upload == audioRevision else { return }
         if prepared.stillCurrent(revision: archiveRevision, consent: summaryConsentID) {
             // No suspension between checking the revision and replacing the protected index.
             try Files.save(encoded: prepared.data)
             didSave(prepared.archive)
+            if reuseHistory { transcriptHistory = prepared.history }
         } else {
             // Merge into the latest state once. Edits, deletion and revoked permissions win.
             var next = archive
@@ -589,6 +604,8 @@ final class JournalStore: ObservableObject {
         processing.enqueue { [weak self] in
             guard let self, ready, !demo else { return }
             defer {
+                self.transcriptHistory = nil
+                self.reuseHistory = true
                 self.activeID = nil
                 self.transcriptProgress = nil
             }
