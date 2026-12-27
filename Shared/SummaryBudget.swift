@@ -114,9 +114,10 @@ struct SubmittedSummary: Codable, Equatable {
     }
 
     func checked(_ response: RecoveredSummary, for request: DigestRequest) -> Digest? {
-        guard response.id == receipt?.id, response.fingerprint == fingerprint, matches(request) == true,
-              !response.digest.journal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return response.digest.vetted(against: request)
+        guard response.id == receipt?.id, response.fingerprint == fingerprint, matches(request) == true else {
+            return nil
+        }
+        return response.digest.validated(against: request)
     }
 
     /// Crossing midnight must not repeat a POST. An unchanged request always needs review.
@@ -125,7 +126,37 @@ struct SubmittedSummary: Codable, Equatable {
     }
 }
 
+enum SummaryTrigger: Equatable { case manual, automatic, queued(UUID) }
+
+/// Keep only the markers across a POST. The archive may change while the request is in flight.
+struct SummarySubmission {
+    fileprivate let day: String
+    fileprivate let marker, previous: SubmittedSummary?
+}
+
 extension Archive {
+    /// Call after preflight. An invalid queue entry or failed save must prevent the POST.
+    func prepareSubmission(_ input: DigestRequest, body: Data, trigger: SummaryTrigger, autoJournal: Bool,
+                           queueConsent: UUID?, receipt: SummaryReceipt?, now: Date = .now,
+                           persist: (Archive) throws -> Void) rethrows -> SummarySubmission? {
+        let day = input.date
+        guard !input.clips.isEmpty, trigger != .automatic || autoJournal else { return nil }
+        var next = self
+        var consumed = false
+        if case let .queued(id) = trigger {
+            guard let item = queuedSummaries?[day], item.allows(input, consent: queueConsent, now: now),
+                  next.removeSummary(for: day, id: id) else { return nil }
+            consumed = true
+        } else if queuedSummaries?[day] != nil { return nil }
+        if autoJournal && trigger != .manual { next.markAutomaticAttempt(day, now: now) }
+        var marker: SubmittedSummary?
+        if autoJournal || receipt != nil {
+            marker = next.recordSubmission(day, body: body, now: now, receipt: receipt)
+        }
+        if consumed || marker != nil { try persist(next) }
+        return SummarySubmission(day: day, marker: marker, previous: unconfirmedSummaries?[day])
+    }
+
     @discardableResult
     mutating func recordSubmission(_ day: String, body: Data, now: Date = .now,
                                    receipt: SummaryReceipt? = nil) -> SubmittedSummary {
@@ -136,12 +167,13 @@ extension Archive {
     }
 
     /// Undo only this POST's marker. Keep today's attempt and any earlier unresolved submission.
-    mutating func undoRefusedSubmission(_ day: String, matching marker: SubmittedSummary,
-                                        restoring previous: SubmittedSummary?) -> Bool {
-        guard unconfirmedSummaries?[day] == marker else { return false }
-        if let previous { unconfirmedSummaries?[day] = previous }
-        else { finishSubmission(day) }
-        return true
+    func undoRefusedSubmission(_ submission: SummarySubmission) -> Archive? {
+        let day = submission.day
+        guard let marker = submission.marker, unconfirmedSummaries?[day] == marker else { return nil }
+        var next = self
+        if let previous = submission.previous { next.unconfirmedSummaries?[day] = previous }
+        else { next.finishSubmission(day) }
+        return next
     }
 
     mutating func finishSubmission(_ day: String) {

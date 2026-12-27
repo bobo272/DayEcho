@@ -244,8 +244,8 @@ struct Gateway {
         }
         let result: Digest = try await call("v1/digest", body: request.body, summary: summary,
                                             resultID: receipt?.id, timeout: 900)
-        guard !result.journal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Notice("没有生成正文。") }
-        return result.vetted(against: request.input)
+        guard let checked = result.validated(against: request.input) else { throw Notice("没有生成正文。") }
+        return checked
     }
 
     func recover(_ marker: SubmittedSummary, for input: DigestRequest, using summary: String) async throws -> Digest {

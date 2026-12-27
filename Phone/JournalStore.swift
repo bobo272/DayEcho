@@ -129,14 +129,22 @@ final class JournalStore: ObservableObject {
     var key: String { Clock.day(day) }
     // Transcription progress updates both tabs. Reuse one day's rows until the
     // archive, local calendar day or time zone changes.
-    private var cachedTimeline: (key: String, zone: TimeZone, value: DayTimeline)?
+    private var cachedTimeline: (key: String, zone: TimeZone, value: DayTimeline, input: DigestRequest?)?
     var timeline: DayTimeline {
         if demo { return DayTimeline(rows: Sample.clips(day)) }
         let date = key, zone = TimeZone.current
         if let saved = cachedTimeline, saved.key == date, saved.zone == zone { return saved.value }
         let value = DayTimeline(rows: archive.clips(on: date))
-        cachedTimeline = (date, zone, value)
+        cachedTimeline = (date, zone, value, nil)
         return value
+    }
+    /// Only for rendering. The submit path rebuilds from the archive after Mac preflight.
+    var journalInput: DigestRequest {
+        let current = timeline // Validates date, time zone and archive revision before reuse.
+        if !demo, let input = cachedTimeline?.input { return input }
+        let input = DigestRequest(day: key, clips: current.rows)
+        if !demo { cachedTimeline?.input = input }
+        return input
     }
     var rows: [Clip] { timeline.rows }
     var entry: JournalEntry? { demo ? Sample.entry(day) : archive.entries[key] }
@@ -780,13 +788,15 @@ final class JournalStore: ObservableObject {
     }
 
     func reviewOnce(_ input: DigestRequest) -> OneTimeSummary? {
-        guard !demo, connected, !cloudText, writingDay == nil, key == input.date else { return nil }
+        guard ready, !demo, connected, !cloudText, !autoJournal, writingDay == nil,
+              key == input.date, input.matches(rows), archive.queuedSummaries?[input.date] == nil else { return nil }
         return OneTimeSummary(input, route: routeRevision, consent: textRevision, health: health)
     }
 
     func summarizeOnce(_ choice: OneTimeSummary) async {
         guard choice.claim(day: key, route: routeRevision, consent: textRevision, health: health),
-              !cloudText, !demo, connected, writingDay == nil else {
+              ready, !cloudText, !autoJournal, !demo, connected, writingDay == nil,
+              choice.input.matches(rows), archive.queuedSummaries?[choice.input.date] == nil else {
             message = "日期、连接或授权已改变，请重新核对。"
             return
         }
@@ -841,8 +851,6 @@ final class JournalStore: ObservableObject {
         }
     }
 
-    enum SummaryTrigger: Equatable { case manual, automatic, queued(UUID) }
-
     func makeDigest(_ forDay: String, trigger: SummaryTrigger = .manual, reviewed: DigestRequest? = nil) async {
         await generateDigest(forDay, trigger: trigger, reviewed: reviewed, once: false)
     }
@@ -852,7 +860,7 @@ final class JournalStore: ObservableObject {
         let provider = once ? "codex" : approvedSummary
         // A one-time request never switches the persistent grant on, even during the POST.
         func permitted() -> Bool {
-            if once { return !cloudText && trigger == .manual && reviewed != nil }
+            if once { return !cloudText && !autoJournal && trigger == .manual && reviewed != nil }
             return cloudText && approvedSummary == provider
         }
         guard !demo, permitted(), connected, writingDay == nil, !automatic || autoJournal else { return }
@@ -897,35 +905,20 @@ final class JournalStore: ObservableObject {
             let packet = try Gateway.Submission(input)
             // A one-time approval never creates a lookup receipt.
             let receipt = !once && status.resultLookup ? SummaryReceipt(mac: endpoint, provider: provider) : nil
-            var prepared = archive
-            var consumeQueue = false
-            if case let .queued(id) = trigger {
-                guard status.summary == "codex", let item = archive.queuedSummaries?[forDay],
-                      item.id == id, item.allows(input, consent: summaryConsentID) else {
-                    refreshSummaryQueue()
-                    return
-                }
-                guard prepared.removeSummary(for: forDay, id: id) else { return }
-                consumeQueue = true
+            guard let submission = try archive.prepareSubmission(
+                input, body: packet.body, trigger: trigger, autoJournal: autoJournal,
+                queueConsent: status.summary == "codex" ? summaryConsentID : nil,
+                receipt: receipt, persist: { try commit($0) }
+            ) else {
+                refreshSummaryQueue()
+                return
             }
-            // Persist queue consumption and the automatic retry guard together, only after preflight.
-            if autoJournal && (automatic || consumeQueue) { prepared.markAutomaticAttempt(forDay) }
-            let previous = archive.unconfirmedSummaries?[forDay]
-            var marker: SubmittedSummary?
-            if autoJournal || receipt != nil {
-                marker = prepared.recordSubmission(forDay, body: packet.body, receipt: receipt)
-            }
-            if marker != nil || consumeQueue { try commit(prepared) }
             refreshBudget = status.digestBudget != nil
             let value: Digest
             do {
                 value = try await client.digest(packet, using: provider, receipt: receipt)
             } catch let refusal as Gateway.InitialBudgetRefusal {
-                // Apply to the latest archive so edits and queue changes survive the round trip.
-                var next = archive
-                if let marker, next.undoRefusedSubmission(forDay, matching: marker, restoring: previous) {
-                    try commit(next)
-                }
+                if let next = archive.undoRefusedSubmission(submission) { try commit(next) }
                 throw refusal
             }
             guard authorized() else { return }

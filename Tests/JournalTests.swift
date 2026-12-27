@@ -90,6 +90,23 @@ final class JournalTests: XCTestCase {
         XCTAssertNil(result.tasks.first?.due)
         XCTAssertEqual(result.tasks.first?.sourceIDs,["a"])
     }
+
+    func testValidJournalRequiresOriginalsAndBodyAndKeepsOnlyUsableDetails() throws {
+        var digest = Digest(journal: " \n",notes:[
+            .init(title: "实验", body: " \n", sourceIDs: ["a"]),
+            .init(title: "\t", body: "无标题", sourceIDs: ["a"]),
+            .init(title: "天文", body: "观察月相", sourceIDs: ["a", "a", "missing"])
+        ], tasks: [.init(title: " ", due: nil, sourceIDs: ["a"]),
+                   .init(title: "准备观测表", due: nil, sourceIDs: ["missing", "a", "a"])], plan: [])
+        let input = DigestRequest(day: a.day, clips: [a])
+        XCTAssertNil(digest.validated(against: input))
+        digest.journal = "周六观察月相"
+        XCTAssertNil(digest.validated(against: DigestRequest(day: a.day, clips: [])))
+        let accepted = try XCTUnwrap(digest.validated(against: input))
+        XCTAssertEqual(accepted.notes, [.init(title: "天文", body: "观察月相", sourceIDs: ["a"])])
+        XCTAssertEqual(accepted.tasks, [.init(title: "准备观测表", due: nil, sourceIDs: ["a"])])
+        XCTAssertEqual(accepted.validated(against: input), accepted)
+    }
     func testSessionDrainAndIdempotence() {
         var s = RecordingSession(startedAt:a.start, elapsed:7200, saved:1800, continuous:false, startPercent:99, endPercent:87, reason:"手动结束")
         var archive = Archive()

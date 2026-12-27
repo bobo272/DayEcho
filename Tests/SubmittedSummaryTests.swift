@@ -29,10 +29,12 @@ final class SubmittedSummaryTests: XCTestCase {
     func testInitialBudgetRefusalKeepsDailyLimitButAllowsNextDayInScope() throws {
         let row = note()
         var archive = Archive(clips: [row])
-        let body = try DigestRequest(day: row.day, clips: [row]).encodedBody()
-        archive.markAutomaticAttempt(row.day, now: sent)
-        let marker = archive.recordSubmission(row.day, body: body, now: sent)
-        XCTAssertTrue(archive.undoRefusedSubmission(row.day, matching: marker, restoring: nil))
+        let input = DigestRequest(day: row.day, clips: [row])
+        let submission = try XCTUnwrap(archive.prepareSubmission(
+            input, body: input.encodedBody(), trigger: .automatic, autoJournal: true,
+            queueConsent: nil, receipt: nil, now: sent
+        ) { archive = $0 })
+        archive = try XCTUnwrap(archive.undoRefusedSubmission(submission))
         let loaded = try JSONDecoder().decode(Archive.self, from: JSONEncoder().encode(archive))
         XCTAssertNil(loaded.unconfirmedSummaries)
         XCTAssertTrue(loaded.attemptedToday(row.day, now: sent))
@@ -47,16 +49,81 @@ final class SubmittedSummaryTests: XCTestCase {
         let row = note()
         var archive = try submitting(row)
         let original = try XCTUnwrap(archive.unconfirmedSummaries?[row.day])
-        let body = try DigestRequest(day: row.day, clips: [row]).encodedBody()
-        let retry = archive.recordSubmission(row.day, body: body, now: sent.addingTimeInterval(10))
-        XCTAssertTrue(archive.undoRefusedSubmission(row.day, matching: retry, restoring: original))
-        XCTAssertEqual(archive.unconfirmedSummaries?[row.day], original)
+        let input = DigestRequest(day: row.day, clips: [row])
+        let body = try input.encodedBody()
+        let retry = try XCTUnwrap(archive.prepareSubmission(
+            input, body: body, trigger: .manual, autoJournal: true,
+            queueConsent: nil, receipt: nil, now: sent.addingTimeInterval(10)
+        ) { archive = $0 })
+        archive.clips[0].favorite = true
+        let restored = try XCTUnwrap(archive.undoRefusedSubmission(retry))
+        XCTAssertEqual(restored.unconfirmedSummaries?[row.day], original)
+        XCTAssertTrue(restored.clips[0].favorite == true)
+        XCTAssertNil(restored.automaticAttempts)
         let newer = archive.recordSubmission(row.day, body: body, now: sent.addingTimeInterval(30))
-        XCTAssertFalse(archive.undoRefusedSubmission(row.day, matching: retry, restoring: original))
+        XCTAssertNil(archive.undoRefusedSubmission(retry))
         XCTAssertEqual(archive.unconfirmedSummaries?[row.day], newer)
         archive.remove(row.id)
-        XCTAssertFalse(archive.undoRefusedSubmission(row.day, matching: newer, restoring: original))
+        XCTAssertNil(archive.undoRefusedSubmission(retry))
         XCTAssertNil(archive.unconfirmedSummaries)
+    }
+
+    func testQueueValidationAndSaveMustSucceedBeforeSubmission() throws {
+        let row = note(), consent = UUID()
+        let input = DigestRequest(day: row.day, clips: [row])
+        let body = try input.encodedBody()
+        let item = try XCTUnwrap(QueuedSummary(input, consent: consent, now: sent))
+        let book = Archive(clips: [row], queuedSummaries: [row.day: item])
+        for trigger in [SummaryTrigger.automatic, .manual] {
+            XCTAssertNil(book.prepareSubmission(input, body: body, trigger: trigger, autoJournal: true,
+                                                 queueConsent: consent, receipt: nil, now: sent) { _ in XCTFail() })
+        }
+        for (id, grant, now) in [(UUID(), consent, sent), (item.id, UUID(), sent), (item.id, consent, item.expires)] {
+            XCTAssertNil(book.prepareSubmission(input, body: body, trigger: .queued(id), autoJournal: true,
+                                                queueConsent: grant, receipt: nil, now: now) { _ in XCTFail() })
+        }
+        XCTAssertThrowsError(try book.prepareSubmission(input, body: body, trigger: .queued(item.id),
+            autoJournal: true, queueConsent: consent, receipt: nil, now: sent) { _ in
+            throw CocoaError(.fileWriteOutOfSpace)
+        })
+        XCTAssertEqual(book.queuedSummaries?[row.day], item)
+        XCTAssertNil(book.automaticAttempts)
+        XCTAssertNil(book.unconfirmedSummaries)
+        var saved = book
+        let submission = try XCTUnwrap(book.prepareSubmission(
+            input, body: body, trigger: .queued(item.id), autoJournal: true,
+            queueConsent: consent, receipt: nil, now: sent
+        ) { saved = $0 })
+        let refused = try XCTUnwrap(saved.undoRefusedSubmission(submission))
+        XCTAssertNil(refused.queuedSummaries)
+        XCTAssertNil(refused.unconfirmedSummaries)
+        XCTAssertTrue(refused.attemptedToday(row.day, now: sent))
+    }
+
+    func testNoDailyGrantOnlyPersistsReceiptOrQueueConsumption() throws {
+        let row = note(), consent = UUID()
+        let input = DigestRequest(day: row.day, clips: [row])
+        let body = try input.encodedBody()
+        var book = Archive(clips: [row])
+        XCTAssertNil(book.prepareSubmission(input, body: body, trigger: .automatic, autoJournal: false,
+                                            queueConsent: nil, receipt: nil, now: sent) { _ in XCTFail() })
+        let once = try XCTUnwrap(book.prepareSubmission(input, body: body, trigger: .manual, autoJournal: false,
+            queueConsent: nil, receipt: nil, now: sent) { _ in XCTFail() })
+        XCTAssertNil(book.undoRefusedSubmission(once))
+        let item = try XCTUnwrap(QueuedSummary(input, consent: consent, now: sent))
+        book.queuedSummaries = [row.day: item]
+        let queued = try XCTUnwrap(book.prepareSubmission(input, body: body, trigger: .queued(item.id),
+            autoJournal: false, queueConsent: consent, receipt: nil, now: sent) { book = $0 })
+        XCTAssertNil(book.queuedSummaries)
+        XCTAssertNil(book.unconfirmedSummaries)
+        XCTAssertNil(book.undoRefusedSubmission(queued))
+        let pair = Pairing(url: "https://127.0.0.1:8787", token: String(repeating: "a", count: 43),
+                           pin: String(repeating: "d", count: 64))
+        let receipt = SummaryReceipt(mac: pair, provider: "codex")
+        XCTAssertNotNil(book.prepareSubmission(input, body: body, trigger: .manual, autoJournal: false,
+            queueConsent: nil, receipt: receipt, now: sent) { book = $0 })
+        XCTAssertEqual(book.unconfirmedSummaries?[row.day]?.receipt, receipt)
+        XCTAssertNil(book.automaticAttempts)
     }
 
     func testChangedContentNeedsTimeAndOngoingEligibility() throws {

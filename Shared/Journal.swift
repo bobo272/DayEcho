@@ -92,8 +92,15 @@ struct Clip: Codable, Identifiable, Equatable {
     var input: DigestRequest.Line { .init(id: id, time: Clock.time(start), text: text) }
 }
 
-struct DigestRequest: Codable {
-    struct Line: Codable, Equatable { let id, time, text: String }
+struct DigestRequest: Codable, Equatable, Sendable {
+    struct Line: Codable, Equatable, Sendable {
+        let id, time, text: String
+        // A reviewed request and the queued fingerprint must agree even when
+        // two visually identical spellings use different Unicode scalars.
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.id == rhs.id && lhs.time == rhs.time && lhs.text.utf8.elementsEqual(rhs.text.utf8)
+        }
+    }
     let date: String
     let clips: [Line]
     init(day: String, clips: [Clip]) {
@@ -116,15 +123,30 @@ struct Digest: Codable, Equatable {
     var tasks: [Todo]
     var plan: [Plan]
 
+    /// Direct responses and recovered results must pass the same checks before replacing a journal.
+    func validated(against input: DigestRequest) -> Digest? {
+        guard !input.clips.isEmpty, !journal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return vetted(against: input)
+    }
+
     func vetted(against input: DigestRequest) -> Digest {
         let ids = Set(input.clips.map(\.id))
+        func sources(_ references: [String]) -> [String] {
+            var seen = Set<String>()
+            return references.filter { ids.contains($0) && seen.insert($0).inserted }
+        }
         var result = self
         result.notes = notes.compactMap {
-            let valid = $0.sourceIDs.filter { ids.contains($0) }
+            guard !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            let valid = sources($0.sourceIDs)
             return valid.isEmpty ? nil : Note(title: $0.title, body: $0.body, sourceIDs: valid)
         }
         result.tasks = tasks.compactMap {
-            let valid = $0.sourceIDs.filter { ids.contains($0) }
+            guard !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            let valid = sources($0.sourceIDs)
             let due = $0.due.flatMap { Clock.parse($0) == nil ? nil : $0 }
             return valid.isEmpty ? nil : Todo(title: $0.title, due: due, sourceIDs: valid)
         }
