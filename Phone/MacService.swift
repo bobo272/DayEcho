@@ -4,6 +4,9 @@ import Network
 extension JournalStore {
     func resetRoute() {
         routeRevision = UUID()
+        monitorID = nil
+        macFailureChanged = nil
+        macRetry = nil
         routeCheck?.cancel()
         routeCheck = nil
         checkingMac = false
@@ -28,6 +31,7 @@ extension JournalStore {
                 self.service = endpoint
             }
             self.health = status
+            if self.macRetry != nil { self.macRetry = nil }
             self.lastMacContact = .now
             self.localNetworkDenied = false
             self.connectionIssue = nil
@@ -46,9 +50,13 @@ extension JournalStore {
             return try await task.value
         } catch {
             if revision == routeRevision && !demo {
+                let denied = error is LocalNetworkDenied
+                let changed = health != nil || localNetworkDenied != denied
                 health = nil
-                localNetworkDenied = error is LocalNetworkDenied
+                localNetworkDenied = denied
                 connectionIssue = Gateway.diagnostic(error)
+                // A manual check or upload can discover a loss while the path is unchanged.
+                if changed { macFailureChanged?() }
             }
             throw error
         }
@@ -69,8 +77,17 @@ extension JournalStore {
         }
     }
 
+    var upcomingMacRetry: Date? {
+        guard !demo, connected, health == nil, !checkingMac, !localNetworkDenied, let macRetry else { return nil }
+        return waitingForMac || archive.queuedSummaries != nil ? macRetry.queued : macRetry.idle
+    }
+
     /// Stop monitoring whenever the scene leaves the foreground. Health requests carry no notes.
     func monitorMac() async {
+        let owner = UUID()
+        monitorID = owner
+        macFailureChanged = nil
+        macRetry = nil
         let monitor = NWPathMonitor()
         let (events, updates) = AsyncStream<MacProbeSchedule.Trigger>.makeStream(bufferingPolicy: .bufferingNewest(1))
         monitor.pathUpdateHandler = { _ in updates.yield(.path) }
@@ -80,29 +97,43 @@ extension JournalStore {
             timer?.cancel()
             monitor.cancel()
             updates.finish()
+            if monitorID == owner {
+                monitorID = nil
+                macFailureChanged = nil
+                macRetry = nil
+            }
         }
         var lastCheck: ContinuousClock.Instant?
         var schedule = MacProbeSchedule()
         for await trigger in events {
-            guard !Task.isCancelled, connected, !demo else { break }
+            guard !Task.isCancelled, monitorID == owner, connected, !demo else { break }
             timer?.cancel()
-            // Keep the last event in a quick Wi-Fi handoff, even if the last check just ran.
-            if let lastCheck {
-                do { try await Task.sleep(until: lastCheck.advanced(by: .seconds(1)), clock: .continuous) }
-                catch { break }
+            macFailureChanged = nil
+            if macRetry != nil { macRetry = nil }
+            // An external failure already checked the endpoint. Replan without another immediate request.
+            if trigger != .observedFailure {
+                if let lastCheck {
+                    do { try await Task.sleep(until: lastCheck.advanced(by: .seconds(1)), clock: .continuous) }
+                    catch { break }
+                }
+                guard !Task.isCancelled, monitorID == owner, connected, !demo else { break }
+                lastCheck = .now
+                await checkMacAndResume()
+                guard !Task.isCancelled, monitorID == owner, connected, !demo else { break }
             }
-            guard !Task.isCancelled, connected, !demo else { break }
-            lastCheck = .now
-            await checkMacAndResume()
-            guard !Task.isCancelled, connected, !demo else { break }
             let offline = health == nil && !localNetworkDenied
             let delay = schedule.next(after: trigger, online: health != nil, denied: localNetworkDenied)
+            macFailureChanged = { updates.yield(.observedFailure) }
             timer = Task {
                 // A request may be queued during backoff. Recheck the local queue
                 // every 20 seconds while offline, without probing the network.
                 var remaining = delay
                 repeat {
+                    guard !Task.isCancelled, monitorID == owner else { return }
                     let step = MacProbeSchedule.step(remaining: remaining, offline: offline)
+                    if offline && health == nil && !localNetworkDenied {
+                        macRetry = .init(remaining: remaining)
+                    }
                     do { try await Task.sleep(for: .seconds(step)) } catch { return }
                     remaining -= step
                 } while remaining > 0 && !waitingForMac && archive.queuedSummaries == nil

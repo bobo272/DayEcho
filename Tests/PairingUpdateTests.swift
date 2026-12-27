@@ -103,3 +103,23 @@ final class PairingUpdateTests: XCTestCase {
         XCTAssertNil(state.take(revision: revision, now: start))
     }
 }
+
+extension PairingUpdateTests {
+    func testForegroundFailureUsesANewDelayWithoutAnExtraRequest() {
+        var schedule = MacProbeSchedule()
+        for _ in 0..<8 { _ = schedule.next(after: .timer, online: false, denied: false) }
+        XCTAssertEqual(schedule.next(after: .observedFailure, online: false, denied: false), 4)
+        XCTAssertEqual(schedule.next(after: .timer, online: false, denied: false), 8)
+        XCTAssertEqual(schedule.next(after: .observedFailure, online: false, denied: true), 120)
+        XCTAssertEqual(schedule.next(after: .observedFailure, online: true, denied: false), 120)
+    }
+
+    func testVisibleTimeUsesTheSameStepAsTimerAndHandlesShortRemainders() {
+        let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        for delay in 1...120 {
+            let retry = MacProbeSchedule.Retry(remaining: delay, now: now)
+            XCTAssertEqual(retry.queued.timeIntervalSince(now), Double(min(20, delay)))
+            XCTAssertEqual(retry.idle.timeIntervalSince(now), Double(delay))
+        }
+    }
+}

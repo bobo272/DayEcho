@@ -39,11 +39,22 @@ struct PairingReturn {
 /// A path change starts a short retry sequence. Idle checks eventually return
 /// to the normal two-minute interval. A queued request can shorten the wait.
 struct MacProbeSchedule {
-    enum Trigger: Sendable { case path, timer }
+    enum Trigger: Sendable { case path, timer, observedFailure }
+
+    /// Offline checks can run earlier if the user approves work during a long idle delay.
+    struct Retry: Equatable {
+        let idle: Date
+        let queued: Date
+
+        init(remaining: Int, now: Date = .now) {
+            idle = now.addingTimeInterval(Double(remaining))
+            queued = now.addingTimeInterval(Double(MacProbeSchedule.step(remaining: remaining, offline: true)))
+        }
+    }
     private var retry = 4
 
     mutating func next(after trigger: Trigger, online: Bool, denied: Bool) -> Int {
-        if trigger == .path || online || denied { retry = 4 }
+        if trigger != .timer || online || denied { retry = 4 }
         guard !online && !denied else { return 120 }
         defer { retry = min(120, retry * 2) }
         return retry

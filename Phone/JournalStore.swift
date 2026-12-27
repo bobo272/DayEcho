@@ -61,6 +61,9 @@ final class JournalStore: ObservableObject {
     @Published var localNetworkDenied = false
     @Published var lastMacContact: Date?
     @Published var checkingMac = false
+    @Published var macRetry: MacProbeSchedule.Retry?
+    var monitorID: UUID?
+    var macFailureChanged: (() -> Void)?
     var routeCheck: Task<(Pairing, Gateway.Health), Error>?
     var routeRevision = UUID()
     var approvedSummary: String {
