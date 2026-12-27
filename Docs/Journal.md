@@ -2,7 +2,16 @@
 
 [Project home](../README.md) · [简体中文](Journal.zh-CN.md)
 
-To try a summary, [connect a Mac](Mac.md) and use a date with just one fictional note. Review the proposed schedule before saving anything to Calendar.
+Try a local preview on a date with just one fictional note. [Connect a Mac](Mac.md) for a full journal, tasks and a proposed schedule. Review each event before saving it to Calendar.
+
+## On-device summary preview
+
+1. In **日志** (Journal), select a date and review **整理范围** (Sources). Use **核对原文** to inspect the text first.
+2. Tap **本机摘要预览**. Apple's [on-device language model](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel) summarizes the selected notes and completed transcripts in time order. This works without a Mac and uses no Codex or API allowance. Long selections appear in sections. If the selection is too large, choose fewer records. Check important details against the originals.
+3. Close the sheet to discard the preview. Changing the text, selection or date invalidates it. If Apple Intelligence or Simplified Chinese is unavailable, the model is still downloading, or generation fails, the app never uploads the text automatically.
+4. To save a full journal with a paired Mac in one-time Codex mode, tap **用 Codex 整理原文…** and confirm **仅本次发送**. This sends the selected original text, timestamps and record IDs. The audio and local preview stay on the phone. Success updates the journal for that day.
+
+**To approve each upload manually**, keep ongoing text access and cloud transcription off. Opening a preview leaves existing permissions intact. Previously authorized daily summaries, queued requests and cloud transcription run independently.
 
 ## Switching dates
 
@@ -14,7 +23,7 @@ On narrower iPhones the Journal date button can omit the weekday to keep the age
 
 ## Choose which text to summarize
 
-Suppose you recorded a class and wrote a personal note at lunch. Open **日志 → 整理范围** (Journal → Included records), search by keyword or time and deselect the lunch note. **导出所选原文** exports the selected text offline so you can review it before requesting a summary.
+Suppose you recorded a class and wrote a personal note at lunch. Open **日志 → 整理范围** (Journal → Included records), search by keyword or time and deselect the lunch note. **核对原文** lets you review the selection offline.
 
 - You can also change inclusion from the timeline context menu, in a record, when writing a note or when importing audio. Including a record still requires separate permission for text processing. Selecting or deselecting matches changes only the listed records. Future arrivals keep their defaults.
 - Excluded text stays out of new summaries, queued requests, automatic summaries and bulk transcript exports. A change to the pending text cancels that one-time request. The app cannot recall a submitted request. It keeps earlier journals locally and hides the share button if they used a now-excluded record.
@@ -36,6 +45,20 @@ Generating another summary for the same day replaces the previous journal. Use t
   <img src="../Screenshots/CourseTime.png" width="235" alt="Select a class duration and preview the match count">
   &nbsp;
   <img src="../Screenshots/CourseScope.png" width="235" alt="Included records showing how many selected records the filter hides">
+</p>
+
+## Review the text before sending
+
+In **日志** (Journal), tap **核对原文** (Review text). You can do this offline. The list contains only selected records with text for that day. Separate counts show excluded records and selected recordings still waiting for transcription. Search by time or keyword. Open a record to read its full text. A keyword match takes you to the passage in context.
+
+- Search only filters this view. Export and summary actions still use the full selection for the day. Return to **整理范围** to change what is included.
+- If the text changes during review, the old detail closes. Reopen the preview to review the new selection. Summary requests include the date, time and record identifiers. Audio transcription is handled separately.
+- The character count covers the text alone. DayEcho flags requests that exceed 5,000 records or 3 MB. Identifiers and escaped characters also count toward request size. Text length alone cannot tell you how much subscription allowance a summary will use.
+
+<p align="center">
+  <img src="../Screenshots/SourceReview.png" width="235" alt="Review of included text and exclusion counts">
+  &nbsp;
+  <img src="../Screenshots/SourceSearch.png" width="235" alt="Finding a record by its start time">
 </p>
 
 ## Summarize once without ongoing access

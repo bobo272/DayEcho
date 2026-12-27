@@ -62,9 +62,15 @@ Open **使用前检查** on an empty timeline or in Settings. You can start with
 
 [Pending installation](Screenshots/SetupGuide.png) · [Ready for one Codex request](Screenshots/SetupReady.png) · Simulated states.
 
+## Preview a summary on iPhone
+
+In **日志** (Journal), review **整理范围** (Sources) and tap **本机摘要预览** (On-device preview). If the Apple Intelligence model is ready and supports Simplified Chinese, your iPhone summarizes the selected text without a Mac. Closing the preview leaves the journal unchanged. If the model is unavailable, DayEcho explains why and never switches to cloud processing automatically.
+
+To decide each time whether to send the originals, choose **仅保存配对** (Save pairing only) and keep ongoing text access and cloud transcription off. [Learn about previews, existing permissions and one-time summaries](Docs/Journal.md).
+
 ## Optional summaries with Codex
 
-The watch and iPhone can record, transcribe, search and export while the Mac sleeps. For a summary, keep the Mac awake and signed in, with internet access and a local connection to the iPhone.
+The watch and iPhone can record, transcribe, search and export while the Mac sleeps. For a Codex journal, keep the Mac awake and signed in, with internet access and a local connection to the iPhone.
 
 1. Sign in to the Codex CLI with your ChatGPT account. [Set up Plan A](Docs/Mac.md) to accept text over your trusted local network. This mode uses the signed-in account’s Codex allowance and keeps audio on your devices. It never falls back to a paid API.
 2. On the iPhone, choose **仅保存配对** (Save pairing only). Write a fictional note on an otherwise empty day.
@@ -125,7 +131,7 @@ Run this separately on a Mac with an available iPhone simulator configuration.
 python3 -B Verification/ui_check.py
 ```
 
-The script creates a new simulator and a temporary test project. Three XCTest cases cover setup, draft recovery, text exclusions, date navigation at a larger text size and conflicting index protection. It checks the results and removes its simulator and scratch project. The tests use fictional notes and a placeholder file. They never record audio, pair with a Mac or call a model.
+The script creates a new simulator and a temporary test project. Four XCTest cases cover setup, draft recovery, text exclusions, large-text navigation, local previews, source review and conflicting index protection. A test double replaces the on-device model in the temporary copy. The preview test checks that the original archive stays byte-for-byte unchanged. The script removes its simulator and scratch project after verification. It never records audio, pairs with a Mac or calls a model.
 
 ## Third-party software
 

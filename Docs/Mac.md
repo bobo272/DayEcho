@@ -6,7 +6,7 @@ Plan A runs under your macOS account. It accepts authorized text only. The Watch
 
 ## Summarize your day with Codex
 
-Recording, on-device transcription, editing, and export work without a Mac service. For summaries, install the Codex CLI on your Mac and sign in with your ChatGPT account. Plan A uses that account's Codex allowance. It requires no OpenAI API key and never switches to paid API calls when you reach your limit.
+Recording, on-device transcription, editing, [local summary previews](Journal.md) and export work without a Mac service. For Codex journals, install the Codex CLI on your Mac and sign in with your ChatGPT account. Plan A uses that account's Codex allowance. It requires no OpenAI API key and never switches to paid API calls when you reach your limit.
 
 1. Connect your Mac and iPhone to the same trusted local network. From the repository root, run the first command and press Return to leave the service running under your Mac account. The second command opens a private QR code on the Mac for 60 seconds.
 

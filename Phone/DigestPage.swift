@@ -1,5 +1,13 @@
 import SwiftUI
 
+/// Build the potentially large export only when a share target requests plain text.
+private struct OriginalText: Transferable {
+    let input: DigestRequest
+    static var transferRepresentation: some TransferRepresentation {
+        ProxyRepresentation(exporting: { (item: OriginalText) in item.input.plainText })
+    }
+}
+
 struct DigestPage: View {
     @EnvironmentObject var book: JournalStore
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -9,12 +17,13 @@ struct DigestPage: View {
     @State private var deferredRequest: DigestRequest?
     @State private var retryRequest: DigestRequest?
     @State private var choosingScope = false
+    @State private var reviewing: SourceReview?
+    @State private var preview: SourceReview?
     @State private var sharing: JournalShare?
 
     var body: some View {
         let rows = book.rows
         let included = rows.filter(\.participates)
-        let ready = included.filter(\.ready)
         let day = book.key
         VStack(alignment: .leading, spacing: 22) {
             if let entry = book.entry {
@@ -126,10 +135,12 @@ struct DigestPage: View {
                         .accessibilityLabel("整理范围")
                         .accessibilityValue("已选 \(included.count) 条，共 \(rows.count) 条")
                 }
-                actions(day: day, rows: rows, included: included, ready: ready)
+                actions(day: day, rows: rows, included: included, input: book.journalInput)
             }
         }
         .sheet(isPresented: $choosingScope) { SummaryScope(day: day) }
+        .sheet(item: $reviewing) { SourceReviewPage(review: $0) }
+        .sheet(item: $preview) { LocalDigestSheet(selection: $0) }
         .sheet(item: $sharing) { JournalShareSheet(share: $0) }
         .planEditor($appointment, in: book)
         .alert("再次提交整理？", isPresented: Binding(
@@ -194,8 +205,8 @@ struct DigestPage: View {
         }
     }
 
-    @ViewBuilder private func actions(day: String, rows: [Clip], included: [Clip], ready: [Clip]) -> some View {
-        let input = DigestRequest(day: day, clips: ready)
+    @ViewBuilder private func actions(day: String, rows: [Clip], included: [Clip], input: DigestRequest) -> some View {
+        let ready = input.clips
         if rows.contains(where: { $0.restored != nil }) {
             Label("这一天有从备份恢复的文字。每日自动汇总会跳过这一天，手动整理时只使用选中的文字。", systemImage: "lock.doc")
                 .font(.footnote).foregroundStyle(Palette.detail)
@@ -203,6 +214,15 @@ struct DigestPage: View {
         if !ready.isEmpty && ready.count < included.count {
             Text("选中记录中有 \(included.count-ready.count) 条未转写，本次只整理已有文字。")
                 .font(.footnote).foregroundStyle(Palette.detail)
+        }
+        if !ready.isEmpty {
+            Button { preview = .init(input: input) } label: {
+                Label("本机摘要预览", systemImage: "iphone")
+                    .frame(maxWidth: .infinity, minHeight: 34)
+            }
+            .buttonStyle(.glass).controlSize(.large)
+            .accessibilityIdentifier("localPreview")
+            .accessibilityHint("仅在这台 iPhone 上生成，不替换日志")
         }
         if ready.isEmpty {
             ContentUnavailableView {
@@ -326,10 +346,18 @@ struct DigestPage: View {
             }
         }
         if !ready.isEmpty {
-            ShareLink(item: input.plainText) {
-                Label(included.count == rows.count ? "导出当天原文" : "导出所选原文", systemImage: "square.and.arrow.up")
-                    .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44)
-            }
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
+            layout {
+                Button { reviewing = SourceReview(input: input) } label: {
+                    Label("核对原文", systemImage: "doc.text.magnifyingglass")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }.accessibilityIdentifier("openSourceReview")
+                let name = included.count == rows.count ? "导出当天原文" : "导出所选原文"
+                ShareLink(item: OriginalText(input: input), preview: SharePreview(Text(name))) {
+                    Label(typeSize.isAccessibilitySize ? "导出原文" : name, systemImage: "square.and.arrow.up")
+                        .frame(maxWidth: .infinity, minHeight: 44).accessibilityLabel(Text(name))
+                }
+            }.font(.subheadline.weight(.medium))
         }
     }
 

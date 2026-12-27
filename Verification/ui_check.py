@@ -126,7 +126,27 @@ def journal(device):
 
 
 def check(folder, fixture, device):
-    options = ["xcodebuild", "-quiet", "-project", fixture, "-scheme", "DayEcho",
+    # Only replace the device adapter in the scratch copy. Exercise the actual selection,
+    # prompt builder and preview sheet even on simulators without Apple Intelligence.
+    adapter = folder / "Phone/OnDeviceSummary.swift"
+    require(adapter.resolve().is_relative_to(folder.resolve()) and
+            not adapter.samefile(ROOT / "Phone/OnDeviceSummary.swift"), "Refusing to edit the app source.")
+    adapter.write_text("""import Foundation
+#if !DEBUG || !targetEnvironment(simulator)
+#error("The preview fixture can run only on a debug simulator.")
+#endif
+enum OnDeviceSummary {
+    static func generate(_ input: DigestRequest,
+                         progress: @MainActor @Sendable (Int, Int) -> Void) async throws -> String {
+        try await LocalSummary.generate(input, progress: progress) { prompt in
+            guard input.clips.count == 1, prompt.contains("Lunar observation 5713"),
+                  !prompt.contains("Solar eclipse 4712") else { throw Notice("Unexpected selection") }
+            return "本机预览测试通过"
+        }
+    }
+}
+""", encoding="utf-8")
+    options = ["xcodebuild", "-quiet", "-jobs", "2", "-project", fixture, "-scheme", "DayEcho",
                "-configuration", "Debug", "-destination", "platform=iOS Simulator,id=" + device,
                "-derivedDataPath", folder / "Build", "-collect-test-diagnostics", "never",
                "-parallel-testing-enabled", "NO", "-maximum-concurrent-test-simulator-destinations", "1",
@@ -178,6 +198,14 @@ def check(folder, fixture, device):
     require(len(saved["clips"]) == len(notes) and all(c["excludedFromSummary"] for c in saved["clips"]),
             "Browsing changed the selected text.")
     print("PASS new day starts at the top and large text can open the selection", flush=True)
+
+    selected = dict(row, id=str(uuid.uuid4()).upper(), text="Lunar observation 5713", excludedFromSummary=False)
+    original = json.dumps(dict(record, clips=[row, selected])).encode()
+    (root / "timeline.json").write_bytes(original)
+    run("testLocalPreview")
+    root = journal(device)
+    require((root / "timeline.json").read_bytes() == original, "Preview changed the archive.")
+    print("PASS local preview, excluded text, source review and unchanged journal", flush=True)
 
     # A contradictory index must never allow startup cleanup to remove the original.
     ident = str(uuid.UUID(row["id"])).upper()

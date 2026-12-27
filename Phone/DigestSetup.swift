@@ -33,7 +33,6 @@ struct LocalNetworkSettingsButton: View {
 struct DigestSetup: View {
     @EnvironmentObject private var book: JournalStore
     @State private var pairing = false
-    @State private var review: OneTimeSummary?
     let input: DigestRequest
 
     var body: some View {
@@ -56,12 +55,7 @@ struct DigestSetup: View {
                 if let budget = book.health?.digestBudget, budget.remaining <= 3 {
                     detail(budget.availability)
                 }
-                Button {
-                    review = book.reviewOnce(input)
-                    if review == nil { book.message = "连接或授权已变化，请重新检查。" }
-                } label: {
-                    Text(book.entry == nil ? "只整理这一次" : "重新整理一次").frame(maxWidth: .infinity)
-                }.primaryAction().controlSize(.large).accessibilityIdentifier("reviewOnce")
+                CodexOnceButton(input: input, fromPreview: false)
                 Button("管理文字授权") { book.tab = 2 }
                     .frame(maxWidth: .infinity, minHeight: 44)
             } else if book.health == nil {
@@ -97,19 +91,54 @@ struct DigestSetup: View {
         }
         .paperPanel()
         .sheet(isPresented: $pairing) { PairPanel() }
-        .alert("只用 Codex 整理这一次？", isPresented: Binding(
-            get: { review != nil }, set: { if !$0 { review = nil } }
-        ), presenting: review) { choice in
-            Button("仅本次发送") { Task { await book.summarizeOnce(choice) } }
-            Button("取消", role: .cancel) {}
-        } message: { choice in
-            let update = book.entry == nil ? "" : "成功后会替换这一天的日志。"
-            Text("将 \(choice.input.date) 的 \(choice.input.clips.count) 条所选文字经 Mac 发给 OpenAI，使用 Codex 订阅额度。长内容可能分多次调用。\(update)不会发送录音、开启自动汇总或改用付费 API。")
-        }
     }
 
     private func detail(_ text: String) -> some View {
         Text(text).font(.subheadline).foregroundStyle(Palette.detail).lineSpacing(3)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Both entry points confirm the same frozen originals. A preview is never the request body.
+struct CodexOnceButton: View {
+    @EnvironmentObject private var book: JournalStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var review: OneTimeSummary?
+    let input: DigestRequest
+    let fromPreview: Bool
+
+    var body: some View {
+        Group {
+            if fromPreview {
+                Button(action: reviewOriginals) {
+                    Label("用 Codex 整理原文…", systemImage: "laptopcomputer")
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                }.buttonStyle(.glass).accessibilityIdentifier("localCloud")
+            } else {
+                Button(action: reviewOriginals) {
+                    Text(book.entry == nil ? "只整理这一次" : "重新整理一次").frame(maxWidth: .infinity)
+                }.primaryAction().accessibilityIdentifier("reviewOnce")
+            }
+        }
+        .controlSize(.large)
+        .alert(fromPreview ? "仅本次发送原文？" : "只用 Codex 整理这一次？", isPresented: Binding(
+            get: { review != nil }, set: { if !$0 { review = nil } }
+        ), presenting: review) { choice in
+            Button("仅本次发送") {
+                if fromPreview { dismiss() }
+                Task { await book.summarizeOnce(choice) }
+            }.accessibilityIdentifier("confirmLocalCloud")
+            Button("取消", role: .cancel) {}
+        } message: { choice in
+            let update = book.entry == nil ? "" : "成功后会替换这一天的日志。"
+            let retry = book.archive.unconfirmedSummaries?[choice.input.date]?.holds(choice.input) == true
+                ? "上次结果未确认，重试可能重复消耗额度。" : ""
+            Text("将 \(choice.input.date) 的 \(choice.input.clips.count) 条所选原文经 Mac 发给 OpenAI，使用 Codex 订阅额度。长内容可能分多次调用。\(retry)\(update)不发送录音或本机摘要，不开启自动汇总或付费 API。")
+        }
+    }
+
+    private func reviewOriginals() {
+        review = book.reviewOnce(input)
+        if review == nil { book.message = "内容、连接或授权已变化，请重新核对。" }
     }
 }

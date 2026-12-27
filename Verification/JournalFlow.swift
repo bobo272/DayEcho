@@ -86,6 +86,27 @@ final class JournalFlow: XCTestCase {
         XCTAssertTrue(app.buttons["finishSummaryScope"].firstMatch.waitForNonExistence(timeout: 5), "Scope sheet did not close")
     }
 
+    func testLocalPreview() {
+        launch(["-journal", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        defer { app.terminate() }
+        tap("localPreview")
+        let result = app.descendants(matching: .any).matching(identifier: "localResult").firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
+        XCTAssertTrue(result.label.contains("本机预览测试通过") || (result.value as? String)?.contains("本机预览测试通过") == true)
+        let close = app.buttons["localClose"].firstMatch
+        XCTAssertTrue(close.isHittable)
+        XCTAssertLessThan(close.frame.midY, app.frame.height / 3, "Large text needs the full sheet")
+        XCTAssertFalse(app.buttons["localCloud"].exists)
+        tap("localSources")
+        let elements = app.descendants(matching: .any)
+        XCTAssertTrue(elements.matching(identifier: "reviewLine-0").firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(elements.matching(identifier: "reviewLine-1").firstMatch.exists)
+        tap("closeSourceReview")
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        tap("localClose")
+        XCTAssertTrue(result.waitForNonExistence(timeout: 5))
+    }
+
     func testConflictingIndex() {
         launch()
         defer { app.terminate() }
