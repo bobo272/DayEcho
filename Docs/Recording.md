@@ -6,6 +6,16 @@ The Watch starts recording only after you confirm. Test a short clip with your o
 
 In speech mode the Watch briefly holds about four seconds of recent sound in memory. It normally saves about two seconds before a trigger. A late classification can reach back to the start of the one-second speech window so the first word survives. A missed detection or a delay over three seconds can still lose speech. Choose continuous recording for important classes.
 
+## Is the Watch recording?
+
+| Watch label | What is happening |
+| --- | --- |
+| 收音中 · 等待人声 | The microphone is active and listening for speech. During quiet periods only the short buffer above is kept. |
+| 正在保存片段 | The Watch detected speech and is writing audio. It keeps about five seconds after speech ends. |
+| 完整录音中 | Continuous recording keeps all audio, including quiet periods. |
+
+The large timer counts the whole session, including quiet periods. **已保存** counts only audio kept, with **不足 1 秒** for less than a second. With a time limit the footer shows time remaining. Use **记录与同步** on the right to see durations and pending transfers separately.
+
 ## Cancel before recording starts
 
 Tap the center **×** while the Watch shows **正在准备** (Preparing). Once you see **已取消** (Cancelled), a late permission or storage check cannot start that recording. A system permission dialog may still require a separate response.
@@ -50,6 +60,7 @@ In speech mode, the last word can end before the classifier has enough input for
 
 ## Interrupted transfers and upload permission
 
+- **Watch input.** If the microphone format changes or the audio queue fills, the Watch stops capture and tries to finish the audio it already received. Check the last clip and start recording again manually. Speech mode can still discard audio that the classifier does not recognize.
 - **Audio.** When iPhone restarts DayEcho, it checks for recordings interrupted after the file was copied. It verifies the playable duration and saves the journal before confirming receipt to the Watch. A partial transfer can be retried from the Watch.
 - **Cloud transcription.** Plan A keeps recordings on your devices. With the optional API service, a Watch clip qualifies for automatic upload only if recording began and delivery completed during the same opt-in. Turning uploads off and back on leaves older and unverified transfers local. Check the clip before explicitly retrying cloud transcription.
 - **Battery history.** Once a compatible phone advertises receipt support, the Watch keeps up to 60 pending reports until confirmed. A missing receipt can trigger another attempt on a later wake after 15 minutes. Choose **重试同步统计** on the Watch to retry sooner. Older phones use the system transfer result.

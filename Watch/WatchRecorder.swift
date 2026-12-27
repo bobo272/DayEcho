@@ -184,7 +184,7 @@ final class WatchRecorder: NSObject, ObservableObject {
                 recording = true
                 scheduleRetry()
                 UserDefaults.standard.set(true, forKey: activeKey)
-                status = continuous ? "连续录音" : "检测人声"
+                status = RecordingDisplay.status(continuous: continuous, writing: false)
                 observeInterruptions(source)
                 watchInput()
                 publishStatus()
@@ -315,7 +315,7 @@ final class WatchRecorder: NSObject, ObservableObject {
             if saved != written { saved = written }
             guard recording else { return }
             if level != amplitude { level = amplitude }
-            let next = continuous ? "连续录音" : (writing ? "正在保存人声" : "检测人声")
+            let next = RecordingDisplay.status(continuous: continuous, writing: writing)
             if status != next { status = next }
         case let .mark(issue):
             guard recording else { return }
@@ -330,6 +330,7 @@ final class WatchRecorder: NSObject, ObservableObject {
         case let .failure(reason):
             currentSession?.reason = "录音异常"
             detachInput()
+            status = "正在保存"
             errorMessage = reason
             WKInterfaceDevice.current().play(.failure)
         case .limitReached:

@@ -2,6 +2,27 @@ import XCTest
 @testable import DayEchoCore
 
 final class RecordingMeterTests: XCTestCase {
+    func testWatchExplainsWhetherCapturedSoundIsBeingSaved() {
+        XCTAssertEqual(RecordingDisplay.status(continuous: false, writing: false), "收音中 · 等待人声")
+        XCTAssertEqual(RecordingDisplay.status(continuous: false, writing: true), "正在保存片段")
+        for writing in [false, true] {
+            XCTAssertEqual(RecordingDisplay.status(continuous: true, writing: writing), "完整录音中")
+        }
+    }
+
+    func testSavedAudioShorterThanOneSecondIsNotShownAsZero() {
+        XCTAssertEqual(RecordingDisplay.savedTime(0), "00:00:00")
+        XCTAssertEqual(RecordingDisplay.savedTime(1.0 / 48_000), "不足 1 秒")
+        XCTAssertEqual(RecordingDisplay.savedTime(0.999), "不足 1 秒")
+        XCTAssertEqual(RecordingDisplay.savedTime(1), "00:00:01")
+        XCTAssertEqual(RecordingDisplay.savedTime(3_725.9), "01:02:05")
+        XCTAssertEqual(RecordingDisplay.clock(0.9), "00:00:00")
+        XCTAssertEqual(RecordingDisplay.clock(86_400), "24:00:00")
+        for invalid in [Double.nan, .infinity, -1] {
+            XCTAssertEqual(RecordingDisplay.savedTime(invalid), "--:--:--")
+        }
+    }
+
     func testHiddenFaceTakesPriorityAndOverlaysCanKeepTheClock() {
         for show in [false, true] {
             XCTAssertEqual(RecordingMeter.Mode(visible: false, showWaveform: show), .background)

@@ -32,6 +32,9 @@ private struct WatchFace: View {
     private let ice = Color(red: 0.40, green: 0.83, blue: 1)
     private let red = Color(red: 1, green: 0.25, blue: 0.17)
     private var busy: Bool { recorder.starting || recorder.saving }
+    private var header: String {
+        recorder.recording ? (recorder.markHint ?? recorder.status) : recorder.status
+    }
     private var quiet: Bool { dimmed || phase != .active || ProcessInfo.processInfo.isLowPowerModeEnabled }
     private var animate: Bool { !quiet && !reduceMotion }
     private var meterMode: RecordingMeter.Mode {
@@ -46,19 +49,19 @@ private struct WatchFace: View {
             VStack(spacing: 0) {
                 HStack(spacing: 5) {
                     Circle().fill(recorder.recording ? red : ice).frame(width: 6, height: 6)
-                    Text(recorder.recording ? (recorder.markHint ?? recorder.status) : recorder.status)
+                    Text(header)
                         .foregroundStyle(recorder.recording ? .white : ice)
                         .font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
                 }
                 .frame(height: height * 0.115)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(recorder.recording ? "录音中，\(recorder.markHint ?? recorder.status)" : recorder.status)
+                .accessibilityLabel(recorder.recording ? "麦克风已开启，\(header)" : header)
 
-                Text(clock(recorder.elapsed))
+                Text(RecordingDisplay.clock(recorder.elapsed))
                     .font(.system(size: min(width * 0.22, height * 0.205), weight: .medium, design: .rounded))
                     .monospacedDigit().minimumScaleFactor(0.7).lineLimit(1)
                     .frame(height: height * 0.25)
-                    .accessibilityLabel("记录时长 \(clock(recorder.elapsed))")
+                    .accessibilityLabel("总时长 \(RecordingDisplay.clock(recorder.elapsed))")
 
                 LevelStrip(active: recorder.recording, level: recorder.level, elapsed: recorder.elapsed,
                            live: meterMode == .waveform, glow: animate && !reduceTransparency)
@@ -130,7 +133,7 @@ private struct WatchFace: View {
     private var footer: String {
         if recorder.starting { return "点按中间按钮取消" }
         if recorder.recording, let left = recorder.limit.remaining(at: recorder.elapsed) {
-            return "剩余  \(clock(left))"
+            return "剩余  \(RecordingDisplay.clock(left))"
         }
         if !recorder.recording && nextLimit != .manual {
             return (continuous ? "完整" : "人声") + " · " + nextLimit.label
@@ -138,7 +141,7 @@ private struct WatchFace: View {
         if !recorder.recording && recorder.elapsed == 0 {
             return continuous ? "完整录音模式" : "人声检测模式"
         }
-        return "已保存  \(clock(recorder.saved))"
+        return "已保存  \(RecordingDisplay.savedTime(recorder.saved))"
     }
 
     private var recordAction: String {
@@ -264,11 +267,13 @@ private struct WatchFace: View {
 
     @ViewBuilder private var sync: some View {
         Section {
-            LabeledContent("总时长", value: clock(recorder.elapsed))
-            LabeledContent("已保存", value: clock(recorder.saved))
+            LabeledContent("总时长", value: RecordingDisplay.clock(recorder.elapsed))
+            LabeledContent("已保存", value: RecordingDisplay.savedTime(recorder.saved))
             if recorder.recording, let left = recorder.limit.remaining(at: recorder.elapsed) {
-                LabeledContent("剩余", value: clock(left))
+                LabeledContent("剩余", value: RecordingDisplay.clock(left))
             }
+        } footer: {
+            Text("总时长包含安静时间。已保存是保留的音频时长，同步进度见下方。")
         }
         .font(.caption.monospacedDigit())
         Section {
@@ -314,10 +319,6 @@ private struct WatchFace: View {
                 set: { if !$0 && panel == page { recorder.errorMessage = nil } })
     }
 
-    private func clock(_ seconds: Double) -> String {
-        let t = Int(seconds)
-        return String(format: "%02d:%02d:%02d", t / 3600, t / 60 % 60, t % 60)
-    }
 }
 
 private struct RecordPress: ButtonStyle {

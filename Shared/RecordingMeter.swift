@@ -34,3 +34,20 @@ struct RecordingMeter {
         return mode == .waveform ? amplitude() : 0
     }
 }
+
+/// The microphone can be active while the encoder is idle.
+enum RecordingDisplay {
+    static func status(continuous: Bool, writing: Bool) -> String {
+        if continuous { return "完整录音中" }
+        return writing ? "正在保存片段" : "收音中 · 等待人声"
+    }
+
+    static func savedTime(_ seconds: TimeInterval) -> String {
+        seconds > 0 && seconds < 1 ? "不足 1 秒" : clock(seconds)
+    }
+
+    static func clock(_ seconds: TimeInterval) -> String {
+        guard seconds >= 0, let t = Int64(exactly: seconds.rounded(.down)) else { return "--:--:--" }
+        return String(format: "%02lld:%02lld:%02lld", t / 3600, t / 60 % 60, t % 60)
+    }
+}
