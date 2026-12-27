@@ -22,7 +22,10 @@ enum Files {
         return try JournalIndex.read(archive, allowNew: allowNew)
     }
     static func save(_ value: Archive) throws {
-        try JSONEncoder().encode(value).write(to: archive, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try save(encoded: JSONEncoder().encode(value))
+    }
+    static func save(encoded data: Data) throws {
+        try data.write(to: archive, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
     static func safeCopy(_ source: URL, to destination: URL) throws {
         var file = source

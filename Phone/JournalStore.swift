@@ -47,7 +47,7 @@ final class JournalStore: ObservableObject {
         return localModel?.label ?? "检查普通话模型…"
     }
     @Published var demo = false {
-        didSet { if demo { processing?.cancel() } else { enqueue() } }
+        didSet { if demo { processing.cancel() } else { enqueue() } }
     }
     @Published var tab = 0
     @Published var health: Gateway.Health?
@@ -105,8 +105,8 @@ final class JournalStore: ObservableObject {
     @Published private(set) var archiveIssue: JournalIndex.Issue? = .unavailable
     var ready: Bool { archiveIssue == nil }
     private let inbox = Inbox()
-    private var processing: Task<Void,Never>?
-    func cancelBackground() { processing?.cancel() }
+    private let processing = TranscriptionWorker()
+    func cancelBackground() { processing.cancel() }
     static let taskID = (Bundle.main.bundleIdentifier ?? "DayEcho") + ".evening"
     var key: String { Clock.day(day) }
     // Transcription progress updates both tabs. Reuse one day's rows until the
@@ -214,10 +214,33 @@ final class JournalStore: ObservableObject {
         var next = updated
         if next.queuedSummaries != nil { next.pruneSummaries(consent: summaryConsentID) }
         try Files.save(next)
+        didSave(next)
+    }
+
+    private func didSave(_ next: Archive) {
         archive = next
         if uncommittedRevocation {
             uncommittedRevocation = false
             RecordingConsent.update(uploading)
+        }
+    }
+
+    private func commitTranscript(_ result: Clip, original: Clip, upload: UUID?) async throws {
+        let snapshot = archive, revision = archiveRevision, consent = summaryConsentID
+        let prepared = try await Task.detached(priority: .userInitiated) {
+            try JournalIndex.TranscriptSave(result, original: original, in: snapshot,
+                                            revision: revision, consent: consent)
+        }.value
+        guard let prepared, ready, upload == nil || upload == audioRevision else { return }
+        if prepared.stillCurrent(revision: archiveRevision, consent: summaryConsentID) {
+            // No suspension between checking the revision and replacing the protected index.
+            try Files.save(encoded: prepared.data)
+            didSave(prepared.archive)
+        } else {
+            // Merge into the latest state once. Edits, deletion and revoked permissions win.
+            var next = archive
+            guard next.applyTranscript(result, original: original) else { return }
+            try commit(next)
         }
     }
 
@@ -549,13 +572,12 @@ final class JournalStore: ObservableObject {
         enqueue()
     }
     func enqueue() {
-        guard processing == nil, ready, !demo else { return }
-        processing = Task { [weak self] in
-            guard let self else { return }
+        guard ready, !demo else { return }
+        processing.enqueue { [weak self] in
+            guard let self, ready, !demo else { return }
             defer {
                 self.activeID = nil
                 self.transcriptProgress = nil
-                self.processing = nil
             }
             if !uploading || (lastFailure?.timeIntervalSinceNow ?? -90) <= -60 { waitingForMac = false }
             while !demo, !Task.isCancelled,
@@ -567,6 +589,7 @@ final class JournalStore: ObservableObject {
                 let online = clip.canUpload(enabled: uploading)
                 let consent = audioRevision
                 var result = clip
+                var submitted = false
                 do {
                     result.pendingNetwork = nil
                     if online {
@@ -603,6 +626,7 @@ final class JournalStore: ObservableObject {
                         guard !demo, uploading, consent == audioRevision, self.service?.token == service.token,
                               archive.clips.contains(where: { $0.id == clip.id && $0.canUpload(enabled: true) })
                         else { continue }
+                        submitted = true
                         result.text = try await Gateway(pairing: endpoint, verified: mode).transcribe(data, id: clip.id)
                     } else {
                         let value = try await LocalTranscriber.transcribe(file) { [weak self] fraction in
@@ -617,13 +641,15 @@ final class JournalStore: ObservableObject {
                     applyModel(issue.model)
                     continue
                 } catch {
-                    if Task.isCancelled { break }
-                    result.problem = error.localizedDescription
+                    if Task.isCancelled && !submitted { break }
+                    // Cancellation after a POST began cannot establish that the Mac rejected it.
+                    result.problem = submitted && Task.isCancelled
+                        ? "转写已中断，Mac 可能已收到录音。请核对后手动重试。"
+                        : error.localizedDescription
                 }
                 guard !online || consent == audioRevision else { continue }
-                var next = archive
-                guard next.applyTranscript(result, original: clip) else { continue }
-                do { try commit(next) } catch { message = "未能保存转写，请检查存储空间。"; break }
+                do { try await commitTranscript(result, original: clip, upload: online ? consent : nil) }
+                catch { message = "未能保存转写，请检查存储空间。"; break }
             }
         }
     }
@@ -887,7 +913,7 @@ final class JournalStore: ObservableObject {
         await ingest()
         guard !Task.isCancelled else { return }
         enqueue()
-        await processing?.value
+        await processing.waitUntilIdle()
         guard autoJournal && cloudText && !demo && !Task.isCancelled else { return }
         let planned = scheduleRevision
         let todo = archive.pendingDigests(now: .now, schedule: digestSchedule)
