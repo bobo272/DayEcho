@@ -56,6 +56,18 @@ Open **记录与同步** (Recordings & Sync) on Apple Watch. A temporary connect
 - The Watch keeps audio until the phone confirms it was saved. If a receipt is missing, the Watch can retry after 15 minutes. The actual time depends on watchOS. Reopening the app checks pending transfers.
 - To try sooner, bring the devices together and tap **重试同步**. DayEcho skips items still in the system transfer queue.
 
+## Check what reached the iPhone
+
+If the Watch is waiting for confirmation and a clip is missing, open **Settings → Recording & battery** in DayEcho. A notice also appears on today’s timeline when the iPhone needs attention. The **iPhone 接收** section covers files the phone can see. Its counts can differ from the last Watch report.
+
+- If the recording is **incomplete** or its transfer details are **unreadable**, keep both devices nearby, open DayEcho on each and tap **重新检查接收** on iPhone. If a clip is still missing, tap **重试同步** under **记录与同步** on the Watch. Keep both apps and the originals until you can play the recording.
+- When a **receipt is pending**, the iPhone has handled the clip and still needs to notify the Watch. Even if several copies arrive, the phone attempts one receipt per clip on each scan.
+- For a **storage warning**, check free space on the iPhone, make room if needed and retry. If a problem persists, the screen shows when you last checked.
+
+A clear result means there is nothing pending on the phone at the time of the scan. Check the Watch for recordings that have yet to arrive.
+
+<p align="center"><img src="../Screenshots/TransferReview.png" width="245" alt="Receipt and file status with the iPhone recheck button"></p>
+
 ## Recheck recordings on Apple Watch
 
 If the sync button shows a yellow exclamation mark, open **记录与同步 → 重新检查** (Recordings & Sync → Recheck) on the Watch. DayEcho tries to open only the flagged clips again. If the whole folder was unavailable, check free space on the Watch and retry. DayEcho checks the folder before it starts another recording.
