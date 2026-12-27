@@ -11,6 +11,15 @@ extension AudioPipeline {
     fileprivate func injectSpeech(endingAt end: Double) {
         queue.sync { process(gate.detect(end: end, confidence: 0.9)) }
     }
+    fileprivate func overflow(_ buffer: AVAudioPCMBuffer) {
+        // Hold the worker for this burst, so overflow does not depend on machine speed.
+        queue.sync {
+            for i in 0..<26 {
+                receive(buffer)
+                if i == 12 { mark() }
+            }
+        }
+    }
 }
 
 @main
@@ -64,12 +73,49 @@ enum AudioCheck {
         try require(folder.path == current.path && current.lastPathComponent.hasPrefix("DayEchoAudio-"),
                     "Refusing to use a persistent outbox")
         try FileManager.default.createDirectory(at: WatchClip.directory, withIntermediateDirectories: false)
-        for rate in [16_000.0, 44_100.0] {
+        for rate in [16_000.0, 44_100.0, 48_000.0] {
             try run(rate, speech: false, continuous: false)
             try run(rate, speech: true, continuous: false)
             try run(rate, speech: false, continuous: true)
             try delayedSpeech(rate)
         }
+        try interruptedInput(overload: false)
+        try interruptedInput(overload: true)
+        try interruptedInput(overload: true, continuous: true)
+    }
+
+    private static func interruptedInput(overload: Bool, continuous: Bool = false) throws {
+        func buffer(_ rate: Double) -> AVAudioPCMBuffer {
+            let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
+            let count = AVAudioFrameCount(rate / (overload && !continuous ? 100 : 4))
+            let samples = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count)!
+            samples.frameLength = count
+            samples.floatChannelData![0].initialize(repeating: 0, count: Int(count))
+            return samples
+        }
+        let input = buffer(16_000)
+        let report = Report()
+        forceSpeech = true
+        defer { forceSpeech = false }
+        let pipeline = try AudioPipeline(input: input.format, continuous: continuous) { report.record($0) }
+        pipeline.setStart(Calendar.current.startOfDay(for: Date()).addingTimeInterval(3600))
+        if overload {
+            pipeline.overflow(input)
+        } else {
+            pipeline.feed(input)
+            pipeline.mark()
+            pipeline.feed(buffer(44_100))
+        }
+        try require(report.done.wait(timeout: .now() + 5) == .success, "Input failure did not stop")
+        let expected = Double(input.frameLength) * (overload ? 24 : 1) / input.format.sampleRate
+        try require(report.files.count == 1 && report.saved == expected && report.elapsed == expected,
+                    "Failed to keep exactly the accepted packets")
+        let saved = try WatchClip.recover(report.files[0].file)
+        try require(abs(saved.duration - expected) < 0.08 && saved.marks == (continuous ? [3] : [0]),
+                    "Interrupted clip or its final bookmark was lost")
+        try require(report.errors.count == 1 && report.errors[0].contains(overload ? "处理" : "格式") &&
+                    !report.errors[0].contains(overload ? "格式" : "处理"), "Ambiguous input failure")
+        print("PASS input \(overload ? "backlog" : "format change"), \(expected)s recovered")
     }
 
     private static func delayedSpeech(_ rate: Double) throws {
@@ -117,12 +163,39 @@ enum AudioCheck {
                     "Lost marks or source after retry")
     }
 
+    // A frequency sweep exposes dropped, duplicated or swapped samples across midnight.
+    private static func signal(_ frame: Int, rate: Double) -> Float {
+        let time = Double(frame) / rate
+        return Float(0.2 * sin(2 * Double.pi * (310 * time + 2200 * time * time)))
+    }
+
+    private static func verifySignal(_ file: URL, offset: Int, frames: Int, rate: Double) throws {
+        let audio = try AVAudioFile(forReading: file)
+        let pcm = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: AVAudioFrameCount(frames))!
+        try audio.read(into: pcm)
+        try require(audio.processingFormat.sampleRate == rate && Int(pcm.frameLength) == frames,
+                    "Missing decoded samples")
+        var dot = 0.0, input = 0.0, output = 0.0
+        for i in 0..<frames {
+            let x = Double(signal(offset + i, rate: rate))
+            let y = Double(pcm.floatChannelData![0][i])
+            input += x * x
+            output += y * y
+            dot += x * y
+        }
+        // AAC is lossy. Compare the shape at the expected sample position, without realignment.
+        try require(dot > 0.85 * sqrt(input * output), "Audio does not match the original at frame \(offset)")
+    }
+
     private static func run(_ rate: Double, speech: Bool, continuous: Bool) throws {
         let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
         let count = AVAudioFrameCount(rate / 4)
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count)!
         buffer.frameLength = count
-        buffer.floatChannelData![0].initialize(repeating: 0, count: Int(count))
+        let keep = continuous || speech
+        for i in 0..<Int(count) {
+            buffer.floatChannelData![0][i] = keep ? signal(i, rate: rate) : 0
+        }
         let report = Report()
         lastPrediction = 0
         forceSpeech = speech
@@ -141,7 +214,6 @@ enum AudioCheck {
         } else {
             try require(lastPrediction >= report.elapsed, "Missing last classification window")
         }
-        let keep = continuous || speech
         try require(report.saved == (keep ? 0.25 : 0), "Unexpected saved duration")
         try require(report.files.count == (keep ? 2 : 0), "Incorrect midnight split")
         try require(report.accepted == (keep ? 1 : 0) && report.rejected == (keep ? 0 : 1),
@@ -154,6 +226,8 @@ enum AudioCheck {
             try require(clip.marks == (index == 0 ? [] : [0]) && recovered.marks == clip.marks,
                         "An early mark landed on the wrong side of midnight")
             try require(abs(recovered.duration - duration) < 0.02, "Incorrect AAC length")
+            try verifySignal(clip.file, offset: index == 0 ? 0 : Int(rate / 10),
+                             frames: Int((duration * rate).rounded()), rate: rate)
         }
         if let first = report.files.first { try verifyReopen(first) }
         let mode = continuous ? "continuous" : (speech ? "synthetic trigger" : "silence")

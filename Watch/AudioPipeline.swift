@@ -133,11 +133,16 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
         guard count > 0 else { return }
         // Never retain the engine's recyclable buffer or let a slow classifier exhaust memory.
         guard source.format.sampleRate == format.sampleRate, !source.format.isInterleaved,
-              let samples = source.floatChannelData?[0],
-              let mono = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count),
-              let destination = mono.floatChannelData?[0], slots.wait(timeout: .now()) == .success else {
-            queue.async { self.fail("音频格式改变或处理超时，请重新开始。") }
-            return
+              let samples = source.floatChannelData?[0] else {
+            return endInput("麦克风的音频格式已改变。请确认输入设备后重新开始录音。")
+        }
+        guard slots.wait(timeout: .now()) == .success else {
+            return endInput("音频处理跟不上，录音已停止。请检查最后一段，再重新开始。")
+        }
+        guard let mono = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count),
+              let destination = mono.floatChannelData?[0] else {
+            slots.signal()
+            return endInput("无法分配录音缓冲区。请稍后重新开始录音。")
         }
         mono.frameLength = count
         destination.update(from: samples, count: Int(count))
@@ -230,10 +235,15 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
         }
     }
 
-    func finish() {
+    func finish() { endInput() }
+
+    /// An input fault prevents more capture, but the classifier can still
+    /// finish the last accepted word and resolve its pending bookmarks.
+    private func endInput(_ issue: String? = nil) {
         queue.async {
             guard !self.finishing, !self.finished else { return }
             self.finishing = true
+            if let issue { self.report(.failure(issue)) }
             guard let analyzer = self.analyzer else { return self.finishPipeline() }
             self.completeLastWindow(using: analyzer)
             analyzer.completeAnalysis()
