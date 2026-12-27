@@ -6,6 +6,7 @@ struct DigestPage: View {
     @Binding var detail: Clip?
     @State private var appointment: Appointment?
     @State private var deferredRequest: DigestRequest?
+    @State private var retryRequest: DigestRequest?
     @State private var choosingScope = false
     @State private var sharing: JournalShare?
 
@@ -117,13 +118,36 @@ struct DigestPage: View {
         .sheet(isPresented: $choosingScope) { SummaryScope(day: day) }
         .sheet(item: $sharing) { JournalShareSheet(share: $0) }
         .planEditor($appointment, in: book)
+        .alert("再次提交整理？", isPresented: Binding(
+            get: { retryRequest != nil }, set: { if !$0 { retryRequest = nil } }
+        ), presenting: retryRequest) { input in
+            Button("取消", role: .cancel) {}
+            Button("确认重试") { send(input) }
+        } message: { input in
+            Text("上次提交后未能保存新日志。将重新发送 \(input.date) 的 \(input.clips.count) 条文字，可能再次消耗额度。")
+        }
         .alert("连接 Mac 后整理一次？", isPresented: Binding(
             get: { deferredRequest != nil }, set: { if !$0 { deferredRequest = nil } }
         ), presenting: deferredRequest) { input in
             Button("连接后整理") { book.queueSummary(input) }
             Button("取消", role: .cancel) {}
         } message: { input in
-            Text("将在 24 小时内，拾声打开且连上 Mac 时，把 \(input.date) 的 \(input.clips.count) 条文字经 Mac 提交给 Codex。使用订阅额度，不发送录音。文字或授权改变后自动取消。")
+            let caution = book.archive.unconfirmedSummaries?[input.date]?.holds(input) == true
+                ? "重试可能再次消耗额度。" : ""
+            Text("将在 24 小时内，拾声打开且连上 Mac 时，把 \(input.date) 的 \(input.clips.count) 条文字经 Mac 提交给 Codex。使用订阅额度，不发送录音。文字或授权改变后自动取消。\(caution)")
+        }
+    }
+
+    private func submit(_ input: DigestRequest) {
+        if book.archive.unconfirmedSummaries?[input.date]?.holds(input) == true {
+            retryRequest = input
+        } else { send(input) }
+    }
+
+    private func send(_ input: DigestRequest) {
+        Task {
+            guard book.key == input.date else { return }
+            await book.makeDigest(input.date, reviewed: input)
         }
     }
 
@@ -177,7 +201,25 @@ struct DigestPage: View {
         } else if !book.cloudText {
             DigestSetup(input: input)
         } else {
-            if book.autoJournal, book.archive.attemptedToday(day), book.writingDay == nil,
+            let prior = book.archive.unconfirmedSummaries?[day]
+            let retry = prior?.holds(input) == true
+            if book.writingDay == nil, let prior, retry {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("上次整理没有保存到日志", systemImage: "exclamationmark.circle")
+                        .font(.subheadline.weight(.semibold))
+                    Group {
+                        if !book.autoJournal {
+                            Text("请先核对已有日志。重试可能再次使用额度。")
+                        } else if Date.now < prior.resumeAfter {
+                            let until = Clock.format(prior.resumeAfter, "M月d日 HH:mm")
+                            Text("这一天的自动整理暂停至 \(until)。相同文字仍需手动重试。")
+                        } else {
+                            Text("已暂停自动重发。请核对文字后手动重试。")
+                        }
+                    }.font(.footnote).foregroundStyle(Palette.detail)
+                }.frame(maxWidth: .infinity, alignment: .leading).paperPanel(16)
+                    .accessibilityElement(children: .combine).accessibilityIdentifier("summaryRetryNotice")
+            } else if book.autoJournal, book.archive.attemptedToday(day), book.writingDay == nil,
                book.entry?.outdated == true || Set(book.entry?.ids ?? []) != Set(ready.map(\.id)) {
                 Label("今天已尝试自动整理。仍可手动重试。", systemImage: "clock")
                     .font(.footnote).foregroundStyle(Palette.detail)
@@ -219,14 +261,15 @@ struct DigestPage: View {
                     } label: {
                         Label("连接后整理", systemImage: "clock").frame(maxWidth: .infinity)
                     }.primaryAction().controlSize(.large)
-                    Button("现在重试") { Task { await book.makeDigest(day, reviewed: input) } }
+                    Button(retry ? "现在重试…" : "现在重试") { submit(input) }
                         .frame(maxWidth: .infinity).disabled(book.checkingMac)
                 }.paperPanel()
             } else {
-                Button { Task { await book.makeDigest(day, reviewed: input) } } label: {
-                    Label(book.entry == nil ? "生成日记和计划" : "重新整理当天记录", systemImage: "book.pages")
+                Button { submit(input) } label: {
+                    let title = book.entry == nil ? "生成日记和计划" : "重新整理当天记录"
+                    Label(retry ? "重试整理…" : title, systemImage: retry ? "arrow.clockwise" : "book.pages")
                         .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
-                }.primaryAction().controlSize(.large)
+                }.primaryAction().controlSize(.large).accessibilityIdentifier("submitJournal")
                 if let budget = book.health?.digestBudget,
                    budget.remaining <= 3 || input.clips.reduce(0, { $0 + $1.text.utf8.count }) >= 40_000 {
                     Label(budget.availability, systemImage: "info.circle")

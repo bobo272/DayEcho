@@ -44,6 +44,24 @@ DayEcho orders suggested events by start time and keeps non-overlapping slots wi
 
 Open a [queued day](../Screenshots/Reconnect.png) and choose **重连并继续** to check again now. Reconnecting continues only previously approved work. If a connection check fails, pending uploads stay on the phone as a batch and local transcription can continue. A request interrupted after submission is never silently repeated.
 
+## Interrupted summaries
+
+With daily summaries enabled, an interrupted submission can leave the phone without a saved result. Check **日志** (Journal) for the status of the affected date.
+
+- **Manual retry.** Review the date and selected text before confirming. The Mac or model may have received the earlier request. Retrying may use additional credit. A previous journal stays in place until a new result is saved.
+- **Automatic summaries.** The phone pauses the affected date for 24 hours, even across midnight. Identical text still requires a manual retry after that. Changed text follows the configured schedule and date range. A successful save clears the pause. The daily automatic attempt limit still applies.
+- **Failed connection check.** No text was submitted. The phone can try again when it reconnects. It also checks for new recordings awaiting transcription before sending an automatic summary.
+
+The phone records only a timestamp and a hash for this check. Encrypted text backups omit these markers. An explicit **连接后整理** request remains a separate, one-time approval.
+
+<p align="center">
+  <img src="../Screenshots/SummaryHold.png" width="29%" alt="Automatic summaries paused">
+  &nbsp;&nbsp;
+  <img src="../Screenshots/SummaryRepeat.png" width="29%" alt="Review a manual retry">
+</p>
+
+<p align="center">Synthetic notes on the iPhone simulator</p>
+
 ## Share one class note
 
 Tap the share icon beside a title in **课程与对话** (Classes and conversations). The preview starts with just that note. The **分享** button below the journal starts with just the journal text.
