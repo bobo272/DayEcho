@@ -16,9 +16,27 @@ On narrower iPhones the Journal date button can omit the weekday to keep the age
 
 Suppose you recorded a class and wrote a personal note at lunch. Open **日志 → 整理范围** (Journal → Included records), search by keyword or time and deselect the lunch note. **导出所选原文** exports the selected text offline so you can review it before requesting a summary.
 
-- You can also change inclusion from the timeline context menu, in a record, when writing a note or when importing audio. Including a record still requires separate permission for text processing. Bulk changes affect only the listed records. Future arrivals keep their defaults.
+- You can also change inclusion from the timeline context menu, in a record, when writing a note or when importing audio. Including a record still requires separate permission for text processing. Selecting or deselecting matches changes only the listed records. Future arrivals keep their defaults.
 - Excluded text stays out of new summaries, queued requests, automatic summaries and bulk transcript exports. A change to the pending text cancels that one-time request. The app cannot recall a submitted request. It keeps earlier journals locally and hides the share button if they used a now-excluded record.
 - Audio transcription has its own setting. To keep processing on your iPhone, turn off **使用 OpenAI 转写** and **允许 AI 整理文字** and avoid one-time submissions and manual sharing. Excluded records remain searchable and available for individual sharing and encrypted backups.
+
+## Focus on one class
+
+1. Choose a date in **日志** (Journal), open **整理范围** (Included records) and tap the clock in the top left. You can also enter a search term first.
+2. Pick the start time and choose 45 minutes, 90 minutes or a custom end time. Tap **筛选** (Filter) to see matches. Your selection stays the same.
+3. Check how many selected records are hidden. To exclude those records from this day’s summaries, tap **只保留匹配项** (Keep matches only), review the count and confirm. Previously excluded notes stay excluded. Clearing the time filter with the × button keeps saved changes.
+
+If you made a mistake, tap the undo arrow and confirm before leaving this screen. The option is available while the day’s records stay unchanged. It does not restore a canceled request.
+
+A 45-minute class starting at 09:15 includes records that start at or after 09:15 and before 10:00. A recording that starts at 09:59 stays intact. One that starts at 10:00 belongs to the next class. Select each day separately for a course that crosses midnight. Review the selection again if new recordings arrive.
+
+Generating another summary for the same day replaces the previous journal. Use the share button to keep a copy of earlier notes first.
+
+<p align="center">
+  <img src="../Screenshots/CourseTime.png" width="235" alt="Select a class duration and preview the match count">
+  &nbsp;
+  <img src="../Screenshots/CourseScope.png" width="235" alt="Included records showing how many selected records the filter hides">
+</p>
 
 ## Summarize once without ongoing access
 
