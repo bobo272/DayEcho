@@ -4,12 +4,35 @@ import Foundation
 enum AudioMarks {
     static let key = "marks"
     static let limit = 60
+
+    /// When speech classification trails a tap, keep only the end frame of the
+    /// last captured sample. These requests never extend the microphone buffer.
+    struct Pending {
+        private var frames: [Int64] = []
+        var isEmpty: Bool { frames.isEmpty }
+
+        mutating func add(through frame: Int64) throws {
+            guard frame > 0 else { throw Issue.unavailable }
+            guard frame > (frames.last ?? 0) else { throw Issue.pending }
+            guard frames.count < limit else { throw Issue.full }
+            frames.append(frame)
+        }
+
+        mutating func take(through end: Int64) -> [Int64] {
+            guard let first = frames.first, first <= end else { return [] }
+            let ready = Array(frames.prefix { $0 <= end })
+            frames.removeFirst(ready.count)
+            return ready
+        }
+    }
+
     enum Issue: LocalizedError {
-        case unavailable, duplicate, full
+        case unavailable, duplicate, pending, full
         var errorDescription: String? {
             switch self {
             case .unavailable: "当前没有可标记的录音"
             case .duplicate: "此处已标记"
+            case .pending: "正在确认此处重点"
             case .full: "这段录音已有 60 处重点"
             }
         }

@@ -8,6 +8,9 @@ extension AudioPipeline {
         receive(buffer)
         queue.sync {}
     }
+    fileprivate func injectSpeech(endingAt end: Double) {
+        queue.sync { process(gate.detect(end: end, confidence: 0.9)) }
+    }
 }
 
 @main
@@ -31,13 +34,17 @@ enum AudioCheck {
         var elapsed = 0.0
         var saved = 0.0
         var errors = [String]()
+        var accepted = 0
+        var rejected = 0
 
         func record(_ event: AudioPipeline.Event) {
             switch event {
             case .closed(let clip): files.append(clip)
             case .progress(let elapsed, let saved, _, _): self.elapsed = elapsed; self.saved = saved
             case .failure(let detail): errors.append(detail)
-            case .limitReached, .mark: errors.append("Unexpected recorder event")
+            case .mark(let reason):
+                if reason == nil { accepted += 1 } else { rejected += 1 }
+            case .limitReached: errors.append("Unexpected recorder event")
             case .finished: done.signal()
             }
         }
@@ -61,7 +68,37 @@ enum AudioCheck {
             try run(rate, speech: false, continuous: false)
             try run(rate, speech: true, continuous: false)
             try run(rate, speech: false, continuous: true)
+            try delayedSpeech(rate)
         }
+    }
+
+    private static func delayedSpeech(_ rate: Double) throws {
+        let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
+        let count = AVAudioFrameCount(rate / 4)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count)!
+        buffer.frameLength = count
+        buffer.floatChannelData![0].initialize(repeating: 0, count: Int(count))
+        let report = Report()
+        forceSpeech = false
+        let pipeline = try AudioPipeline(input: format, continuous: false) { report.record($0) }
+        let midnight = Calendar(identifier: .gregorian).startOfDay(for: Date())
+        pipeline.setStart(midnight.addingTimeInterval(-4.5))
+        for packet in 1...32 {
+            pipeline.feed(buffer)
+            if packet == 8 || packet == 17 { pipeline.mark() } // 2s is stale, 4.25s belongs to the word.
+        }
+        pipeline.injectSpeech(endingAt: 5)
+        pipeline.finish()
+        try require(report.done.wait(timeout: .now() + 5) == .success, "Delayed stop timed out")
+        try require(report.errors.isEmpty && report.files.count == 2, "Lost delayed midnight split")
+        try require(report.saved == 4 && report.elapsed == 8, "Unexpected delayed duration")
+        try require(report.accepted == 1 && report.rejected == 1, "Unexpected delayed mark resolution")
+        let first = try WatchClip.recover(report.files[0].file)
+        let last = try WatchClip.recover(report.files[1].file)
+        try require(first.startedAt == midnight.addingTimeInterval(-0.5) && first.marks == [0],
+                    "Lost word or bookmark before midnight")
+        try require(last.startedAt == midnight && last.marks.isEmpty, "Duplicated bookmark after midnight")
+        print("PASS \(Int(rate)) Hz, delayed speech with bookmark across midnight")
     }
 
     private static func verifyReopen(_ clip: WatchClip) throws {
@@ -94,6 +131,7 @@ enum AudioCheck {
         let start = midnight.addingTimeInterval(-0.1)
         pipeline.setStart(start)
         pipeline.feed(buffer)
+        pipeline.mark()
         pipeline.finish()
         try require(report.done.wait(timeout: .now() + 5) == .success, "Stop timed out")
         try require(report.errors.isEmpty, report.errors.joined(separator: ", "))
@@ -106,11 +144,15 @@ enum AudioCheck {
         let keep = continuous || speech
         try require(report.saved == (keep ? 0.25 : 0), "Unexpected saved duration")
         try require(report.files.count == (keep ? 2 : 0), "Incorrect midnight split")
+        try require(report.accepted == (keep ? 1 : 0) && report.rejected == (keep ? 0 : 1),
+                    "A tap must track a saved sample and must never start a file")
         for (index, clip) in report.files.enumerated() {
             let duration = index == 0 ? 0.1 : 0.15
             try require(abs(clip.duration - duration) < 1 / rate, "Padding reached the encoder")
             try require(clip.startedAt == (index == 0 ? start : midnight), "Incorrect start time")
             let recovered = try WatchClip.recover(clip.file)
+            try require(clip.marks == (index == 0 ? [] : [0]) && recovered.marks == clip.marks,
+                        "An early mark landed on the wrong side of midnight")
             try require(abs(recovered.duration - duration) < 0.02, "Incorrect AAC length")
         }
         if let first = report.files.first { try verifyReopen(first) }

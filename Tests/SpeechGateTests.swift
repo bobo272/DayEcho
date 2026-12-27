@@ -22,6 +22,55 @@ final class SpeechGateTests: XCTestCase {
         XCTAssertEqual(gate.elapsed, 100)
     }
 
+    func testDelayedClassifierKeepsWindowWithoutSavingUnrelatedSilence() {
+        var gate = SpeechGate<Int>(continuous: false, analysisWindow: 1)
+        for i in 0..<16 { _ = gate.push(i, duration: 0.5) }
+        // Speech was in [4, 5). A three-second delay must not lose the beginning.
+        XCTAssertEqual(gate.bufferedFrom, 4)
+        XCTAssertTrue(gate.detect(end: 4.99, confidence: 0.95).isEmpty)
+        let saved = encoded(gate.detect(end: 5, confidence: 0.95))
+        XCTAssertEqual(saved, ["8@4", "9@4", "10@5", "11@5", "12@6", "13@6", "14@7", "15@7"])
+        XCTAssertTrue(gate.detect(end: 5, confidence: 0.95).isEmpty)
+        for i in 16..<20 { _ = gate.push(i, duration: 0.5) }
+        XCTAssertEqual(encoded(gate.push(20, duration: 0.5)), ["close"])
+        XCTAssertEqual(gate.saved, 6)
+        XCTAssertTrue(gate.finish().isEmpty)
+    }
+
+    func testPromptClassificationsStillSaveOnlyNormalPreroll() {
+        var gate = SpeechGate<Int>(continuous: false, analysisWindow: 1)
+        for i in 0..<720 { _ = gate.push(i, duration: 0.5) }
+        XCTAssertEqual(gate.bufferedFrom, 356)
+        XCTAssertTrue(gate.detect(end: 359.5, confidence: 0.349).isEmpty)
+        XCTAssertEqual(encoded(gate.detect(end: 359.5, confidence: 0.35)),
+                       ["716@358", "717@358", "718@359", "719@359"])
+        XCTAssertEqual(gate.saved, 2)
+        XCTAssertNil(gate.bufferedFrom)
+    }
+
+    func testPacketClockTracksTheAnalyzersFrameClockAtTheDelayLimit() {
+        var gate = SpeechGate<Int>(continuous: false, analysisWindow: 1)
+        let count = 30_000, packet = 4096, rate = 48_000.0
+        for i in 0..<count { _ = gate.push(i, duration: Double(packet) / rate) }
+        let now = Double(count * packet) / rate
+        XCTAssertEqual(gate.elapsed, now, accuracy: 1e-10)
+        XCTAssertTrue(gate.detect(end: now - 3 - 1 / rate, confidence: 1).isEmpty)
+        let audio = gate.detect(end: now - 3, confidence: 1)
+        guard case let .write(_, at: start) = audio.first else { return XCTFail("Lost the last window") }
+        XCTAssertLessThanOrEqual(start, now - 4)
+        XCTAssertGreaterThan(start, now - 4 - Double(packet) / rate)
+    }
+
+    func testWindowStartsMidPacketAndCannotReopenClosedTail() {
+        var gate = SpeechGate<Int>(continuous: false, analysisWindow: 1)
+        for i in 0..<8 { _ = gate.push(i, duration: 1) }
+        XCTAssertEqual(encoded(gate.detect(end: 5.75, confidence: 0.7)), ["4@4", "5@5", "6@6", "7@7"])
+        for i in 8..<13 { _ = gate.push(i, duration: 1) }
+        XCTAssertTrue(gate.detect(end: 5.75, confidence: 1).isEmpty)
+        XCTAssertTrue(gate.finish().isEmpty)
+        XCTAssertEqual(gate.saved, 7)
+    }
+
     func testFinalWindowCanKeepAShortWordWithoutExtendingTheRecording() {
         var gate = SpeechGate<Int>(continuous: false)
         XCTAssertFalse(gate.hasPendingAudio)

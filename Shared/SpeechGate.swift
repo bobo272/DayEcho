@@ -12,30 +12,45 @@ struct SpeechGate<Sample> {
     let preRoll: TimeInterval
     let tail: TimeInterval
     let clipLimit: TimeInterval
+    private let analysisWindow: TimeInterval
+    private let maxDelay: TimeInterval
+    private let retention: TimeInterval
     private var buffered: [(sample: Sample, start: Double, duration: Double)] = []
     private var speechUntil = -Double.infinity
     private var clipLength: TimeInterval = 0
+    private var elapsedError: TimeInterval = 0
     private(set) var elapsed: TimeInterval = 0
     private(set) var saved: TimeInterval = 0
     var writing: Bool { clipLength > 0 }
     var hasPendingAudio: Bool { !buffered.isEmpty }
+    var bufferedFrom: TimeInterval? { buffered.first?.start }
 
-    init(continuous: Bool, preRoll: Double = 2, tail: Double = 5, clipLimit: Double = 300) {
+    init(continuous: Bool, preRoll: Double = 2, tail: Double = 5, clipLimit: Double = 300,
+         analysisWindow: Double = 0) {
         self.continuous = continuous
         self.preRoll = preRoll
         self.tail = tail
         self.clipLimit = clipLimit
+        self.analysisWindow = analysisWindow
+        // Keep a bounded reserve in RAM while Sound Analysis is deciding. The normal
+        // amount written to disk stays at preRoll. No reserve for unwindowed sources.
+        self.maxDelay = analysisWindow > 0 ? 3 : preRoll
+        self.retention = max(preRoll, maxDelay + analysisWindow)
     }
 
     mutating func push(_ sample: Sample, duration: TimeInterval) -> [Action] {
         guard duration > 0 && duration.isFinite else { return [] }
         let start = elapsed
-        elapsed += duration
+        // Sound Analysis counts frames. Compensated summation keeps a decision
+        // exactly at the delay limit eligible even after hours of short packets.
+        let adjusted = duration - elapsedError
+        elapsed = start + adjusted
+        elapsedError = (elapsed - start) - adjusted
         if continuous || start < speechUntil {
             return write(sample, at: start, duration: duration)
         }
         buffered.append((sample, start, duration))
-        while let first = buffered.first, first.start + first.duration <= elapsed - preRoll {
+        while let first = buffered.first, first.start + first.duration <= elapsed - retention {
             buffered.removeFirst()
         }
         return close()
@@ -44,12 +59,15 @@ struct SpeechGate<Sample> {
     /// Classification arrives after the analyzer accumulates a window of samples.
     mutating func detect(end: TimeInterval, confidence: Double) -> [Action] {
         guard !continuous, (0.35...1).contains(confidence), end.isFinite, end > 0,
-              end >= elapsed - preRoll, end + tail > speechUntil else { return [] }
+              end >= elapsed - maxDelay - 0.000001, end + tail > speechUntil else { return [] }
         // A window ending exactly at the oldest retained packet has no audio left in the buffer.
         if let first = buffered.first, end <= first.start { return [] }
         speechUntil = min(end, elapsed) + tail
+        // The decision refers to [end - analysisWindow, end), not to the latest packet.
+        // Retain whole packets at the boundary and skip unrelated earlier silence.
+        let from = min(elapsed - preRoll, end - analysisWindow)
         var actions: [Action] = []
-        for packet in buffered {
+        for packet in buffered where packet.start + packet.duration > from {
             actions += write(packet.sample, at: packet.start, duration: packet.duration)
         }
         buffered.removeAll(keepingCapacity: true)

@@ -76,6 +76,7 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
     private var meter = RecordingMeter()
     private var segment: (file: AVAudioFile, id: UUID, day: RecordingDay, frames: Int64, previous: UUID?)?
     private var marks = [Int]()
+    private var pendingMarks = AudioMarks.Pending()
     private var finishing = false
     private var finished = false
 
@@ -88,7 +89,7 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
         self.window = window
         self.format = mono
         self.report = report
-        gate = SpeechGate(continuous: continuous)
+        gate = SpeechGate(continuous: continuous, analysisWindow: Self.analysisWindow)
         analyzer = continuous ? nil : SNAudioStreamAnalyzer(format: mono)
         super.init()
         if let analyzer {
@@ -151,6 +152,9 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
             if self.start == nil { self.start = receivedAt.addingTimeInterval(-duration) }
             self.process(self.gate.push(mono, duration: duration))
             guard !self.finished else { return }
+            if !self.pendingMarks.isEmpty, let oldest = self.gate.bufferedFrom {
+                self.discardMarks(through: self.position(at: oldest))
+            }
             self.analyzer?.analyze(mono, atAudioFramePosition: self.frame)
             self.frame += Int64(accepted)
             let time = Double(self.frame) / self.format.sampleRate
@@ -187,23 +191,42 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
         queue.async { if self.finishing { self.finishPipeline() } }
     }
 
-    /// Mark a frame that has already been written. A tap never opens the speech gate.
+    /// A tap never opens the speech gate. If classification is still in flight,
+    /// accept the mark only when the tapped sample actually reaches the encoder.
     func mark() {
         queue.async {
             guard !self.finishing, !self.finished else { return }
-            guard let current = self.segment, current.frames > 0 else {
-                self.report(.mark("当前没有可标记的录音"))
-                return
+            if let current = self.segment {
+                self.saveMark(at: current.frames)
+            } else if self.gate.hasPendingAudio {
+                do { try self.pendingMarks.add(through: self.frame) }
+                catch { self.report(.mark(error.localizedDescription)) }
+            } else {
+                self.report(.mark(AudioMarks.Issue.unavailable.localizedDescription))
             }
-            do {
-                let length = Double(current.frames) / self.format.sampleRate
-                let points = try AudioMarks.adding(at: length, to: self.marks, duration: length)
-                try WatchClip.saveMarks(points, for: current.id, previous: current.previous)
-                self.marks = points
-                self.report(.mark(nil))
-            } catch let issue as AudioMarks.Issue {
-                self.report(.mark(issue.localizedDescription))
-            } catch { self.report(.mark("标记未保存，录音继续")) }
+        }
+    }
+
+    private func saveMark(at frame: Int64) {
+        guard let current = segment else { return }
+        do {
+            let length = Double(current.frames) / format.sampleRate
+            let points = try AudioMarks.adding(at: Double(frame) / format.sampleRate, to: marks, duration: length)
+            try WatchClip.saveMarks(points, for: current.id, previous: current.previous)
+            marks = points
+            report(.mark(nil))
+        } catch let issue as AudioMarks.Issue {
+            report(.mark(issue.localizedDescription))
+        } catch { report(.mark("标记未保存，录音继续")) }
+    }
+
+    private func position(at offset: TimeInterval) -> Int64 {
+        Int64((offset * format.sampleRate).rounded())
+    }
+
+    private func discardMarks(through end: Int64) {
+        for _ in pendingMarks.take(through: end) {
+            report(.mark(AudioMarks.Issue.unavailable.localizedDescription))
         }
     }
 
@@ -294,6 +317,15 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
             }
             writtenFrames += Int64(count)
             segment?.frames += Int64(count)
+            if !pendingMarks.isEmpty {
+                // One input packet can cross midnight. Resolve against each written part
+                // before its file closes, using the original capture timeline.
+                let begin = position(at: offset) + Int64(used)
+                discardMarks(through: begin)
+                for stamp in pendingMarks.take(through: begin + Int64(count)) {
+                    saveMark(at: current.frames + (stamp - begin))
+                }
+            }
             used += count
             if Int64(count) == left { closeSegment() }
         }
@@ -326,6 +358,7 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
         guard !finished else { return }
         finished = true
         analyzer?.removeAllRequests()
+        discardMarks(through: .max)
         process(gate.finish())
         progress(level: 0)
         report(.finished)

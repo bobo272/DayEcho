@@ -4,6 +4,8 @@
 
 The Watch starts recording only after you confirm. Test a short clip with your own voice first. Speech detection keeps the microphone active, including during quiet periods.
 
+In speech mode the Watch briefly holds about four seconds of recent sound in memory. It normally saves about two seconds before a trigger. A late classification can reach back to the start of the one-second speech window so the first word survives. A missed detection or a delay over three seconds can still lose speech. Choose continuous recording for important classes.
+
 ## Cancel before recording starts
 
 Tap the center **×** while the Watch shows **正在准备** (Preparing). Once you see **已取消** (Cancelled), a late permission or storage check cannot start that recording. A system permission dialog may still require a separate response.
@@ -23,7 +25,11 @@ On the Watch, open **录音设置 → 本次时长** (Recording settings → Dur
 
 ## Mark a passage during class
 
-Tap the orange bookmark on the Watch while audio is being saved. The Watch marks the most recent audio in that clip. A tap during silence in speech mode leaves the microphone mode and the saved audio unchanged. If no audio is being saved yet, wait until you see **正在保存人声**.
+Tap the orange bookmark on the Watch as soon as you hear something important. When **正在确认重点** appears, the Watch is still determining whether it will keep that part of the recording.
+
+- If the audio at the instant you tapped is saved, the mark belongs to that position. The bookmark count increases on confirmation.
+- If the sound is discarded, the pending mark expires with it. Tapping the bookmark never extends the recording or forces silence to be saved.
+
 
 - On the iPhone waveform, orange lines show the marked points. Tap the bookmark during playback to add another one.
 - Open **录音重点** and select a time. Playback starts five seconds before the mark, or at the start of the clip. Swipe left on a mark to remove it. Use the **重点** filter in search to find marked recordings across dates.

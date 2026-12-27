@@ -2,6 +2,50 @@ import XCTest
 @testable import DayEchoCore
 
 final class AudioMarksTests: XCTestCase {
+    func testPendingStampsFollowTheWrittenPacketBoundaries() throws {
+        var pending = AudioMarks.Pending()
+        XCTAssertThrowsError(try pending.add(through: 0))
+        XCTAssertThrowsError(try pending.add(through: -1))
+        XCTAssertTrue(pending.isEmpty)
+        try pending.add(through: 4_410)
+        try pending.add(through: 4_411)
+        XCTAssertThrowsError(try pending.add(through: 4_411)) { error in
+            XCTAssertEqual(error.localizedDescription, AudioMarks.Issue.pending.localizedDescription)
+        }
+        XCTAssertEqual(pending.take(through: 4_409), [])
+        XCTAssertEqual(pending.take(through: 4_410), [4_410])
+        XCTAssertEqual(pending.take(through: 4_410), [])
+        XCTAssertEqual(pending.take(through: 4_900), [4_411])
+        XCTAssertTrue(pending.isEmpty)
+    }
+
+    func testPendingIsBoundedAndUses64BitFrameIndices() throws {
+        var points = AudioMarks.Pending()
+        let origin: Int64 = 48_000 * 60 * 60 * 23
+        let stamps = (0..<AudioMarks.limit).map { origin + Int64($0) }
+        for stamp in stamps { try points.add(through: stamp) }
+        XCTAssertThrowsError(try points.add(through: origin + 80))
+        XCTAssertEqual(points.take(through: .max), stamps)
+        XCTAssertEqual(points.take(through: .max), [])
+    }
+
+    func testAnExpiredTapCannotMoveToLaterSpeech() throws {
+        var gate = SpeechGate<Int>(continuous: false)
+        var points = AudioMarks.Pending()
+        XCTAssertNil(gate.bufferedFrom)
+        for i in 0..<12 {
+            XCTAssertTrue(gate.push(i, duration: 0.25).isEmpty)
+            if i == 0 || i == 10 { try points.add(through: Int64(i + 1) * 4_000) }
+        }
+        let earliest = try XCTUnwrap(gate.bufferedFrom)
+        XCTAssertEqual(earliest, 1)
+        XCTAssertEqual(points.take(through: Int64(earliest * 16_000)), [4_000])
+        XCTAssertFalse(gate.detect(end: 2.75, confidence: 0.9).isEmpty)
+        XCTAssertEqual(points.take(through: 48_000), [44_000])
+        XCTAssertTrue(points.isEmpty)
+        XCTAssertNil(gate.bufferedFrom)
+    }
+
     private func sample() -> Clip {
         Clip(id: UUID().uuidString, start: .now, duration: 300, origin: "Apple Watch", text: "星图", marks: [8, 75, 299])
     }

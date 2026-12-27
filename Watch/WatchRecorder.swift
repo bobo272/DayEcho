@@ -206,6 +206,10 @@ final class WatchRecorder: NSObject, ObservableObject {
 
     func mark() {
         guard recording else { return }
+        if !continuous {
+            markHint = "正在确认重点"
+            markHintUntil = elapsed + 2.5
+        }
         pipeline?.mark()
     }
 
