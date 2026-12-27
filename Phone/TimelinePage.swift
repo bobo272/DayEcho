@@ -21,6 +21,10 @@ struct TimelinePage: View {
         return report
     }
 
+    private var showReview: Bool {
+        !book.demo && Calendar.current.isDateInToday(book.day) && book.incomingReview.needsAttention
+    }
+
     var body: some View {
         let timeline = book.timeline
         let rows = timeline.rows
@@ -30,7 +34,8 @@ struct TimelinePage: View {
         let sessions = book.demo ? [] : (book.archive.sessions ?? []).filter { $0.day == key }
         // Only the rows are lazy. Two nested height estimates can keep invalidating each other.
         VStack(alignment: .leading, spacing: 18) {
-            if let report = watchActivity {
+            let review = showReview
+            if watchActivity != nil || review {
                 NavigationLink {
                     RecordingHistory()
                 } label: {
@@ -38,25 +43,33 @@ struct TimelinePage: View {
                         Image(systemName: "applewatch").font(.title2.weight(.medium)).foregroundStyle(Palette.ink)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 5) {
-                            let time = Calendar.current.isDateInToday(report.date)
-                                ? Clock.time(report.date) : Clock.format(report.date, "M月d日 HH:mm")
-                            Text("手表上次报告 · \(time)")
-                                .font(.subheadline.weight(.medium)).foregroundStyle(Palette.detail)
-                            if report.active || report.pending > 0 {
-                                Text(report.active
-                                     ? "\(report.label) · 待确认 \(report.pending) 段"
-                                     : "等待手机确认 \(report.pending) 段")
-                                    .font(.headline).foregroundStyle(.primary)
+                            if let report = watchActivity {
+                                let time = Calendar.current.isDateInToday(report.date)
+                                    ? Clock.time(report.date) : Clock.format(report.date, "M月d日 HH:mm")
+                                Text("手表上次报告 · \(time)")
+                                    .font(.subheadline.weight(.medium)).foregroundStyle(Palette.detail)
+                                if report.active || report.pending > 0 {
+                                    Text(report.active
+                                         ? "\(report.label) · 待确认 \(report.pending) 段"
+                                         : "等待手机确认 \(report.pending) 段")
+                                        .font(.headline).foregroundStyle(.primary)
+                                }
+                                if report.unreadableCount > 0 {
+                                    Label("手表上有 \(report.unreadableCount) 段待检查", systemImage: "exclamationmark.circle")
+                                        .font(.headline).foregroundStyle(.primary)
+                                }
                             }
-                            if report.unreadableCount > 0 {
-                                Label("手表上有 \(report.unreadableCount) 段待检查", systemImage: "exclamationmark.circle")
+                            if review {
+                                Label(book.incomingReview.title, systemImage: "exclamationmark.circle")
                                     .font(.headline).foregroundStyle(.primary)
+                                Text("查看手机接收情况").font(.subheadline).foregroundStyle(Palette.detail)
                             }
                         }
                         Spacer()
                         Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                     }.paperPanel(16)
-                }.buttonStyle(RowPress()).accessibilityIdentifier("recentWatchReport")
+                }.buttonStyle(RowPress())
+                    .accessibilityIdentifier(review ? "incomingReview" : "recentWatchReport")
             }
             if !book.demo && book.waitingForModel {
                 let waiting = rows.filter { $0.waitingLocally(uploading: book.uploading) }.count
@@ -210,20 +223,22 @@ struct TimelinePage: View {
     private var welcome: some View {
         let checkWatch = (watchActivity?.unreadableCount ?? 0) > 0
         return VStack(spacing: 18) {
-            VStack(spacing: 9) {
-                Image(systemName: "applewatch.radiowaves.left.and.right")
-                    .symbolRenderingMode(.hierarchical).font(.system(size: 45, weight: .medium)).foregroundStyle(.tint)
-                    .padding(.bottom, 5).accessibilityHidden(true)
-                Text(checkWatch ? "在手表上检查录音" : watchActivity != nil ? "等待手表片段" :
-                        (Calendar.current.isDateInToday(book.day) ? "今天还没有记录" : "这一天还没有记录"))
-                    .font(.title3.weight(.semibold))
-                Text(checkWatch
-                     ? "打开手表上的拾声，在「记录与同步」中点「重新检查」。"
-                     : watchActivity == nil
-                     ? book.watchConnection.hint
-                     : "收到手表保存的片段后会显示在这里。\n轻点上次报告，查看同步说明。")
-                    .font(.subheadline).lineSpacing(4).foregroundStyle(.primary.opacity(0.68))
-                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            if !showReview {
+                VStack(spacing: 9) {
+                    Image(systemName: "applewatch.radiowaves.left.and.right")
+                        .symbolRenderingMode(.hierarchical).font(.system(size: 45, weight: .medium)).foregroundStyle(.tint)
+                        .padding(.bottom, 5).accessibilityHidden(true)
+                    Text(checkWatch ? "在手表上检查录音" : watchActivity != nil ? "等待手表片段" :
+                            (Calendar.current.isDateInToday(book.day) ? "今天还没有记录" : "这一天还没有记录"))
+                        .font(.title3.weight(.semibold))
+                    Text(checkWatch
+                         ? "打开手表上的拾声，在「记录与同步」中点「重新检查」。"
+                         : watchActivity == nil
+                         ? book.watchConnection.hint
+                         : "收到手表保存的片段后会显示在这里。\n轻点上次报告，查看同步说明。")
+                        .font(.subheadline).lineSpacing(4).foregroundStyle(.primary.opacity(0.68))
+                        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                }
             }
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
             layout {
@@ -234,7 +249,7 @@ struct TimelinePage: View {
             }.font(.subheadline.weight(.semibold)).controlSize(.large)
             let links = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 20))
             links {
-                if !book.demo && watchActivity == nil {
+                if !book.demo && watchActivity == nil && !showReview {
                     Button { checkingSetup = true } label: {
                         Text("使用前检查").frame(minHeight: 44).contentShape(.rect)
                     }.accessibilityIdentifier("openSetup")

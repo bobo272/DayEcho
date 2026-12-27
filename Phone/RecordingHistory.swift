@@ -1,13 +1,27 @@
 import SwiftUI
 
+extension IncomingReview {
+    var title: String {
+        if storageIssue { return "请检查 iPhone 存储空间" }
+        if incomplete > 0 { return "有 \(incomplete) 段录音接收不完整" }
+        if unreadable > 0 { return "有 \(unreadable) 份传输信息无法读取" }
+        return "还有 \(awaitingReceipt) 份回执待发送"
+    }
+}
+
 struct RecordingHistory: View {
     @EnvironmentObject private var book: JournalStore
     @Environment(\.dismiss) private var dismiss
+    @State private var checking = false
+    @State private var checkedAt: Date?
     private var sessions: [RecordingSession] { book.demo ? [] : (book.archive.sessions ?? []).filter(\.valid) }
 
     var body: some View {
         let records = sessions
         List {
+            if !book.demo && (book.incomingReview.needsAttention || checking || checkedAt != nil) {
+                reception
+            }
             if let item = book.watchReport {
                 Section {
                     LabeledContent("报告时间", value: Clock.format(item.date, "M月d日 HH:mm"))
@@ -34,7 +48,7 @@ struct RecordingHistory: View {
                     }.foregroundStyle(Palette.detail)
                 }
             }
-            if records.isEmpty && book.watchReport == nil {
+            if records.isEmpty && book.watchReport == nil && !book.incomingReview.needsAttention && checkedAt == nil {
                 ContentUnavailableView("还没有录音统计", systemImage: "applewatch",
                     description: Text("在 Apple Watch 结束一次录音并同步后，这里会显示录音时长和手表电量变化。"))
                     .listRowBackground(Color.clear)
@@ -83,6 +97,61 @@ struct RecordingHistory: View {
         .background(Palette.paper)
         .navigationTitle("录音与耗电")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var reception: some View {
+        let review = book.incomingReview
+        return Section {
+            if review.storageIssue {
+                Label("暂时无法读取、保存或清理传输文件。请检查 iPhone 存储空间。", systemImage: "internaldrive")
+            }
+            if review.unreadable > 0 {
+                LabeledContent("传输信息无法读取", value: "\(review.unreadable) 份")
+            }
+            if review.incomplete > 0 {
+                LabeledContent("录音接收不完整", value: "\(review.incomplete) 段")
+            }
+            if review.awaitingReceipt > 0 {
+                LabeledContent("待发回执", value: "\(review.awaitingReceipt) 份")
+            }
+            if review.needsAttention || checking {
+                Button {
+                    guard !checking else { return }
+                    checking = true
+                    Task {
+                        book.checkWatch()
+                        await book.ingest()
+                        checkedAt = .now
+                        checking = false
+                    }
+                } label: {
+                    Label(checking ? "正在检查…" : "重新检查接收", systemImage: "arrow.clockwise")
+                        .frame(minHeight: 44)
+                }
+                .disabled(checking).accessibilityIdentifier("retryIncoming")
+            } else {
+                Label("手机暂无待处理的传输", systemImage: "checkmark.circle")
+                    .accessibilityIdentifier("incomingChecked")
+            }
+        } header: {
+            Label("iPhone 接收", systemImage: "iphone")
+        } footer: {
+            if review.needsAttention {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let checkedAt {
+                        Text("上次检查 " + Clock.format(checkedAt, "HH:mm:ss"))
+                            .monospacedDigit().accessibilityIdentifier("incomingCheckTime")
+                    }
+                    Text("让两台设备靠近，打开两端的拾声。如需重传，在手表「记录与同步」中点「重试同步」。")
+                    if review.incomplete > 0 || review.unreadable > 0 {
+                        Text("无法核对的文件已保留。确认可以回听前，请保留两端的应用和原件。")
+                    }
+                    if review.awaitingReceipt > 0 {
+                        Text("回执告诉手表，手机已处理对应片段。送达前，手表上可能仍显示待确认。")
+                    }
+                }.foregroundStyle(Palette.detail)
+            }
+        }
     }
 
     private func summary(_ data: RecordingOverview, continuous: Bool) -> some View {

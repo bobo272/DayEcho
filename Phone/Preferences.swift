@@ -51,6 +51,8 @@ struct Preferences: View {
                         } label: {
                             setting("录音与耗电", "battery.75percent", .green)
                         }
+                        .badge(book.incomingReview.needsAttention ? "待检查" : nil)
+                        .accessibilityIdentifier("recordingHistory")
                     }
                     Button {
                         book.demo = true
