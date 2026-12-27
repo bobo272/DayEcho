@@ -431,9 +431,11 @@ class DayEchoTests(unittest.TestCase):
             self.server.shutdown()
             self.server.server_close()
             with dayecho.Server("127.0.0.1", 0, service=service) as next_server:
-                second = pool.submit(next_server.service.summarize, "test", lambda _: self.fail())
+                recheck = Mock(side_effect=json.loads)
+                second = pool.submit(next_server.service.summarize, "test", recheck)
                 release.set()
                 self.assertEqual(first.result(), second.result())
+                recheck.assert_called_once_with(engine.compact(first.result()))
             cli.assert_called_once()
 
     def test_plan_a_checks_pin_token_and_mode(self):
@@ -583,6 +585,26 @@ class DayEchoTests(unittest.TestCase):
             self.assertIn(audio, upstream.call_args.args[1])
             with patch("engine.audio_seconds", return_value=1):
                 self.assertEqual(self.request("/v1/transcribe", b"mismatch")[0], 409)
+
+    def test_silent_transcript_is_actionable_and_never_resubmitted_while_cached(self):
+        self.live()
+        for hours in ("0", "24"):
+            with self.subTest(hours=hours), patch("engine.audio_seconds", return_value=30), \
+                    patch("engine.api", return_value={"text": " \n "}) as upstream:
+                os.environ.update(DAYECHO_STATE=str(self.path / hours), DAYECHO_CACHE_HOURS=hours,
+                                  DAYECHO_DAILY_MINUTES="1")
+                service = dayecho.Service()
+                for _ in range(2):
+                    with self.assertRaises(engine.Problem) as silent:
+                        service.transcribe(self.uid, b"silent")
+                    self.assertEqual(silent.exception.status, 422)
+                    self.assertIn("iPhone", str(silent.exception))
+                    if hours == "24":
+                        service = dayecho.Service()  # Reopen the disk cache.
+                upstream.assert_called_once()
+                upstream.return_value = {"text": "第二条"}
+                self.assertEqual(service.transcribe(str(uuid.uuid4()), b"next"), {"text": "第二条"})
+                self.assertEqual(upstream.call_count, 2)
 
     def test_duration_and_daily_guard(self):
         self.live()
@@ -766,6 +788,48 @@ class DayEchoTests(unittest.TestCase):
                 self.assertEqual(service.transcribe(self.uid, b"test"), {"text": text})
             api.assert_called_once()
         self.assertNotIn(text.encode(), service.ledger.db.read_bytes())
+
+    def test_summary_cache_rechecks_sources_without_rebilling(self):
+        self.live()
+        good = engine.digest(self.case, "mock", None)
+        bad = dict(good, notes=[dict(good["notes"][0], sourceIDs=["unrelated"])])
+        for hours in ("0", "24"):
+            with self.subTest(hours=hours), patch("engine.codex_digest", return_value=engine.compact(good)) as cli:
+                os.environ.update(DAYECHO_CACHE_HOURS=hours, DAYECHO_STATE=str(self.path / hours))
+                service = dayecho.Service()
+                self.assertEqual(service.digest(self.case), good)
+                service.calls = 0
+                self.assertEqual(service.digest(self.case), good)
+                service.calls = 24
+                # Simulate a result accepted by an older validator in the same cache.
+                other = dict(self.case, date="2026-12-30")
+                with patch("engine.checked", return_value=bad):
+                    service.digest(other)
+                before = service.ledger.budget(service.calls)
+                with self.assertRaises(engine.Problem) as invalid:
+                    service.digest(other)
+                self.assertEqual(invalid.exception.status, 502)
+                self.assertEqual(service.ledger.budget(service.calls), before)
+                self.assertEqual(cli.call_count, 2)
+
+    def test_invalid_legacy_cache_does_not_fall_through_to_new_paid_groups(self):
+        self.live()
+        data = dict(self.case, clips=[{"id": str(uuid.uuid4()), "time": "12:00", "text": "甲" * 90}
+                                     for _ in range(300)])
+        first = dayecho.Service()
+        bad = engine.digest(self.case, "mock", None)  # Source does not occur in any group.
+        with patch("engine.codex_digest", return_value="{}") as cli:
+            with patch("engine.checked", return_value=bad):
+                engine.digest(data, "codex", first.summarize, first.check_layer,
+                              item_size=lambda item, _: len(engine.compact(item)))
+            self.assertEqual(cli.call_count, 3)
+            service = dayecho.Service()
+            before = service.ledger.budget(service.calls)
+            with self.assertRaises(engine.Problem) as invalid:
+                service.digest(data)
+            self.assertEqual(invalid.exception.status, 502)
+            self.assertEqual(service.ledger.budget(service.calls), before)
+            self.assertEqual(cli.call_count, 3)
 
     def test_broken_digest_not_cached(self):
         self.live()

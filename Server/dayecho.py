@@ -103,14 +103,14 @@ class Ledger:
                 raise refusal(429, f"接下来预计需调用模型 {estimate} 次，Mac 今日还可调用 {remaining} 次。"
                                    "请在「整理范围」减少记录，或明天再试。")
 
-    def run(self, kind, key, fingerprint, units, limit, produce):
+    def run(self, kind, key, fingerprint, units, limit, produce, *, decode_cached=json.loads):
         with self.lock, closing(sqlite3.connect(self.db)) as db:
             today = dt.date.today().isoformat()
             existing = self.cached(db, key)
             if existing:
                 if existing[0] != fingerprint:
                     raise Problem(409, "录音编号与先前文件不匹配。")
-                return json.loads(existing[1])
+                return decode_cached(existing[1])
             db.execute("BEGIN IMMEDIATE")
             total = self.used(db, today, kind) + units
             if total > limit:
@@ -213,16 +213,22 @@ class Service:
             try:
                 return engine.digest(data, self.summary, self.cached_summary,
                                      item_size=lambda item, _: len(compact(item)))
-            except (CacheMiss, Problem):
-                pass  # Apply normal validation and preflight to the new layout.
+            except CacheMiss:
+                pass
+            except Problem as exc:
+                # The old layout may exceed its size limit. A corrupt hit must never trigger a paid retry.
+                if exc.status != 422:
+                    raise
         return engine.digest(data, self.summary, self.summarize, self.check_layer)
 
     def cached_summary(self, material, validate):
         fingerprint = sha(material.encode())
         with self.ledger.lock, closing(sqlite3.connect(self.ledger.db)) as db:
             cached = self.ledger.cached(db, self.summary + ":" + fingerprint)
-        if not cached or cached[0] != fingerprint:
+        if not cached:
             raise CacheMiss
+        if cached[0] != fingerprint:
+            raise Problem(502, "缓存摘要与当前材料不匹配。")
         return validate(cached[1])
 
     def check_layer(self, materials, *, first=False):
@@ -233,7 +239,7 @@ class Service:
         call = engine.codex_digest if self.summary == "codex" else engine.api_digest
         fingerprint = sha(material.encode())
         return self.ledger.run("digest", self.summary + ":" + fingerprint, fingerprint, 1, self.calls,
-                               lambda: validate(call(material)))
+                               lambda: validate(call(material)), decode_cached=validate)
 
     def transcribe(self, clip_id, data):
         if self.mode == "live" and not self.audio_enabled:
@@ -247,7 +253,14 @@ class Service:
                 raise Problem(403, "演示模式不接收真实音频。")
             return {"text": "【演示】今天的课程结束了，明天九点复习笔记。"}
         seconds = engine.audio_seconds(data)
-        return self.ledger.run("audio", uid, sha(data), seconds, self.seconds, lambda: engine.transcribe(data))
+        # An empty transcript is still a completed, potentially billable call. Keep
+        # its receipt so a retry cannot spend the same minutes again while cached.
+        result = self.ledger.run("audio", uid, sha(data), seconds, self.seconds, lambda: engine.transcribe(data))
+        if not isinstance(result, dict) or not isinstance(result.get("text"), str):
+            raise Problem(502, "转写结果无效，请先回听或在 iPhone 上转写。")
+        if not result["text"].strip():
+            raise Problem(422, "云端未识别到文字。缓存期间重试会得到相同结果，请先回听或在 iPhone 上转写。")
+        return result
 
 
 class Handler(BaseHTTPRequestHandler):
