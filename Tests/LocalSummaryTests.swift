@@ -8,6 +8,18 @@ final class LocalSummaryTests: XCTestCase {
              hasAudio: false, text: text)
     }
 
+    func testPreviewNeverDisplaysUnknownDiagnosticsOrMislabelsThemAsLengthErrors() {
+        let diagnostic = NSError(domain: "Test", code: 1, userInfo: [NSLocalizedDescriptionKey: "私人原文 4712"])
+        let failure = LocalSummary.Failure(sanitizing: diagnostic)
+        XCTAssertEqual(failure, .interrupted)
+        XCTAssertFalse(failure.localizedDescription.contains("4712"))
+        XCTAssertFalse(failure.localizedDescription.contains("长度"))
+        for safe in [LocalSummary.Failure.tooLong, .busy, .declined, .timeout, .notReady, .language] {
+            XCTAssertEqual(LocalSummary.Failure(sanitizing: safe), safe)
+            XCTAssertNotEqual(failure.localizedDescription, safe.localizedDescription)
+        }
+    }
+
     func testOnlySelectedReadyTextInTimeOrderWithoutIdentifiers() async throws {
         var privateNote = note("不参与")
         privateNote.excludedFromSummary = true

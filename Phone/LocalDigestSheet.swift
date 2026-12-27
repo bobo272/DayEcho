@@ -7,7 +7,7 @@ struct LocalDigestSheet: View {
     let selection: SourceReview
     private var input: DigestRequest { selection.input }
     @State private var attempt = 0
-    @State private var result: Result<String, Error>?
+    @State private var result: Result<String, LocalSummary.Failure>?
     @State private var expired = false
     @State private var viewingSources = false
     @State private var progress = ""
@@ -110,9 +110,7 @@ struct LocalDigestSheet: View {
             result = .success(text)
         } catch {
             guard current, !Task.isCancelled else { return }
-            // Do not display model diagnostics that might quote the private input.
-            let reason = (error as? Notice)?.errorDescription ?? (error as? LocalSummary.Failure)?.errorDescription
-            result = .failure(Notice(reason ?? "请稍后再试，或在「整理范围」中少选几条。"))
+            result = .failure(.init(sanitizing: error))
         }
     }
 }

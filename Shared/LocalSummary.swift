@@ -5,11 +5,25 @@ import Foundation
 enum LocalSummary {
     enum Failure: LocalizedError {
         case empty, tooLong, noResult
+        case disabled, notReady, unsupported, language, unavailable, busy, declined, timeout, interrupted
+
+        /// System diagnostics may quote the prompt or model output. Never display them.
+        init(sanitizing error: Error) { self = (error as? Self) ?? .interrupted }
+
         var errorDescription: String? {
             switch self {
             case .empty: return "请先选择有文字的记录。"
-            case .tooLong: return "这次的文字太多，请在「整理范围」中少选几条再试。"
+            case .tooLong: return "所选文字超出本机预览长度。请缩小整理范围，或直接核对原文。"
             case .noResult: return "本机没有生成摘要，请稍后重试。"
+            case .disabled: return "请先在 iPhone 设置中开启 Apple 智能。"
+            case .notReady: return "本机模型尚未就绪，请等系统下载完成后再试。"
+            case .unsupported: return "这台 iPhone 无法使用 Apple 智能的本机模型。"
+            case .language: return "当前本机模型不支持所选内容的语言，请检查 Apple 智能的语言设置。"
+            case .unavailable: return "本机模型暂不可用，请检查 Apple 智能的语言和地区设置。"
+            case .busy: return "本机模型正在忙，请稍后再试。"
+            case .declined: return "本机模型无法为所选内容生成摘要。你仍可核对原文。"
+            case .timeout: return "本机预览超时。请稍后重试。"
+            case .interrupted: return "本机预览中断，请稍后重试。原文已保留。"
             }
         }
     }
