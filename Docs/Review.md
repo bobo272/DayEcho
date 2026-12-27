@@ -59,6 +59,13 @@ DayEcho checks for locally available Mandarin speech models. It prefers the long
 </p>
 <p align="center">Simulated timings and a fictional astronomy lesson</p>
 
+## Resume interrupted transcription
+
+When you leave the example journal or return to the app, DayEcho resumes pending on-device transcription. If the previous recognizer is still stopping, new requests wait for it and start a single replacement.
+
+- With uploads off, audio stays on iPhone. You can save notes while a transcript is being prepared. DayEcho checks for edits, deletions and changes to the summary selection before committing the result.
+- With cloud transcription enabled, a failed connection check leaves the recording on iPhone until the Mac reconnects. If cancellation interrupts a submission and the result is unknown, open that clip and review it before choosing **重试转写**. Retrying may use additional API credit.
+
 ## Dates and long recordings
 
 Tap the date above the timeline. Dots mark days with entries. Choose **有记录** (Recorded days) to jump to an earlier day and see which journals need an update. Demo mode hides your personal dates.
