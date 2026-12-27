@@ -32,8 +32,13 @@ final class JournalFlow: XCTestCase {
         editor.tap()
         editor.typeText(marker)
         let include = app.switches["clipParticipation"].firstMatch
-        XCTAssertTrue(include.exists)
+        let excluded = app.switches.matching(identifier: "clipParticipation")
+            .matching(NSPredicate(format: "value == %@", "0")).firstMatch
+        XCTAssertTrue(include.waitForExistence(timeout: 6))
+        XCTAssertTrue(include.isHittable)
         include.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        // Wait for the new accessibility value. A second tap could silently re-enable sharing.
+        XCTAssertTrue(excluded.waitForExistence(timeout: 6), "The draft switch did not turn off")
         XCTAssertEqual(include.value as? String, "0")
         tap("clipEditorClose")
         tap("存为草稿")
@@ -44,6 +49,7 @@ final class JournalFlow: XCTestCase {
         tap("继续写手记")
         XCTAssertTrue(editor.waitForExistence(timeout: 8))
         XCTAssertEqual(editor.value as? String, marker)
+        XCTAssertTrue(excluded.waitForExistence(timeout: 6), "The draft lost its exclusion after relaunch")
         XCTAssertEqual(include.value as? String, "0")
         tap("保存")
         XCTAssertTrue(editor.waitForNonExistence(timeout: 6))
