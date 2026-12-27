@@ -1,7 +1,7 @@
 #if !os(watchOS)
 import Foundation
 
-/// Within one store, reuse an unchanged prefix during a serial transcription run.
+/// Within one store, reuse an unchanged prefix during transcription or Watch intake.
 /// Archive writes advance the revision. Only a successful save hands a prefix to its successor.
 /// The output is still a single Archive. No new file, migration, or delayed write.
 struct JournalHistory {
@@ -19,6 +19,22 @@ struct JournalHistory {
         file.removeAllCachedResourceValues()
         guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return false }
         return (1...byteLimit).contains(size)
+    }
+
+    /// Only for an append-only intake. The index is still saved after every batch.
+    static func prepareAppend(_ archive: Archive, revision: UInt, previous: Self?) -> Self? {
+        if let previous, previous.revision == revision { return previous }
+        guard archive.clips.count > minimum, let bytes = try? JSONEncoder().encode(archive.clips),
+              bytes.count <= byteLimit else { return nil }
+        return Self(bytes: bytes, boundary: archive.clips.count, revision: revision)
+    }
+
+    func appending(_ archive: Archive, after count: Int, revision: UInt) throws -> (data: Data, history: Self)? {
+        guard revision == self.revision, boundary <= count, count < archive.clips.count else { return nil }
+        var recent = archive
+        recent.clips = Array(archive.clips.dropFirst(boundary))
+        guard let data = Self.join(bytes, try JSONEncoder().encode(recent)) else { return nil }
+        return (data, Self(bytes: bytes, boundary: boundary, revision: revision &+ 1))
     }
 
     static func encode(_ archive: Archive, updating id: String, revision: UInt,

@@ -10,6 +10,7 @@ final class JournalStore: ObservableObject {
             archiveRevision &+= 1
             cachedTimeline = nil
             transcriptHistory = nil
+            incomingHistory = nil
         }
     }
     @Published var day = Date.now
@@ -117,6 +118,8 @@ final class JournalStore: ObservableObject {
         cachedTimeline = nil
         transcriptHistory = nil
         if activeID != nil { reuseHistory = false }
+        incomingHistory = nil
+        if intake != nil { reuseIncoming = false }
     }
     func cancelBackground() { processing.cancel() }
     static let taskID = (Bundle.main.bundleIdentifier ?? "DayEcho") + ".evening"
@@ -221,12 +224,15 @@ final class JournalStore: ObservableObject {
         }
     }
 
-    private func commit(_ updated: Archive) throws {
+    private func commit(_ updated: Archive, appendingTo prefix: JournalHistory? = nil) throws {
         guard ready else { throw Notice("本机存储暂不可用。") }
         var next = updated
         if next.queuedSummaries != nil { next.pruneSummaries(consent: summaryConsentID) }
-        try Files.save(next)
+        let append = try prefix?.appending(next, after: archive.clips.count, revision: archiveRevision)
+        if let append { try Files.save(encoded: append.data) }
+        else { try Files.save(next) }
         didSave(next)
+        incomingHistory = append?.history
     }
 
     private func didSave(_ next: Archive) {
@@ -266,6 +272,8 @@ final class JournalStore: ObservableObject {
     }
 
     @Published private(set) var incomingReview = IncomingReview()
+    private var incomingHistory: JournalHistory?
+    private var reuseIncoming = true
     private var intake: Task<Void, Never>?
     private var rescan = false
 
@@ -278,21 +286,26 @@ final class JournalStore: ObservableObject {
             return
         }
         let task = Task { @MainActor in
-            defer { intake = nil; enqueue() }
+            defer {
+                incomingHistory = nil
+                reuseIncoming = true
+                intake = nil
+                enqueue()
+            }
             repeat {
                 rescan = false
                 var scan = IncomingReceipts()
                 defer {
                     if incomingReview != scan.review { incomingReview = scan.review }
                 }
-                guard let files = try? Files.fm.contentsOfDirectory(at: Files.incoming,
-                                                                    includingPropertiesForKeys: nil) else {
+                let incoming = Files.incoming
+                let listing = Task.detached(priority: .userInitiated) { try AudioCopies.batches(in: incoming) }
+                guard let batches = try? await listing.value else {
                     scan.storageFailed()
                     return
                 }
-                let indexes = files.filter { $0.pathExtension == "json" }
-                for start in stride(from: 0, to: indexes.count, by: 16) {
-                    guard await ingestBatch(indexes[start...].prefix(16), scan: &scan) else { return }
+                for batch in batches {
+                    guard await ingestBatch(batch, scan: &scan) else { return }
                     await Task.yield()
                 }
             } while rescan
@@ -301,10 +314,19 @@ final class JournalStore: ObservableObject {
         await task.value
     }
 
-    private func ingestBatch(_ indexes: ArraySlice<URL>, scan: inout IncomingReceipts) async -> Bool {
+    private func ingestBatch(_ indexes: [URL], scan: inout IncomingReceipts) async -> Bool {
         let snapshot = archive, root = Files.root, consent = uploading ? audioRevision : nil
-        let checked = await Task.detached(priority: .userInitiated) {
-            indexes.map { index in try? AudioCopies.inspect(index, root: root, archive: snapshot) }
+        let revision = archiveRevision, previousHistory = incomingHistory, reuse = reuseIncoming
+        let (checked, prefix) = await Task.detached(priority: .userInitiated) {
+            let allowed = reuse && JournalHistory.allowsReuse(of: Files.archive, count: snapshot.clips.count)
+            let checked = AudioCopies.inspect(indexes, root: root, archive: snapshot, indexed: allowed)
+            let appends = checked.contains { value in
+                guard case let .ready(file)? = value else { return false }
+                return file.priorPosition == nil && file.copyNeeded
+            }
+            let prefix = allowed && appends
+                ? JournalHistory.prepareAppend(snapshot, revision: revision, previous: previousHistory) : nil
+            return (checked, prefix)
         }.value
         var next = archive
         let current = uploading && consent == audioRevision ? RecordingConsent.current() : nil
@@ -323,7 +345,14 @@ final class JournalStore: ObservableObject {
             }
             do {
                 var clip = file.row
-                let previous = next.clips.first { $0.id == clip.id }
+                let position: Int?
+                if revision == archiveRevision {
+                    // The batch can only append or replace rows. Old positions stay valid.
+                    position = file.priorPosition ?? next.clips[snapshot.clips.count...].firstIndex { $0.id == clip.id }
+                } else {
+                    position = next.clips.firstIndex { $0.id == clip.id }
+                }
+                let previous = position.map { next.clips[$0] }
                 // Deletions and disabled uploads during inspection take precedence.
                 if next.deleted.contains(clip.id) || previous?.refusesAudioCopy == true {
                     try AudioCopies.removeIfPresent(file.part)
@@ -342,7 +371,7 @@ final class JournalStore: ObservableObject {
                         clip.cloudAllowed = file.record.authorized(by: current)
                         next.clips.append(clip)
                     } else if previous?.restored == .awaitingWatchAudio,
-                              let i = next.clips.firstIndex(where: { $0.id == clip.id }) {
+                              let i = position {
                         next.clips[i].hasAudio = true
                         next.clips[i].restored = .text
                         next.clips[i].marks = clip.marks
@@ -354,7 +383,7 @@ final class JournalStore: ObservableObject {
             } catch { scan.storageFailed() }
         }
         if next.clips.count != archive.clips.count || attached {
-            do { try commit(next) }
+            do { try commit(next, appendingTo: attached || !reuseIncoming ? nil : prefix) }
             catch {
                 scan.storageFailed()
                 return false

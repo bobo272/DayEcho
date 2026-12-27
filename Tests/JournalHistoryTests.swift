@@ -100,3 +100,50 @@ final class JournalHistoryTests: XCTestCase {
         }
     }
 }
+
+extension JournalHistoryTests {
+    func testAppendingPreservesEveryEarlierFieldAndPersistsFreshMetadata() throws {
+        var next = source(1_025, pending: 0)
+        var revision = UInt.max
+        var last: JournalHistory?
+        for i in 1...4 {
+            let count = next.clips.count
+            let prefix = try XCTUnwrap(JournalHistory.prepareAppend(next, revision: revision, previous: last))
+            XCTAssertNil(try prefix.appending(next, after: count, revision: revision))
+            next.clips.append(Clip(id: UUID().uuidString, start: now, duration: 30, origin: "Apple Watch",
+                                   text: tricky + String(i), excludedFromSummary: true))
+            next.deleted.insert(UUID().uuidString)
+            next.entries["clips"]?.outdated = i.isMultiple(of: 2)
+            let saved = try XCTUnwrap(prefix.appending(next, after: count, revision: revision))
+            let reopened = try JSONDecoder().decode(Archive.self, from: saved.data)
+            XCTAssertEqual(reopened.clips, next.clips)
+            XCTAssertEqual(reopened.deleted, next.deleted)
+            XCTAssertEqual(reopened.entries, next.entries)
+            XCTAssertEqual(reopened.clips.map { Array($0.text.utf8) }, next.clips.map { Array($0.text.utf8) })
+            last = saved.history
+            revision &+= 1
+        }
+    }
+
+    func testInterveningEditDiscardsPendingAppendBytes() throws {
+        var a = source(1_028, pending: 0)
+        let prefix = try XCTUnwrap(JournalHistory.prepareAppend(a, revision: 12, previous: nil))
+        a.clips[2].text = "保留后来的校对"
+        a.remove(a.clips[3].id)
+        let fresh = try XCTUnwrap(JournalHistory.prepareAppend(a, revision: 14, previous: prefix))
+        let count = a.clips.count
+        a.clips.append(contentsOf: source(2, pending: 0).clips)
+        XCTAssertNil(try prefix.appending(a, after: count, revision: 14))
+        let data = try XCTUnwrap(fresh.appending(a, after: count, revision: 14)).data
+        let reopened = try JSONDecoder().decode(Archive.self, from: data)
+        XCTAssertEqual(reopened.clips, a.clips)
+        XCTAssertEqual(reopened.deleted, a.deleted)
+    }
+
+    func testSmallIntakesAndSupersededHistorySkipThePrefix() throws {
+        let prefix = try XCTUnwrap(JournalHistory.prepareAppend(source(), revision: 1, previous: nil))
+        let small = source(1_024, pending: 0)
+        XCTAssertNil(JournalHistory.prepareAppend(small, revision: 2, previous: prefix))
+        XCTAssertNil(try prefix.appending(small, after: small.clips.count, revision: 1))
+    }
+}
