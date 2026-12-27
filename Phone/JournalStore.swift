@@ -759,8 +759,7 @@ final class JournalStore: ObservableObject {
             return cloudText && approvedSummary == provider
         }
         guard !demo, permitted(), connected, writingDay == nil, !automatic || autoJournal else { return }
-        if automatic && (!digestSchedule.allows(forDay) || archive.attemptedToday(forDay) ||
-            archive.clips(on: forDay).contains(where: { $0.restored != nil })) { return }
+        if automatic && !archive.canSummarizeAutomatically(forDay, schedule: digestSchedule) { return }
         if case let .queued(id) = trigger {
             guard archive.queuedSummaries?[forDay]?.id == id else { return }
         } else if archive.queuedSummaries?[forDay] != nil { return }
@@ -793,29 +792,31 @@ final class JournalStore: ObservableObject {
             guard status.summary == provider else {
                 throw Notice("Mac 汇总方式已改变，请在设置中重新确认。")
             }
+            // A newly arrived recording has no text yet, so matching the reviewed text alone is insufficient.
+            if automatic && (planned != scheduleRevision ||
+                !archive.canSummarizeAutomatically(forDay, schedule: digestSchedule)) { return }
             guard input.matches(archive.clips) else { throw Notice("记录已修改，本次没有发送文字。请重新整理。") }
+            guard ["api", "codex"].contains(provider) else { throw Notice("不支持此汇总方式。") }
+            let packet = try Gateway.Submission(input)
+            var prepared = archive
+            var consumeQueue = false
             if case let .queued(id) = trigger {
                 guard status.summary == "codex", let item = archive.queuedSummaries?[forDay],
                       item.id == id, item.allows(input, consent: summaryConsentID) else {
                     refreshSummaryQueue()
                     return
                 }
-                // Persist consumption before POST. A lost response must not lead to another send.
-                var next = archive
-                guard next.removeSummary(for: forDay, id: id) else { return }
-                if autoJournal { next.markAutomaticAttempt(forDay) }
-                try commit(next)
-            } else if automatic {
-                // A date can fall out of scope while waiting for the Mac.
-                guard planned == scheduleRevision, digestSchedule.allows(forDay),
-                      !archive.attemptedToday(forDay) else { return }
-                // A failed health check remains retryable. A sent request may already have been charged.
-                var next = archive
-                next.markAutomaticAttempt(forDay)
-                try commit(next)
+                guard prepared.removeSummary(for: forDay, id: id) else { return }
+                consumeQueue = true
             }
+            // Persist queue consumption and the automatic retry guard together, only after preflight.
+            if autoJournal {
+                if automatic || consumeQueue { prepared.markAutomaticAttempt(forDay) }
+                prepared.recordSubmission(forDay, body: packet.body)
+            }
+            if autoJournal || consumeQueue { try commit(prepared) }
             refreshBudget = status.digestBudget != nil
-            let value = try await client.digest(input, using: provider)
+            let value = try await client.digest(packet, using: provider)
             guard authorized() else { return }
             guard input.matches(archive.clips) else { throw Notice("整理期间记录有变动，请重新整理。") }
             var next = archive
@@ -823,6 +824,7 @@ final class JournalStore: ObservableObject {
             var entry = JournalEntry(digest: value, ids: input.clips.map(\.id))
             if let old { entry.restoreProgress(from: old) }
             next.entries[forDay] = entry
+            next.finishSubmission(forDay)
             try commit(next)
         } catch {
             // Automatic requests remain eligible after a failed preflight. Show the cause

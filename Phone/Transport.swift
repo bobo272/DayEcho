@@ -218,11 +218,20 @@ struct Gateway {
         guard !result.isEmpty else { throw Notice("未识别到文字，可手动编辑或重新尝试。") }
         return result
     }
-    func digest(_ input: DigestRequest, using summary: String) async throws -> Digest {
+    struct Submission {
+        let input: DigestRequest
+        let body: Data
+        init(_ input: DigestRequest) throws {
+            self.input = input
+            body = try input.encodedBody()
+        }
+    }
+
+    func digest(_ request: Submission, using summary: String) async throws -> Digest {
         guard ["codex", "api", "mock"].contains(summary) else { throw Notice("不支持此汇总方式。") }
-        let result: Digest = try await call("v1/digest", body: input.encodedBody(), summary: summary, timeout: 900)
+        let result: Digest = try await call("v1/digest", body: request.body, summary: summary, timeout: 900)
         guard !result.journal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Notice("没有生成正文。") }
-        return result.vetted(against: input)
+        return result.vetted(against: request.input)
     }
 
     private func call<T:Decodable>(_ path: String, body: Data? = nil, id: String? = nil,
