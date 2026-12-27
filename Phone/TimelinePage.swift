@@ -28,7 +28,8 @@ struct TimelinePage: View {
         let visible = timeline.visible(period: period, filter: filter, newestFirst: !book.demo && newestFirst)
         let key = book.key
         let sessions = book.demo ? [] : (book.archive.sessions ?? []).filter { $0.day == key }
-        LazyVStack(alignment: .leading, spacing: 18) {
+        // Only the rows are lazy. Two nested height estimates can keep invalidating each other.
+        VStack(alignment: .leading, spacing: 18) {
             if let report = watchActivity {
                 NavigationLink {
                     RecordingHistory()
@@ -155,8 +156,12 @@ struct TimelinePage: View {
                             }
                         }
                         .matchedTransitionSource(id: row.id, in: namespace)
+                        .overlay(alignment: .bottom) {
+                            if row.id != visible.last?.id {
+                                Divider().padding(.leading, typeSize.isAccessibilitySize ? 16 : 65)
+                            }
+                        }
                         .id(row.id)
-                        if row.id != visible.last?.id { Divider().padding(.leading, typeSize.isAccessibilitySize ? 16 : 65) }
                     }
                 }
                 .background(Palette.surface, in: .rect(cornerRadius: 26))

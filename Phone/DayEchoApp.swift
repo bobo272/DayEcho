@@ -67,6 +67,7 @@ struct Root: View {
     @State private var results = false
     @State private var agenda = false
     @State private var draftDay = Date()
+    @State private var scrolledTabs = Set<Int>()
     @Namespace private var clips
 
     var body: some View {
@@ -83,7 +84,7 @@ struct Root: View {
             Tab("日志", systemImage: "book.pages", value: 1) { screen(true) }
             Tab("设置", systemImage: "gearshape", value: 2) { Preferences() }
         }
-        .tabBarMinimizeBehavior(.onScrollDown)
+        .tabBarMinimizeBehavior(allowMinimizing ? .onScrollDown : .never)
         .sheet(item: $detail) { row in
             if !reduceMotion, book.tab == 0 {
                 ClipEditor(clip: row).navigationTransition(.zoom(sourceID: row.id, in: clips))
@@ -106,9 +107,20 @@ struct Root: View {
         } message: { Text(book.message ?? "") }
     }
 
+    // A programmatic return to the top may otherwise leave only the current tab visible.
+    private var allowMinimizing: Bool {
+        !typeSize.isAccessibilitySize && (book.tab == 2 || scrolledTabs.contains(book.tab))
+    }
+
+    private enum DayAnchor { case heading }
+
     private func screen(_ journal: Bool) -> some View {
         ScrollViewReader { proxy in
             dailyNavigation(journal)
+                .onChange(of: book.key) { _, _ in
+                    // Date selection resets both tabs. A newly saved note can still take focus below.
+                    proxy.scrollTo(DayAnchor.heading, anchor: .top)
+                }
                 .onChange(of: book.lastManualInsert) { _, id in
                     guard !journal, book.tab == 0, let id else { return }
                     // Allow the timeline to clear a filter that hid the new row.
@@ -125,7 +137,7 @@ struct Root: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 0) {
-                    DayHeading(journal: journal)
+                    DayHeading(journal: journal).id(DayAnchor.heading)
                     dayControls(journal)
                     Group {
                         if journal { DigestPage(detail: $detail) }
@@ -140,6 +152,12 @@ struct Root: View {
                 .frame(maxWidth: 680).frame(maxWidth: .infinity)
             }
             .scrollIndicators(.hidden)
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y + geometry.contentInsets.top > 12
+            } action: { _, scrolled in
+                let page = journal ? 1 : 0
+                if scrolled { scrolledTabs.insert(page) } else { scrolledTabs.remove(page) }
+            }
             .background(Palette.paper)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
