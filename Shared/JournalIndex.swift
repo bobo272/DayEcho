@@ -6,6 +6,32 @@ import Foundation
 enum JournalIndex {
     enum Issue: Error { case unavailable, damaged }
 
+    /// Encode a candidate off the UI thread. Bytes are valid only for this archive revision.
+    struct TranscriptSave {
+        let archive: Archive
+        let data: Data
+        private let revision: UInt
+
+        init?(_ result: Clip, original: Clip, in current: Archive, revision: UInt,
+              consent: UUID?, now: Date = .now) throws {
+            var next = current
+            guard next.applyTranscript(result, original: original) else { return nil }
+            next.pruneSummaries(consent: consent, now: now)
+            self.revision = revision
+            archive = next
+            data = try JSONEncoder().encode(next)
+        }
+
+        func stillCurrent(revision: UInt, consent: UUID?, now: Date = .now) -> Bool {
+            guard self.revision == revision else { return false }
+            // A queued summary could expire or lose approval during a slow encode.
+            guard archive.queuedSummaries != nil else { return true }
+            var check = archive
+            check.pruneSummaries(consent: consent, now: now)
+            return check.queuedSummaries == archive.queuedSummaries
+        }
+    }
+
     static func validID(_ id: String) -> Bool {
         UUID(uuidString: id)?.uuidString == id
     }
