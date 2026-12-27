@@ -17,11 +17,17 @@ struct RecordingHistory: View {
                         LabeledContent("已保留音频", value: Clock.duration(Double(item.saved)))
                     }
                     LabeledContent("待手机确认", value: "\(item.pending) 段")
+                    if item.unreadableCount > 0 {
+                        LabeledContent("手表待检查", value: "\(item.unreadableCount) 段")
+                    }
                 } header: {
                     Label("手表上次报告", systemImage: "applewatch")
                 } footer: {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("报告可能延迟，当前是否在录音请看手表。待确认数包括已发出但未收到回执的片段。")
+                        if item.unreadableCount > 0 {
+                            Text("有片段暂时无法读取，原件仍在手表上。请在手表的「记录与同步」中点「重新检查」。")
+                        }
                         if item.pending > 0 {
                             Text("将两台设备放在附近，打开拾声。在手表的「记录与同步」中可重试。")
                         }

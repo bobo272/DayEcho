@@ -15,7 +15,8 @@ struct TimelinePage: View {
 
     private var watchActivity: WatchStatus? {
         guard let report = book.watchReport, Calendar.current.isDateInToday(book.day),
-              Calendar.current.isDateInToday(report.date), report.active || report.pending > 0 else { return nil }
+              report.unreadableCount > 0 || (Calendar.current.isDateInToday(report.date) &&
+                (report.active || report.pending > 0)) else { return nil }
         return report
     }
 
@@ -35,12 +36,20 @@ struct TimelinePage: View {
                         Image(systemName: "applewatch").font(.title2.weight(.medium)).foregroundStyle(Palette.ink)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 5) {
-                            Text("手表上次报告 · \(Clock.time(report.date))")
+                            let time = Calendar.current.isDateInToday(report.date)
+                                ? Clock.time(report.date) : Clock.format(report.date, "M月d日 HH:mm")
+                            Text("手表上次报告 · \(time)")
                                 .font(.subheadline.weight(.medium)).foregroundStyle(Palette.detail)
-                            Text(report.active
-                                 ? "\(report.label) · 待确认 \(report.pending) 段"
-                                 : "等待手机确认 \(report.pending) 段")
-                                .font(.headline).foregroundStyle(.primary)
+                            if report.active || report.pending > 0 {
+                                Text(report.active
+                                     ? "\(report.label) · 待确认 \(report.pending) 段"
+                                     : "等待手机确认 \(report.pending) 段")
+                                    .font(.headline).foregroundStyle(.primary)
+                            }
+                            if report.unreadableCount > 0 {
+                                Label("手表上有 \(report.unreadableCount) 段待检查", systemImage: "exclamationmark.circle")
+                                    .font(.headline).foregroundStyle(.primary)
+                            }
                         }
                         Spacer()
                         Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
@@ -172,15 +181,18 @@ struct TimelinePage: View {
     }
 
     private var welcome: some View {
-        VStack(spacing: 18) {
+        let checkWatch = (watchActivity?.unreadableCount ?? 0) > 0
+        return VStack(spacing: 18) {
             VStack(spacing: 9) {
                 Image(systemName: "applewatch.radiowaves.left.and.right")
                     .symbolRenderingMode(.hierarchical).font(.system(size: 45, weight: .medium)).foregroundStyle(.tint)
                     .padding(.bottom, 5).accessibilityHidden(true)
-                Text(watchActivity != nil ? "等待手表片段" :
+                Text(checkWatch ? "在手表上检查录音" : watchActivity != nil ? "等待手表片段" :
                         (Calendar.current.isDateInToday(book.day) ? "今天还没有记录" : "这一天还没有记录"))
                     .font(.title3.weight(.semibold))
-                Text(watchActivity == nil
+                Text(checkWatch
+                     ? "打开手表上的拾声，在「记录与同步」中点「重新检查」。"
+                     : watchActivity == nil
                      ? book.watchConnection.hint
                      : "收到手表保存的片段后会显示在这里。\n轻点上次报告，查看同步说明。")
                     .font(.subheadline).lineSpacing(4).foregroundStyle(.primary.opacity(0.68))
