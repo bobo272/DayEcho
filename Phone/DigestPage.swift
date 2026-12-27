@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DigestPage: View {
     @EnvironmentObject var book: JournalStore
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var detail: Clip?
     @State private var appointment: Appointment?
@@ -260,7 +261,9 @@ struct DigestPage: View {
             }
             if let pending = book.archive.queuedSummaries?[day] {
                 VStack(alignment: .leading, spacing: 12) {
-                    Label("等待连接 Mac", systemImage: "clock.arrow.circlepath").font(.headline)
+                    Label(book.localNetworkDenied ? "需要本地网络权限" : "等待连接 Mac",
+                          systemImage: book.localNetworkDenied ? "exclamationmark.circle" : "clock.arrow.circlepath")
+                        .font(.headline)
                     Text("\(pending.count) 条文字 · \(Clock.format(pending.expires, "M月d日 HH:mm")) 前有效。保持拾声打开，连上后自动整理一次。")
                         .font(.subheadline).foregroundStyle(Palette.detail)
                     if book.autoJournal {
@@ -269,27 +272,36 @@ struct DigestPage: View {
                     if let reason = book.connectionIssue {
                         Text(reason).font(.footnote).foregroundStyle(Palette.detail)
                     }
-                    HStack {
-                        if book.writingDay == nil {
+                    MacRetryHint()
+                    let controls = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+                    controls {
+                        if book.localNetworkDenied {
+                            LocalNetworkSettingsButton().buttonStyle(.glass)
+                        } else if book.writingDay == nil {
                             Button(book.checkingMac ? "正在重连…" : "重连并继续") {
                                 Task { await book.checkMacAndResume() }
                             }.buttonStyle(.glass).disabled(book.checkingMac)
                                 .accessibilityIdentifier("resumeQueued")
                         }
                         Button("取消等待") { book.cancelSummary(day, id: pending.id) }.buttonStyle(.glass)
-                    }
+                    }.controlSize(.large)
                 }.paperPanel()
             } else if let writing = book.writingDay {
                 ProgressView(book.retrievingResult ? "正在取回 \(writing) 的日志…" : "正在整理 \(writing) 的记录…")
                     .frame(maxWidth: .infinity)
             } else if !recoverable, book.connected, book.health == nil, book.approvedSummary == "codex" {
                 VStack(alignment: .leading, spacing: 12) {
-                    Label(book.checkingMac ? "正在连接 Mac" : "Mac 暂时离线", systemImage: "laptopcomputer")
+                    let title = book.localNetworkDenied ? "需要本地网络权限" : "Mac 暂时离线"
+                    Label(book.checkingMac ? "正在连接 Mac" : title, systemImage: "laptopcomputer")
                         .font(.headline)
-                    Text(book.connectionIssue ?? "可先导出原文，或约定在 Mac 连上后用 Codex 整理。")
-                        .font(.subheadline).foregroundStyle(Palette.detail)
+                    if !book.checkingMac {
+                        Text(book.connectionIssue ?? "可先导出原文，或约定在 Mac 连上后用 Codex 整理。")
+                            .font(.subheadline).foregroundStyle(Palette.detail)
+                    }
+                    MacRetryHint()
                     if book.localNetworkDenied {
-                        Button("连接设置") { book.tab = 2 }.buttonStyle(.glass)
+                        LocalNetworkSettingsButton().buttonStyle(.glass)
                     }
                     Button {
                         deferredRequest = input

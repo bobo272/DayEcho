@@ -1,5 +1,34 @@
 import SwiftUI
 
+/// Let the user know the monitor is active. An estimate needs no repeating UI timer.
+struct MacRetryHint: View {
+    @EnvironmentObject private var book: JournalStore
+    var body: some View {
+        if let time = book.upcomingMacRetry {
+            Label("预计 " + Clock.format(time, "HH:mm:ss") + " 再次检查连接", systemImage: "clock")
+                .font(.footnote).monospacedDigit().foregroundStyle(Palette.detail)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("macRetryEstimate")
+        }
+    }
+}
+
+struct LocalNetworkSettingsButton: View {
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var typeSize
+    var fullWidth = false
+    var body: some View {
+        Button {
+            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+        } label: {
+            Label(typeSize.isAccessibilitySize ? "去设置" : "打开系统设置", systemImage: "gear")
+                .frame(maxWidth: fullWidth ? .infinity : nil)
+        }
+        .accessibilityLabel("打开系统设置")
+        .accessibilityIdentifier("macSystemSettings")
+    }
+}
+
 /// Keep the chosen day and scope visible when the user connects or requests a single journal.
 struct DigestSetup: View {
     @EnvironmentObject private var book: JournalStore
@@ -36,11 +65,17 @@ struct DigestSetup: View {
                 Button("管理文字授权") { book.tab = 2 }
                     .frame(maxWidth: .infinity, minHeight: 44)
             } else if book.health == nil {
-                Label("等待连接 Mac", systemImage: "laptopcomputer").font(.headline)
-                detail(book.connectionIssue ?? "请确认 Mac 处于唤醒状态，两台设备可以互相访问。")
-                Button { Task { await book.checkMacAndResume() } } label: {
-                    Text(book.checkingMac ? "正在重连…" : "重新连接").frame(maxWidth: .infinity)
-                }.primaryAction().controlSize(.large).disabled(book.checkingMac)
+                Label(book.localNetworkDenied ? "需要本地网络权限" : "等待连接 Mac",
+                      systemImage: "laptopcomputer").font(.headline)
+                if !book.checkingMac { detail(book.connectionIssue ?? "请确认 Mac 处于唤醒状态，两台设备可以互相访问。") }
+                MacRetryHint()
+                if book.localNetworkDenied {
+                    LocalNetworkSettingsButton(fullWidth: true).primaryAction().controlSize(.large)
+                } else {
+                    Button { Task { await book.checkMacAndResume() } } label: {
+                        Text(book.checkingMac ? "正在重连…" : "重新连接").frame(maxWidth: .infinity)
+                    }.primaryAction().controlSize(.large).disabled(book.checkingMac)
+                }
                 HStack {
                     Button("更新配对") { pairing = true }.disabled(book.busy || book.checkingMac)
                     Spacer()

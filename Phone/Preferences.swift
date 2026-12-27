@@ -2,7 +2,6 @@ import SwiftUI
 
 struct Preferences: View {
     @EnvironmentObject var book: JournalStore
-    @Environment(\.openURL) private var openURL
     @State private var retryReview: TranscriptRetry?
     @State private var pairing = false
     @State private var checkingSetup = false
@@ -222,10 +221,9 @@ struct Preferences: View {
                     Label(reason, systemImage: "exclamationmark.circle").font(.subheadline)
                         .foregroundStyle(Palette.detail)
                 }
+                MacRetryHint()
                 if book.localNetworkDenied {
-                    Button("打开系统设置", systemImage: "gear") {
-                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                    }.accessibilityIdentifier("macSystemSettings")
+                    LocalNetworkSettingsButton()
                 }
                 Button(book.health == nil ? "立即重连" : "检查连接", systemImage: "arrow.clockwise") {
                     let retry = book.health == nil

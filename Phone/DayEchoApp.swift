@@ -69,6 +69,7 @@ struct Root: View {
     @State private var draftDay = Date()
     @State private var scrolledTabs = Set<Int>()
     @State private var narrowBar = false
+    @State private var shortScreen = false
     @Namespace private var clips
 
     var body: some View {
@@ -88,6 +89,7 @@ struct Root: View {
         .tabBarMinimizeBehavior(allowMinimizing ? .onScrollDown : .never)
         // Leave space for the journal's third toolbar action on narrower iPhones.
         .onGeometryChange(for: Bool.self) { $0.size.width < 395 } action: { narrowBar = $0 }
+        .onGeometryChange(for: Bool.self) { $0.size.height < 710 } action: { shortScreen = $0 }
         .sheet(item: $detail) { row in
             if !reduceMotion, book.tab == 0 {
                 ClipEditor(clip: row).navigationTransition(.zoom(sourceID: row.id, in: clips))
@@ -140,7 +142,7 @@ struct Root: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 0) {
-                    DayHeading(journal: journal).id(DayAnchor.heading)
+                    DayHeading(journal: journal, shortScreen: shortScreen).id(DayAnchor.heading)
                     dayControls(journal)
                     Group {
                         if journal { DigestPage(detail: $detail) }

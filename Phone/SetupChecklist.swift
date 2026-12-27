@@ -44,6 +44,7 @@ struct SetupChecklist: View {
                     if let reason = book.connectionIssue, book.connected {
                         Label(reason, systemImage: "exclamationmark.circle").font(.subheadline)
                     }
+                    MacRetryHint()
                     if book.localNetworkDenied {
                         Button("检查本地网络权限", systemImage: "gear") {
                             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }

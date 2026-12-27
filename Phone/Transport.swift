@@ -164,7 +164,7 @@ struct Gateway {
         let hint: String
         switch problem.code {
         case .cannotConnectToHost, .timedOut:
-            hint = "Mac 没有响应。请检查 Mac 是否唤醒、服务是否运行，或改用允许设备互访的 Wi-Fi。"
+            hint = "Mac 没有响应。请唤醒 Mac，检查拾声服务和 Wi-Fi 互访设置。"
         case .networkConnectionLost, .notConnectedToInternet, .cannotFindHost, .dnsLookupFailed:
             hint = "未连到 Mac。请检查本地网络权限和 Wi-Fi，访客网络可能阻止设备互访。"
         case .appTransportSecurityRequiresSecureConnection:

@@ -38,10 +38,11 @@ struct DayHeading: View {
     @EnvironmentObject var book: JournalStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var journal: Bool
+    var shortScreen: Bool
 
-    private var landscape: Bool { verticalSize == .compact }
+    private var shortHeading: Bool { verticalSize == .compact || (journal && shortScreen) }
     private var lowerInset: CGFloat {
-        if landscape { return 48 }
+        if shortHeading { return 48 }
         if typeSize.isAccessibilitySize { return 84 }
         return journal ? 91 : 111
     }
@@ -56,7 +57,7 @@ struct DayHeading: View {
         let hasNotes = rows.contains { $0.origin == "手记" }
         VStack(alignment: .leading, spacing: 7) {
             if journal {
-                if !landscape {
+                if !shortHeading {
                     Label(Clock.format(book.day, "yyyy") + " 年", systemImage: "book.pages")
                         .font(.subheadline.weight(.medium))
                 }
@@ -107,10 +108,10 @@ struct DayHeading: View {
         }
         .foregroundStyle(Palette.title)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 25).padding(.top, landscape ? 8 : 21)
+        .padding(.horizontal, 25).padding(.top, shortHeading ? 8 : 21)
         .padding(.bottom, lowerInset)
         .background {
-            DayScape(evening: journal, largeText: typeSize.isAccessibilitySize, landscape: landscape)
+            DayScape(evening: journal, largeText: typeSize.isAccessibilitySize, shortHeading: shortHeading)
                 .padding(.top, -146)
         }
     }
@@ -120,11 +121,11 @@ struct DayHeading: View {
 private struct DayScape: View {
     let evening: Bool
     let largeText: Bool
-    let landscape: Bool
+    let shortHeading: Bool
 
-    private var compact: Bool { landscape || largeText }
+    private var compact: Bool { shortHeading || largeText }
     private var discHeight: CGFloat {
-        if landscape { return 46 }
+        if shortHeading { return 46 }
         if largeText { return 56 }
         return evening ? 113 : 141
     }

@@ -92,6 +92,7 @@ struct TimelinePage: View {
                     if let reason = book.connectionIssue {
                         Text(reason).font(.footnote).foregroundStyle(Palette.detail)
                     }
+                    MacRetryHint()
                     let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading))
                         : AnyLayout(HStackLayout())
                     layout {
