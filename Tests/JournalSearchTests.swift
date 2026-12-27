@@ -17,6 +17,35 @@ final class JournalSearchTests: XCTestCase {
         return Archive(entries: [first: .init(digest: one, ids: ["a"], outdated: true),
                                  second: .init(digest: two, ids: ["b"], completed: [1])])
     }
+    func testChineseMonthDayIsExactAcrossRecordsJournalsAndTasks() throws {
+        let feb = "2026-02-26", dec = "2026-12-26"
+        var book = Archive()
+        for day in [feb, dec] {
+            let stamp = try XCTUnwrap(Clock.parse(day + " 10:00"))
+            book.clips.append(Clip(id: day, start: stamp, duration: 0, origin: "手记", hasAudio: false, text: "天文课"))
+            let task = Digest.Todo(title: "复习", due: nil, sourceIDs: [day])
+            let digest = Digest(journal: "天文课", notes: [], tasks: [task], plan: [])
+            book.entries[day] = JournalEntry(digest: digest, ids: [day])
+        }
+        for term in ["2月26日", "02月26日", "2026年2月26日", "2026-02-26"] {
+            XCTAssertEqual(book.search(term, filter: .all).map(\.day), [feb], term)
+            let found = JournalSearch(term, in: book)
+            XCTAssertEqual(found.entries.map(\.id), [feb], term)
+            XCTAssertEqual(found.tasks.map(\.day), [feb], term)
+        }
+        XCTAssertEqual(book.search("２月２６日 天文课", filter: .notes).map(\.day), [feb])
+        XCTAssertEqual(book.search("12月26日", filter: .all).map(\.day), [dec])
+        book.clips[1].text = "回顾 2月26日 的课堂"
+        XCTAssertEqual(book.search("2月26日 回顾", filter: .notes).map(\.day), [dec])
+    }
+
+    func testMonthDayAlsoMatchesTaskDueDateExactly() {
+        var book = archive
+        book.entries[first]?.digest.tasks[0].due = "2026-11-05 11:20"
+        XCTAssertTrue(JournalSearch("1月5日", in: book).tasks.isEmpty)
+        XCTAssertEqual(JournalSearch("１１月０５日", in: book).tasks.map(\.day), [first])
+    }
+
     func testFindsJournalNotesAndADeepMatchWithContext() {
         let found = JournalSearch("９月１日 潮汐 天文", in: archive)
         XCTAssertEqual(found.entries.map(\.id), [first])

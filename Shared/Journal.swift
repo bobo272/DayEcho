@@ -231,25 +231,39 @@ enum RecordFilter: String, CaseIterable {
 struct SearchTerm {
     let word: String
     let date, time: Bool
-    let chineseDateFormat: String?
+    private let chineseDateFormat: String?
+    private let monthDay: String?
     init(_ part: Substring) {
         word = String(part).folding(options: .widthInsensitive, locale: .current)
         date = word.allSatisfy { $0.isNumber || $0 == "-" }
         time = word.allSatisfy { $0.isNumber || $0 == ":" }
         chineseDateFormat = word.allSatisfy { $0.isNumber || "年月日".contains($0) }
             ? (word.contains("年") ? "yyyy年M月d日" : "M月d日") : nil
+        // Normalize a complete month/day once. Keep the original word for text searches.
+        if chineseDateFormat != nil, word.last == "日", let split = word.firstIndex(of: "月"),
+           let month = Int(word[..<split]), let day = Int(word[word.index(after: split)...].dropLast()) {
+            monthDay = "\(month)月\(day)日"
+        } else {
+            monthDay = nil
+        }
+    }
+
+    private func matchesChineseDate(_ stamp: Date) -> Bool {
+        guard let format = chineseDateFormat else { return false }
+        let value = Clock.format(stamp, format)
+        if let monthDay { return value == monthDay }
+        return value.contains(word)
     }
 
     func matches(_ row: Clip) -> Bool {
         // Avoid three date formatter calls per row for ordinary text queries.
         (date && row.day.contains(word)) ||
         (time && Clock.time(row.start).contains(word)) ||
-        (chineseDateFormat.map { Clock.format(row.start, $0).contains(word) } == true) ||
+        matchesChineseDate(row.start) ||
         row.text.localizedStandardContains(word) || row.origin.localizedStandardContains(word)
     }
     func matches(day: String, date stamp: Date) -> Bool {
-        (date && day.contains(word)) ||
-        (chineseDateFormat.map { Clock.format(stamp, $0).contains(word) } == true)
+        (date && day.contains(word)) || matchesChineseDate(stamp)
     }
 }
 
