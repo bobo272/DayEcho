@@ -8,10 +8,12 @@ struct SeriesReader: View {
     @State private var query = ""
     @State private var transcript: SeriesTranscript?
     @State private var matches = [SeriesTranscript.Line]()
+    @State private var reviewing: Search?
     @State private var shown: Search?
-    private struct Search: Equatable {
+    private struct Search: Equatable, Identifiable {
         let revision: UInt
         let term: String
+        var id: String { term }
     }
 
     var body: some View {
@@ -35,7 +37,7 @@ struct SeriesReader: View {
                         if request.term.isEmpty {
                             Text("共 \(transcript.count) 段 · \(transcript.missing) 段待转写")
                         } else if !matches.isEmpty {
-                            Text("找到 \(matches.count) 处")
+                            Text("匹配 \(matches.count) 条原文")
                         }
                     }
                 }
@@ -56,7 +58,21 @@ struct SeriesReader: View {
             .safeAreaInset(edge: .bottom) {
                 if shown == request, request.term.isEmpty, let transcript {
                     export(transcript)
+                } else if shown == request, !book.demo, !request.term.isEmpty, matches.contains(where: {
+                    !$0.continuesIntoNextPart && $0.text.range(of: request.term, options: .literal) != nil
+                }) {
+                    Button {
+                        reviewing = request
+                    } label: {
+                        Label("逐处校对这个词", systemImage: "pencil")
+                            .frame(maxWidth: .infinity, minHeight: 36)
+                    }
+                    .buttonStyle(.glass).padding(.horizontal, 18).padding(.vertical, 8)
+                    .accessibilityIdentifier("reviewTerm")
                 }
+            }
+            .sheet(item: $reviewing) { search in
+                TermReviewSheet(term: search.term, ids: original) { query = $0 }
             }
             .task(id: request) {
                 let cached = shown?.revision == request.revision ? transcript : nil

@@ -468,6 +468,11 @@ final class JournalStore: ObservableObject {
         try commit(next)
     }
 
+    func saveTerms(_ review: TermReview, selected: Set<Int>, replacement: String) throws {
+        guard ready, !demo else { throw PassageCorrection.Issue.stale }
+        try commit(review.applying(selected, replacement: replacement, to: archive, activeID: activeID))
+    }
+
     func saveText(_ text: String, for clip: Clip?, date: Date, draftID: UUID? = nil, includeText: Bool = true) throws {
         let result = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !demo && !result.isEmpty else { throw Notice("请先退出示例并填写内容。") }
