@@ -10,28 +10,35 @@ struct PlaybackSeries {
         guard let target = clips.first(where: { $0.id == id }), target.origin == "Apple Watch", target.hasAudio,
               target.start.timeIntervalSince1970.isFinite,
               let day = calendar.dateInterval(of: .day, for: target.start) else { return nil }
-        var byID = [String: Clip]()
-        var children = [String: [String]]()
-        for row in clips where row.start >= day.start && row.start < day.end &&
-            row.origin == "Apple Watch" && row.hasAudio && row.duration > 0 && row.duration <= 300.35 {
-            guard byID.updateValue(row, forKey: row.id) == nil else { return nil }
-            if let previous = row.previousClipID {
-                children[previous.uuidString, default: []].append(row.id)
+        guard let links = Links(clips, day: day), var first = links.byID[id] else { return nil }
+        while let key = first.previousClipID?.uuidString, let prior = links.byID[key],
+              links.successor(prior)?.id == first.id { first = prior }
+        var chain = [first]
+        while let last = chain.last, let next = links.successor(last) { chain.append(next) }
+        guard chain.count > 1 else { return nil }
+        rows = chain
+    }
+
+    struct Links {
+        private(set) var byID = [String: Clip]()
+        private var children = [String: [String]]()
+
+        init?(_ clips: [Clip], day: DateInterval) {
+            for row in clips where row.start >= day.start && row.start < day.end &&
+                row.origin == "Apple Watch" && row.hasAudio && row.duration > 0 && row.duration <= 300.35 {
+                guard byID.updateValue(row, forKey: row.id) == nil else { return nil }
+                if let previous = row.previousClipID {
+                    children[previous.uuidString, default: []].append(row.id)
+                }
             }
         }
+
         func successor(_ row: Clip) -> Clip? {
             guard let choices = children[row.id], choices.count == 1,
                   let next = byID[choices[0]], next.start > row.start,
                   abs(next.start.timeIntervalSince(row.start) - row.duration) <= 0.35 else { return nil }
             return next
         }
-        guard var first = byID[id] else { return nil }
-        while let key = first.previousClipID?.uuidString, let prior = byID[key],
-              successor(prior)?.id == first.id { first = prior }
-        var chain = [first]
-        while let last = chain.last, let next = successor(last) { chain.append(next) }
-        guard chain.count > 1 else { return nil }
-        rows = chain
     }
 
     /// A late delivery cannot silently extend a queue that was enabled earlier.
