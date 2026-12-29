@@ -42,6 +42,14 @@ struct CalendarEditor: UIViewControllerRepresentable {
     }
 }
 
+private extension Appointment.Overlap {
+    var heading: String { duplicate ? "可能是同一项安排" : "时间与另一份草案重叠" }
+    var detail: String {
+        let status = saved ? "，曾加入日历" : ""
+        return "\(day) 的日志中有「\(title.prefix(48))」\(status)。\n草案时间 \(start) · \(minutes) 分钟。拾声没有读取系统日历。"
+    }
+}
+
 struct CalendarAction: View {
     @EnvironmentObject private var book: JournalStore
     let item: Appointment
@@ -49,21 +57,27 @@ struct CalendarAction: View {
     let identifier: String
     @Binding var selection: Appointment?
     @State private var changed = false
-    @State private var choosing: Appointment?
+    private struct Choice {
+        let draft: Appointment
+        let overlap: Appointment.Overlap?
+    }
+    @State private var choosing: Choice?
 
-    private func present(_ draft: Appointment, withLocation: Bool? = nil) {
+    private func present(_ draft: Appointment, after review: Choice? = nil, withLocation: Bool = false) {
         let now = Date.now
         let candidate = draft.start > now ? draft.start : Appointment.suggestion(after: now)
         guard !book.demo, !book.busy, draft.day == item.day, draft.id == item.id, draft.plan == item.plan,
               draft.canPresent(in: book.archive, at: candidate, now: now)
         else { changed = true; return }
-        if draft.plan.evidence?.quotedLocation != nil && withLocation == nil {
-            choosing = draft
-        } else {
-            var request = draft
-            request.includeLocation = withLocation == true
-            selection = request
+        let overlap = draft.start > now ? draft.overlap(in: book.archive, at: draft.start) : nil
+        if review == nil && (draft.plan.evidence?.quotedLocation != nil || overlap != nil) {
+            choosing = Choice(draft: draft, overlap: overlap)
+            return
         }
+        guard review?.overlap == overlap else { changed = true; return }
+        var request = draft
+        request.includeLocation = withLocation
+        selection = request
     }
 
     var body: some View {
@@ -85,14 +99,19 @@ struct CalendarAction: View {
             .buttonStyle(.plain)
             .disabled(book.demo || book.busy)
             .accessibilityValue(item.plan.title).accessibilityIdentifier(identifier)
-            .confirmationDialog("日历中要带上地点吗？", isPresented: Binding(
+            .confirmationDialog(choosing?.overlap?.heading ?? "日历中要带上地点吗？", isPresented: Binding(
                 get: { choosing != nil }, set: { if !$0 { choosing = nil } }
-            ), titleVisibility: .visible, presenting: choosing) { draft in
-                Button("带上地点") { present(draft, withLocation: true) }
-                Button("仅标题和时间") { present(draft, withLocation: false) }
+            ), titleVisibility: .visible, presenting: choosing) { choice in
+                if choice.draft.plan.evidence?.quotedLocation != nil {
+                    Button("带上地点") { present(choice.draft, after: choice, withLocation: true) }
+                    Button("仅标题和时间") { present(choice.draft, after: choice) }
+                } else {
+                    Button("继续到日历") { present(choice.draft, after: choice) }
+                }
                 Button("取消", role: .cancel) {}
-            } message: { draft in
-                Text("请核对原话中的「\(draft.plan.evidence?.quotedLocation ?? "")」。这次选择只用于当前草案。")
+            } message: { choice in
+                let venue = choice.draft.plan.evidence?.quotedLocation.map { "请核对原话中的「\($0)」。这次选择只用于当前草案。" }
+                Text([choice.overlap?.detail, venue].compactMap { $0 }.joined(separator: "\n\n"))
             }
             .alert("草案已变化，请重新核对日志。", isPresented: $changed) { Button("好") {} }
         }
@@ -107,6 +126,16 @@ private struct PlanPresentation: View {
     @State private var proposed = Appointment.suggestion(after: .now)
     @State private var reviewing = false
     @State private var changed = false
+    @State private var overlap: Appointment.Overlap?
+
+    private func review(after checked: Appointment.Overlap? = nil) {
+        guard !book.demo, !book.busy, item.canPresent(in: book.archive, at: proposed, now: .now)
+        else { changed = true; return }
+        let current = item.overlap(in: book.archive, at: proposed)
+        if checked == nil, let current { overlap = current; return }
+        guard current == checked else { changed = true; return }
+        reviewing = true
+    }
 
     var body: some View {
         if item.start > opened {
@@ -128,14 +157,15 @@ private struct PlanPresentation: View {
                         Text("请在系统日历中确认后保存。原日志保留草案时间，实际时间以日历为准。")
                     }
                     Section {
-                        Button("在日历中确认", systemImage: "calendar.badge.plus") {
-                            guard !book.demo, !book.busy,
-                                  item.canPresent(in: book.archive, at: proposed, now: .now)
-                            else { changed = true; return }
-                            reviewing = true
-                        }
-                        .disabled(book.busy || book.demo)
-                        .accessibilityIdentifier("reviewNewTime")
+                        Button("在日历中确认", systemImage: "calendar.badge.plus") { review() }
+                            .disabled(book.busy || book.demo)
+                            .accessibilityIdentifier("reviewNewTime")
+                            .confirmationDialog(overlap?.heading ?? "", isPresented: Binding(
+                                get: { overlap != nil }, set: { if !$0 { overlap = nil } }
+                            ), titleVisibility: .visible, presenting: overlap) { other in
+                                Button("继续到日历") { review(after: other) }
+                                Button("取消", role: .cancel) {}
+                            } message: { Text($0.detail) }
                     }
                 }
                 .navigationTitle("改期").navigationBarTitleDisplayMode(.inline)
