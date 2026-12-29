@@ -11,6 +11,7 @@ struct GatewayCheck {
                 throw Failed(stage: "只允许回环地址和临时配对信息")
             }
             if CommandLine.arguments.dropFirst().first == "--results" {
+                try await checkQuestion(pair)
                 try await checkResult(pair)
             } else {
                 try await check(pair)
@@ -23,6 +24,33 @@ struct GatewayCheck {
             print("失败 · \(problem.domain) \(problem.code)")
             exit(1)
         }
+    }
+
+    static func checkQuestion(_ pair: Pairing) async throws {
+        let initial = Gateway(pairing: pair)
+        let status = try await initial.health()
+        guard status.questions, status.acceptsContinue, status.digestBudget?.remaining == 2,
+              let start = Clock.parse("2026-12-31 10:00") else { throw Failed(stage: "问答能力或预算不符") }
+        let intro = "仅本机可见。"
+        let quote = "周五晚八点交报告。"
+        let clip = Clip(id: UUID().uuidString, start: start, duration: 180, origin: "Apple Watch",
+                        text: intro + quote, cues: [.init(milliseconds: 0, utf8Offset: 0),
+                        .init(milliseconds: 65_000, utf8Offset: intro.utf8.count)])
+        let hit = Recall.Hit(clip: clip, excerpt: quote, offset: 65, missingWords: [])
+        guard let query = RecordingQuestion("报告什么时候交？", selected: [hit]) else {
+            throw Failed(stage: "未能生成选中摘录")
+        }
+        do {
+            _ = try await initial.ask(query)
+            throw Failed(stage: "未经能力核验就提交了问题")
+        } catch is Notice {}
+        let client = Gateway(pairing: pair, verified: status)
+        for _ in 0..<2 {
+            let reply = try await client.ask(query)
+            guard reply.count == 1, reply.first?.clip.id == clip.id, reply.first?.offset == 65,
+                  reply.first?.quote == "周五晚八点" else { throw Failed(stage: "引文或定位不正确") }
+        }
+        print("通过 · 仅选中原文参与问答，重复提交一次计费，定位到 01:05")
     }
 
     static func checkResult(_ pair: Pairing) async throws {
@@ -51,7 +79,7 @@ struct GatewayCheck {
             }
         }
         let budget = try await client.health().digestBudget
-        guard budget?.remaining == 0, budget?.used == 1 else { throw Failed(stage: "取回改变了预算") }
+        guard budget?.remaining == 0, budget?.used == 2 else { throw Failed(stage: "共用预算或取回次数错误") }
         print("通过 · 用完模拟预算后按编号取回两次，正文与来源不变")
         var other = row
         other.text = "另一条示例手记"

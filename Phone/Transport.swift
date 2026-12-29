@@ -139,11 +139,13 @@ struct Gateway {
     typealias Health = ServiceHealth
     private let acceptsContinue: Bool
     private let resultLookup: Bool
+    private let questions: Bool
 
     init(pairing: Pairing, verified status: Health? = nil) {
         self.pairing = pairing
         acceptsContinue = status?.acceptsContinue == true
         resultLookup = status?.resultLookup == true
+        questions = status?.questions == true && status?.summary == "codex" && status?.mode == "live"
     }
 
     struct Transcript: Decodable { let text: String }
@@ -158,6 +160,14 @@ struct Gateway {
     }
 
     func health() async throws -> Health { try await call("health", timeout: 10) }
+
+    func ask(_ request: RecordingQuestion) async throws -> [RecordingQuestion.Citation] {
+        guard questions else { throw Notice("请更新 Mac 服务并确认已选用 Codex。") }
+        let reply: RecordingQuestion.Reply = try await call("v1/ask", body: JSONEncoder().encode(request),
+                                                           summary: "codex", timeout: 240)
+        guard let points = request.verified(reply) else { throw Notice("回答中的引文与选中原文不符，已隐藏。") }
+        return points
+    }
 
     /// Read-only hints for the pairing screen. No credential is sent during browsing.
     static func discover() async throws -> [String] {
@@ -280,6 +290,7 @@ struct Gateway {
         request.setValue(summary, forHTTPHeaderField: "X-DayEcho-Summary")
         request.setValue(resultID?.uuidString, forHTTPHeaderField: "X-DayEcho-Result-ID")
         if path == "health" {
+            request.setValue("1", forHTTPHeaderField: "X-DayEcho-Questions")
             request.setValue("1", forHTTPHeaderField: "X-DayEcho-Results")
             request.setValue("1", forHTTPHeaderField: "X-DayEcho-Budget")
             request.setValue("100-continue", forHTTPHeaderField: "X-DayEcho-Expect")
@@ -289,7 +300,7 @@ struct Gateway {
             request.setValue(id == nil ? "application/json" : "audio/mp4", forHTTPHeaderField: "Content-Type")
             request.setValue(id, forHTTPHeaderField: "X-Clip-ID")
             // Let the Mac reject a changed route without starting a large upload.
-            if acceptsContinue && body.count >= 65_536 {
+            if acceptsContinue && (path == "v1/ask" || body.count >= 65_536) {
                 request.setValue("100-continue", forHTTPHeaderField: "Expect")
             }
             request.httpBody = body

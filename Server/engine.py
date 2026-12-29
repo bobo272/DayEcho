@@ -260,7 +260,7 @@ def codex_answer(material):
                 raise ValueError
             quote = point["quote"]
             if (not _short_text(point["answer"], 768) or not _short_text(quote, 1024) or
-                    len(quote.strip()) < 2 or quote not in sources[point["sourceID"]]):
+                    len(quote.strip()) < 2 or len(quote) > 160 or quote not in sources[point["sourceID"]]):
                 raise ValueError
         return result
     except (KeyError, ValueError, TypeError, RecursionError):

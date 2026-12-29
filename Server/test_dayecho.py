@@ -213,6 +213,11 @@ class DayEchoTests(unittest.TestCase):
                 self.assertEqual(failure.exception.status, 502)
             cli.return_value = '{"points":[]}'
             self.assertEqual(engine.codex_answer(material), {"points": []})
+            data = self.question()
+            data["sources"][0]["text"] = "甲" * 161
+            cli.return_value = engine.compact({"points": [dict(point, quote="甲" * 161)]})
+            with self.assertRaises(engine.Problem):
+                engine.codex_answer(engine.question_material(data))
 
     def test_question_never_runs_on_demo_service(self):
         self.start()
