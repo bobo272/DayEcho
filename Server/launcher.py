@@ -147,20 +147,28 @@ def main():
         return
     print("拾声 · 仅供个人可信局域网。\n1 演示（不外发，不计费）\n"
           "2 OpenAI 文件转写 + Codex 订阅总结\n3 OpenAI 文件转写 + API 文字总结\n"
-          "4 iPhone 本机转写 + Codex 订阅总结（只收文字，无需 API Key）")
-    selection = input("输入 1 / 2 / 3 / 4，默认 1　").strip() or "1"
-    if selection not in ("1", "2", "3", "4"):
+          "4 iPhone 本机转写 + Codex 订阅总结（只收文字，无需 API Key）\n"
+          "5 Mac 本机 Whisper 单段转写 + 可选 Codex 文字总结（无需 API Key）")
+    selection = input("输入 1 / 2 / 3 / 4 / 5，默认 1　").strip() or "1"
+    if selection not in ("1", "2", "3", "4", "5"):
         raise ValueError("选项无效。")
     if selection in ("2", "4") and not shutil.which("codex"):
         raise ValueError("未找到 Codex CLI。请在已安装并登录 ChatGPT 的终端内运行启动器。")
     if selection == "1":
         os.environ["DAYECHO_MODE"] = "mock"
-    elif selection == "4":
-        print("Mac 拒收音频。文字将通过 Codex 提交给 OpenAI，使用已登录账户的订阅额度。")
-        if input("已获许可并同意发送转写文字，请输入 YES　") != "YES":
+    elif selection in ("4", "5"):
+        if selection == "5":
+            print("Mac 允许接收单段录音，使用已安装的 Whisper small 转写，临时文件在处理结束后清理。")
+            print("云端音频转写关闭。文字总结及问答会通过 Codex 提交给 OpenAI，请先核对手机原有授权。")
+            if not shutil.which("codex"):
+                print("未找到 Codex CLI，仍可使用 Whisper 转写。")
+        else:
+            print("Mac 拒收音频。文字将通过 Codex 提交给 OpenAI，使用已登录账户的订阅额度。")
+        if input("已获许可并同意本次模式，请输入 YES　") != "YES":
             return
         os.environ.pop("OPENAI_API_KEY", None)
-        os.environ.update(DAYECHO_MODE="live", DAYECHO_SUMMARY="codex", DAYECHO_AUDIO="0")
+        os.environ.update(DAYECHO_MODE="live", DAYECHO_SUMMARY="codex",
+                          DAYECHO_AUDIO="whisper" if selection == "5" else "0")
     else:
         print("录音文件及摘要材料将提交至 OpenAI。项目 Key 所属组织先使用可用赠额，"
               "用完后可能继续使用付费余额。请确认已取得录音和上传许可。")

@@ -67,12 +67,15 @@ class DayEchoTests(unittest.TestCase):
         finally:
             conn.close()
 
-    def before_body(self, path, size, *, summary="codex", authorized=True):
+    def before_body(self, path, size, *, summary="codex", authorized=True, extra=None):
         # An upload client waits for 100 Continue. It will send no body on rejection.
         conn = http.client.HTTPSConnection(*self.server.server_address, context=self.context, timeout=3)
         try:
             headers = {"Content-Type": "audio/mp4" if path.endswith("transcribe") else "application/json",
                        "X-DayEcho-Summary": summary, "Content-Length": str(size), "Expect": "100-continue"}
+            if summary is None:
+                del headers["X-DayEcho-Summary"]
+            headers.update(extra or {})
             if authorized:
                 headers["Authorization"] = "Bearer " + os.environ["DAYECHO_TOKEN"]
             conn.request("POST", path, headers=headers)
@@ -757,6 +760,68 @@ class DayEchoTests(unittest.TestCase):
             prompt.assert_not_called()
             self.assertNotIn("OPENAI_API_KEY", os.environ)
             self.assertFalse(dayecho.Service().audio_enabled)
+
+    def test_mac_whisper_requires_its_own_mode_and_confirmation(self):
+        os.environ.update(DAYECHO_HOST="127.0.0.1", OPENAI_API_KEY="test-only")
+        with patch("sys.argv", ["launcher.py"]), patch("builtins.print"), \
+                patch("launcher.credentials", return_value=("url", "pin")), patch("launcher.run") as run, \
+                patch("launcher.getpass.getpass") as prompt, patch("launcher.shutil.which", return_value=None):
+            with patch("builtins.input", side_effect=["5", "NO"]):
+                launcher.main()
+            run.assert_not_called()
+            with patch("builtins.input", side_effect=["5", "YES"]):
+                launcher.main()
+            run.assert_called_once()
+            prompt.assert_not_called()
+        self.assertNotIn("OPENAI_API_KEY", os.environ)
+        self.assertEqual(os.environ["DAYECHO_AUDIO"], "whisper")
+        os.environ["DAYECHO_SUMMARY"] = "api"
+        with self.assertRaises(ValueError):
+            dayecho.Service()
+
+    def test_mac_whisper_does_not_enable_the_cloud_route(self):
+        os.environ.update(DAYECHO_MODE="live", DAYECHO_SUMMARY="codex", DAYECHO_AUDIO="whisper")
+        with patch("local_whisper.LocalWhisper") as local, patch("engine.api") as api, \
+                patch("engine.codex_digest") as codex:
+            self.start()
+            result = [{"milliseconds": 0, "text": "本机摘录"}]
+            transcribe = local.return_value.transcribe
+            transcribe.return_value = result
+            self.assertEqual(self.request("/health"), (200, {"mode": "live", "summary": "codex",
+                                                              "audioEnabled": False, "localWhisper": "small-v1"}))
+            url = "/v1/mac-transcribe"
+            headers = {"X-DayEcho-Whisper": "small-v1", "X-Clip-ID": self.uid}
+            self.assertEqual(self.before_body("/v1/transcribe", 1_000), 403)
+            self.assertEqual(self.before_body(url, 1_000, summary=None), 403)
+            self.assertEqual(self.before_body(url, 1_000, extra=headers), 403)
+            self.assertEqual(self.before_body(url, 24_000_001, summary=None, extra=headers), 413)
+            self.assertEqual(self.before_body(url, 15, summary=None, extra={**headers, "X-Clip-ID": "bad"}), 400)
+            self.assertEqual(self.request(url, b"test", authorize=False, extra=headers)[0], 401)
+            self.assertEqual(self.request(url, {}, extra=headers)[0], 415)
+            self.assertEqual(self.request(url, b"test", extra={"X-DayEcho-Whisper": "v2"})[0], 403)
+            transcribe.assert_not_called()
+            self.assertEqual(self.request(url, b"test", extra=headers), (200, {"id": self.uid, "segments": result}))
+            transcribe.assert_called_once_with(b"test")
+            api.assert_not_called()
+            codex.assert_not_called()
+            self.assertEqual(self.server.service.ledger.budget(24)["used"], 0)
+
+    def test_mode_change_refuses_local_whisper_before_reading_audio(self):
+        os.environ.update(DAYECHO_MODE="live", DAYECHO_SUMMARY="codex", DAYECHO_AUDIO="0")
+        self.start()
+        headers = {"X-DayEcho-Whisper": "small-v1", "X-Clip-ID": self.uid}
+        with patch("engine.api") as api:
+            for route in ("text", "paid", "demo"):
+                if route == "paid":
+                    self.live()
+                    os.environ["DAYECHO_AUDIO"] = "1"
+                elif route == "demo":
+                    os.environ["DAYECHO_MODE"] = "mock"
+                self.server.service = dayecho.Service()
+                self.assertNotIn("localWhisper", self.request("/health")[1])
+                self.assertEqual(self.before_body("/v1/mac-transcribe", 1_000, summary=None, extra=headers), 403)
+                self.assertEqual(self.before_body("/v1/transcribe", 1_000, summary=None, extra=headers), 409)
+            api.assert_not_called()
 
     def test_local_audio_and_duplicate_requests(self):
         self.live()
