@@ -39,6 +39,8 @@ On Apple Watch, DayEcho splits long recordings into files of up to about five mi
 
 Open a linked recording, tap **连续片段 → 全文** and enter a phrase or the clock time of the recording, such as `09:12`. Tap the play icon beside a passage to hear it. If timestamps are unavailable or you have edited the transcript, playback starts at the beginning of that part. Search can follow a word across two neighboring passages. It stops at a missing transcript.
 
+- Search for a misspelling and tap **逐处校对这个词**. Enter the correction, select individual occurrences and confirm. You can correct “MSE protocol” to “MESI protocol” while keeping “MSE” for mean squared error. Match case and spacing exactly. Correct words spanning two passages and transcripts with invalid timing separately. Only the opened recording is eligible. The app never learns an automatic rule.
+- Passage and term corrections preserve original time markers, bookmarks and sharing choices. After a term correction the search shows the new spelling. Journals dependent on changed text are marked for review.
 - Clear the search to export text. The button shows the number of included, transcribed parts. The exported text retains part numbers and recording times. It contains no audio, favorites, bookmarks or playback positions.
 - Excluded text is searchable on this phone and labeled **不导出**. Open the reader again to include parts that arrived while you were reading. Review the text before sharing.
 
