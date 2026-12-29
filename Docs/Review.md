@@ -26,6 +26,15 @@ When the timeline has more than one item, tap **全天** to choose a time of day
 
 [Morning recordings](../Screenshots/TimelineResume.png) · [Resume across dates](../Screenshots/SearchResume.png) · Sample data.
 
+## My Conversations (experimental)
+
+1. Open **设置 → 我的对话与声纹**. Download the optional models (about 14 MB). The phone requests pinned files from Hugging Face and checks their hashes. Recognition then works offline.
+2. Wear the watch and read aloud alone for 30–60 seconds in a quiet place. After sync, listen back and tap **选用**. Enroll only your own voice. The first minute needs at least 12 seconds of clear speech. Existing cloud transcription permissions still apply to new recordings. Turn uploads off before recording if you want to keep everything on the phone.
+3. Choose a day in **时间线** and open **我的对话**. Start a scan of synced Watch clips that still have audio. Leaving the page or switching to the background stops the scan. Results stay in memory until the app exits.
+4. **可能是我** shows estimated turns. **对话** includes up to 30 seconds before and 60 seconds after each match within a continuous recording. **待核对** lists analyzed clips with neither matches nor related context. Tap a result to replay from its start.
+
+Short replies, overlapping speech, distance and recorded voices can cause errors. Verify against the audio. Filtering leaves recordings, transcription, journal selection and upload permissions unchanged. The template stays on this iPhone outside backups. Deleting the source recording leaves the template intact. Use **删除我的声纹** to remove it before enrolling again.
+
 ## Listen across the parts of a class
 
 On Apple Watch, DayEcho splits long recordings into files of up to about five minutes. On iPhone, open a linked recording and tap **连续片段** to see the parts in order, with transcript previews, bookmarks and resume positions. Pick a part, then tap play in the detail screen.

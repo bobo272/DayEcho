@@ -24,6 +24,8 @@ Record a class or conversation on Apple Watch with everyone's permission. Play i
 
 **Get everyone's consent before recording.** Speech detection keeps the microphone active during silence. It can reduce the amount of saved audio, but battery savings vary. watchOS can interrupt background recording. Before an important session, record a short clip, let it sync, and play it back. Stop recording when you're done.
 
+Optional [My Conversations](Docs/Review.md#my-conversations-experimental) matches your voice on the iPhone and shows nearby turns for replay. Recordings and journal selection stay intact.
+
 ## Try the demo
 
 Use a Mac with Xcode 27, the iOS and watchOS SDKs, and Python 3.9 or later. In Xcode, install an iOS 26 or newer simulator runtime and create a simulated iPhone.
@@ -131,8 +133,12 @@ Run this separately on a Mac with an available iPhone simulator configuration.
 python3 -B Verification/ui_check.py
 ```
 
-The script creates a new simulator and a temporary test project. Six XCTest cases cover setup, draft recovery, text exclusions, large-text navigation, daily and filtered local previews, source review, Chinese date search and conflicting index protection. Search checks distinguish February 26 from December 26 in records, journals and tasks. Both search and preview checks verify that the archive stays byte-for-byte unchanged. A test double replaces the on-device model in the temporary copy. The script removes its simulator and scratch project after verification. It never records audio, pairs with a Mac or calls a model.
+The script creates a new simulator and a temporary test project. Six XCTest cases cover setup, draft recovery, text exclusions, large-text navigation, daily and filtered local previews, source review, Chinese date search and conflicting index protection. Search checks distinguish February 26 from December 26 in records, journals and tasks. Both search and preview checks verify that the archive stays byte-for-byte unchanged. A test double replaces the on-device model in the temporary copy. The script removes its simulator and scratch project after verification. It never records audio or pairs with a Mac.
+
+Optional voice checks use the macOS Mandarin voices Tingting and Eddy. Run `python3 -B Verification/prepare_voice_models.py` before building to download and verify the models for offline installation. Run `python3 -B Verification/voice_check.py` to test speaker segmentation and matching. With the bundle present, the simulator also checks enrollment, relaunch, matching, opening a result and deleting the template.
 
 ## Third-party software
 
 DayEcho renders waveforms with [DSWaveformImage 14.5.0](https://github.com/dmrschmidt/DSWaveformImage/tree/14.5.0). The bundled copy includes its [MIT license](Vendor/DSWaveformImage/LICENSE) and [third-party notice](Phone/ThirdPartyNotices.txt).
+
+The optional models are Fluid Inference Core ML conversions of pyannote segmentation and WeSpeaker embeddings. See [sources and licenses](Phone/ThirdPartyNotices.txt) for MIT and CC BY 4.0 attribution.

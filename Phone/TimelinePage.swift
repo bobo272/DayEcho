@@ -126,6 +126,17 @@ struct TimelinePage: View {
             if rows.isEmpty {
                 welcome
             } else {
+                if !book.demo && rows.contains(where: { $0.hasAudio && $0.origin == "Apple Watch" }) {
+                    NavigationLink {
+                        ConversationPage(voices: book.conversations)
+                    } label: {
+                        HStack {
+                            Label("我的对话", systemImage: "person.wave.2")
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.footnote).accessibilityHidden(true)
+                        }.padding(.horizontal, 6)
+                    }.buttonStyle(.glass).controlSize(.large).accessibilityIdentifier("dayConversations")
+                }
                 if !book.demo && (rows.count > 1 || selected) {
                     TimelineControls(timeline: timeline, period: $period, filter: $filter, newestFirst: $newestFirst)
                 }

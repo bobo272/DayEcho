@@ -24,6 +24,8 @@
 
 **录音前请征得参与者同意。** 人声检测在安静时仍会使用麦克风，能减少保存的音频，不能保证节省多少电。watchOS 可能中断后台录音。重要场合请先短录、同步和回听，结束后主动停止。
 
+可选的[「我的对话」](Docs/Review.zh-CN.md#我的对话实验功能)在 iPhone 上匹配自己的声音并保留前后对话。只影响回听视图，录音和整理范围保持原样。
+
 ## 快速体验
 
 准备一台安装 Xcode 27、iOS 与 watchOS SDK、Python 3.9 或更高版本的 Mac。先在 Xcode 中安装 iOS 26 或更高版本的模拟器并创建一台模拟 iPhone。
@@ -131,8 +133,12 @@ xcodebuild -project DayEcho.xcodeproj -scheme DayEcho -configuration Release \
 python3 -B Verification/ui_check.py
 ```
 
-脚本会新建临时模拟器和测试工程。六项 XCTest 覆盖「使用前检查」、草稿恢复、排除手记、大字号换日、全天与筛选后的本机预览、核对原文、中文日期搜索和冲突索引保护。测试会核对「2月26日」和「12月26日」的记录、日志与待办，并在预览和搜索前后逐字节比对存档。只有临时副本使用模型替身。测试不录音、不配对、不调用模型，结束后清理模拟器和工程。
+脚本会新建临时模拟器和测试工程。六项 XCTest 覆盖「使用前检查」、草稿恢复、排除手记、大字号换日、全天与筛选后的本机预览、核对原文、中文日期搜索和冲突索引保护。测试会核对「2月26日」和「12月26日」的记录、日志与待办，并在预览和搜索前后逐字节比对存档。只有临时副本使用模型替身。测试不录音、不配对，结束后清理模拟器和工程。
+
+可选的声纹验证使用 macOS 普通话合成语音 Tingting 和 Eddy。构建前运行 `python3 -B Verification/prepare_voice_models.py` 可提前下载并校验模型，供离线安装。再运行 `python3 -B Verification/voice_check.py` 测试分人和匹配。存在本地模型包时，模拟器检查会额外运行录入、重启、识别、回听和删除声纹的流程。
 
 ## 第三方组件
 
 波形使用 [DSWaveformImage 14.5.0](https://github.com/dmrschmidt/DSWaveformImage/tree/14.5.0)。本地副本保留其 [MIT 许可证](Vendor/DSWaveformImage/LICENSE) 和 [第三方声明](Phone/ThirdPartyNotices.txt)。
+
+可选声纹模型由 Fluid Inference 将 pyannote 分段和 WeSpeaker 声纹模型转换为 Core ML。[来源与许可证](Phone/ThirdPartyNotices.txt)包括 MIT 和 CC BY 4.0。

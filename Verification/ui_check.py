@@ -235,6 +235,24 @@ enum OnDeviceSummary {
     require((root / "timeline.json").read_bytes() == projected, "Filtered preview changed the selection.")
     print("PASS filtered preview keeps the full daily selection and respects exclusions", flush=True)
 
+    if (folder / "Phone/VoiceModels.bundle").is_dir():
+        from voice_check import fixtures
+        fixtures(folder)
+        voice_id = "00000000-0000-4000-8000-000000000123"
+        clip = dict(row, id=voice_id, hasAudio=True, duration=40, origin="Apple Watch")
+        payload = json.dumps(dict(record, clips=[clip])).encode()
+        (root / "timeline.json").write_bytes(payload)
+        filename = voice_id + ".m4a"
+        subprocess.run(["/usr/bin/afconvert", "-f", "m4af", "-d", "aac", "-b", "32000",
+                        folder / "Tingting-enroll.wav", root / filename], check=True)
+        original_audio = (root / filename).read_bytes()
+        run("testOwnerVoice")
+        root = journal(device)
+        require(not (root / "owner-voice-v1.json").exists(), "Voice template was not removed.")
+        require((root / "timeline.json").read_bytes() == payload and
+                (root / filename).read_bytes() == original_audio, "Voice review changed the archive or audio.")
+        print("PASS enroll, relaunch, match, open, forget and unchanged archive and audio", flush=True)
+
     # A contradictory index must never allow startup cleanup to remove the original.
     ident = str(uuid.UUID(row["id"])).upper()
     row.update(hasAudio=True, duration=1, origin="Apple Watch")

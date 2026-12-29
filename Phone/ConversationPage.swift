@@ -1,0 +1,201 @@
+import SwiftUI
+
+struct ConversationPage: View {
+    @ObservedObject var voices: ConversationStore
+    @EnvironmentObject private var book: JournalStore
+    @Environment(\.scenePhase) private var phase
+    @State private var mode = Mode.context
+    @State private var sample: Clip?
+    @State private var forget = false
+    @State private var destination: Destination?
+    private enum Mode: String, CaseIterable { case context = "对话", mine = "可能是我", review = "待核对" }
+    private struct Destination: Identifiable {
+        let clip: Clip
+        let time: Double?
+        var id: String { clip.id }
+    }
+
+    private var rows: [Clip] { book.rows.filter { $0.hasAudio && $0.origin == "Apple Watch" } }
+
+    @ViewBuilder var body: some View {
+        if book.ready && !book.demo {
+            content
+        } else {
+            ContentUnavailableView("当前无法使用我的对话", systemImage: "waveform")
+        }
+    }
+
+    private var content: some View {
+        List {
+            if !voices.prepared {
+                Section {
+                    Button("下载声纹模型（约 14 MB）", systemImage: "arrow.down.circle") {
+                        voices.prepare()
+                    }.disabled(voices.progress != nil).accessibilityIdentifier("prepareVoice")
+                } footer: {
+                    Text("从 Hugging Face 下载并校验模型。之后在 iPhone 本机识别，无需上传录音。")
+                }
+            }
+            if let progress = voices.progress {
+                Section {
+                    HStack {
+                        ProgressView()
+                        Text(progress)
+                        Spacer()
+                        Button("停止") { voices.stop() }
+                    }
+                }
+            }
+            if let issue = voices.issue { Section { Text(issue).foregroundStyle(.red) } }
+            if voices.prepared {
+                if voices.enrolled { results(rows) }
+                else { enrollment }
+            }
+            Section {
+                if voices.enrolled {
+                    Button("删除我的声纹", role: .destructive) { forget = true }
+                        .accessibilityIdentifier("forgetVoice")
+                }
+                if VoiceModelStore.bundled == nil && voices.prepared {
+                    Button("移除下载的模型", role: .destructive) { voices.removeModels() }
+                        .disabled(voices.progress != nil)
+                }
+            } footer: {
+                Text("仅供本人回顾，可能漏掉短句或误认旁人和视频。筛选不改变原录音、日志范围或已有上传授权。")
+            }
+        }
+        .navigationTitle("我的对话")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $destination) { target in
+            ClipEditor(clip: target.clip, focusTime: target.time)
+        }
+        .alert("用这段录音建立我的声纹？", isPresented: Binding(
+            get: { sample != nil }, set: { if !$0 { sample = nil } }
+        ), presenting: sample) { clip in
+            Button("确认是我独自说话") { voices.enroll(clip, book: book) }
+            Button("取消", role: .cancel) {}
+        } message: { clip in
+            Text("\(Clock.format(clip.start, "M月d日 HH:mm")) · 只分析前 60 秒。声纹单独保存在这部手机上，删除录音不会删除声纹。")
+        }
+        .confirmationDialog("删除我的声纹和本次识别结果？", isPresented: $forget, titleVisibility: .visible) {
+            Button("确认删除声纹", role: .destructive) { voices.forget() }
+        } message: { Text("原录音、转写和日志都会保留。") }
+        .onChange(of: phase) { _, state in if state == .background { voices.stop() } }
+        .onChange(of: book.key) { _, _ in voices.stop() }
+        .onDisappear { voices.stop() }
+    }
+
+    @ViewBuilder private var enrollment: some View {
+        Section {
+            Label("录入我的声纹", systemImage: "waveform").font(.headline)
+            Text("戴好手表，在安静处用拾声完整录制 30 到 60 秒自己的朗读。同步后选择只有你说话的一段。")
+            if book.uploading || book.cloudText {
+                Text("已开启云端转写或文字整理。新录音仍按原设置处理。若只想保存在手机上，请先关闭相应授权再试录。")
+                    .foregroundStyle(.orange)
+            }
+        } footer: {
+            Text("声纹不加入备份，不发送给 Mac 或 AI 服务。只录入自己的声音。")
+        }
+        let choices = book.archive.clips.filter {
+            $0.hasAudio && $0.origin == "Apple Watch" && $0.duration >= 20
+        }.sorted { $0.start > $1.start }.prefix(30)
+        Section("最近的手表录音 · 至少 20 秒") {
+            if choices.isEmpty { Text("等待合适的手表录音").foregroundStyle(.secondary) }
+            ForEach(choices) { clip in
+                HStack {
+                    Button {
+                        destination = Destination(clip: clip, time: nil)
+                    } label: {
+                        Label(Clock.format(clip.start, "M月d日 HH:mm") + " · " + Clock.duration(clip.duration),
+                              systemImage: "headphones")
+                    }.accessibilityHint("打开原录音核对")
+                    Spacer()
+                    Button("选用") { sample = clip }.accessibilityIdentifier("voiceSample-" + clip.id)
+                }.buttonStyle(.borderless).disabled(voices.progress != nil)
+            }
+        }
+    }
+
+    @ViewBuilder private func results(_ clips: [Clip]) -> some View {
+        let waiting = clips.filter { voices.hits[$0.id] == nil }
+        let failed = waiting.filter { voices.failures.contains($0.id) }.count
+        Section {
+            if clips.isEmpty {
+                Text("当天没有可识别的手表录音。可返回时间线换一天。")
+            } else if !waiting.isEmpty {
+                Button("识别当天剩余 \(waiting.count) 段", systemImage: "waveform") {
+                    voices.scan(clips, book: book)
+                }.disabled(voices.progress != nil).accessibilityIdentifier("scanVoices")
+                if failed > 0 { Text("\(failed) 段暂时无法识别，可重试或到时间线回听。").foregroundStyle(.secondary) }
+            } else {
+                Label("已在本机分析 \(clips.count) 段", systemImage: "checkmark.circle")
+            }
+        } header: {
+            Text(Clock.format(book.day, "yyyy 年 M 月 d 日") + " · 已录入声纹")
+        } footer: {
+            Text("只分析这一天的手表录音。完成的结果暂存在内存中，离开此页或切到后台将停止处理。")
+        }
+        if clips.count > waiting.count {
+            let groups = ConversationFocus.project(rows: clips, hits: voices.hits)
+            let items = locations(clips, groups: groups)
+            Section {
+                Picker("显示范围", selection: $mode) {
+                    ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented)
+                if items.isEmpty {
+                    Text(mode == .review ? "已分析的录音中暂无待核对片段。" : "暂未匹配到你的声音，原录音仍可回听。")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(items.indices, id: \.self) { i in
+                    let item = items[i]
+                    Button {
+                        destination = Destination(clip: item.clip, time: item.range.start)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label(item.label, systemImage: "headphones").font(.subheadline.weight(.medium))
+                            Text(item.snippet).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                    }.accessibilityIdentifier("voiceResult-\(i)")
+                }
+            } footer: {
+                Text(mode == .context ? "在同一次连续录音里，向前保留 30 秒、向后保留 60 秒。点开定位到起点，播放时可继续回听整段。"
+                     : mode == .mine ? "估算的发言时间，不能用来确认身份。重叠或过短的声音可能无法匹配。"
+                     : "已分析但未匹配本人或上下文的整段录音。其他片段仍在时间线中。")
+            }
+        }
+    }
+
+    private struct Location {
+        let clip: Clip
+        let range: ConversationFocus.Span
+        var label: String {
+            let a = Clock.format(clip.start.addingTimeInterval(range.start), "HH:mm:ss")
+            let b = Clock.format(clip.start.addingTimeInterval(range.end), "HH:mm:ss")
+            return "\(a) – \(b)" + (clip.markedSeconds.isEmpty ? "" : " · 本段有重点")
+        }
+        var snippet: String {
+            guard clip.ready else { return "回听原声" }
+            let passages = clip.passages()
+            if let match = passages.last(where: { $0.start <= range.start }) ?? passages.first,
+               match.start < range.end {
+                return "附近原文 · " + match.text
+            }
+            return passages.isEmpty ? "整段摘录 · " + clip.preview() : "回听原声"
+        }
+    }
+
+    private func locations(_ clips: [Clip], groups: [String: ConversationFocus.Result]) -> [Location] {
+        var items: [Location] = []
+        for clip in clips {
+            guard let group = groups[clip.id] else { continue }
+            let spans: [ConversationFocus.Span]
+            switch mode {
+            case .context: spans = group.conversations
+            case .mine: spans = group.owner
+            case .review: spans = group.conversations.isEmpty ? [.init(start: 0, end: clip.duration)] : []
+            }
+            items += spans.map { Location(clip: clip, range: $0) }
+        }
+        return items
+    }
+}

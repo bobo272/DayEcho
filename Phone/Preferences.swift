@@ -52,6 +52,11 @@ struct Preferences: View {
                         }
                         .badge(book.incomingReview.needsAttention ? "待检查" : nil)
                         .accessibilityIdentifier("recordingHistory")
+                        NavigationLink {
+                            ConversationPage(voices: book.conversations)
+                        } label: {
+                            setting("我的对话与声纹", "person.wave.2", .indigo)
+                        }.accessibilityIdentifier("voiceSettings")
                     }
                     Button {
                         book.demo = true
