@@ -24,12 +24,13 @@ struct ServiceHealth: Decodable {
     var acceptsContinue = false
     var resultLookup = false
     var questions = false
+    var localWhisper = false
 }
 
 extension ServiceHealth {
     // An older server or a missing reading must never prevent pairing.
     init(from decoder: Decoder) throws {
-        enum Key: CodingKey { case mode, summary, audioEnabled, digestBudget, acceptsContinue, resultLookup, questions }
+        enum Key: CodingKey { case mode, summary, audioEnabled, digestBudget, acceptsContinue, resultLookup, questions, localWhisper }
         let values = try decoder.container(keyedBy: Key.self)
         mode = try values.decode(String.self, forKey: .mode)
         summary = try values.decode(String.self, forKey: .summary)
@@ -37,6 +38,8 @@ extension ServiceHealth {
         acceptsContinue = (try? values.decode(Bool.self, forKey: .acceptsContinue)) == true
         resultLookup = mode == "live" && (try? values.decode(Bool.self, forKey: .resultLookup)) == true
         questions = mode == "live" && summary == "codex" && (try? values.decode(Bool.self, forKey: .questions)) == true
+        localWhisper = mode == "live" && summary == "codex" && audioEnabled == false && acceptsContinue &&
+            (try? values.decode(String.self, forKey: .localWhisper)) == "small-v1"
         if mode == "live", let item = try? values.decode(SummaryBudget.self, forKey: .digestBudget), item.valid {
             digestBudget = item
         }

@@ -299,7 +299,9 @@ struct Preferences: View {
             } else if book.health?.textProvider == nil {
                 Text("无法识别汇总方式，请检查 Mac 上的服务配置。")
             } else {
-                if book.health?.audioEnabled == false {
+                if book.health?.localWhisper == true {
+                    Text("Mac 已开启 Whisper。转写失败或手机缺少模型时，可打开录音，单独确认把这一段发到 Mac 本机转写。")
+                } else if book.health?.audioEnabled == false {
                     Text("当前只接收文字。录音在 iPhone 上转写，OpenAI 音频转写需单独配置 API。")
                 }
                 if !book.cloudText { Text("打开文字整理后可设置每天的汇总时间。") }

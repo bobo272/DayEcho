@@ -15,6 +15,31 @@ import dayecho
 import launcher
 
 
+def check_whisper(client, host, pairing):
+    # Real TLS and service routing. The CI machine needs neither audio nor a model.
+    with patch.dict(os.environ, DAYECHO_MODE="live", DAYECHO_SUMMARY="codex", DAYECHO_AUDIO="whisper"), \
+            patch("local_whisper.LocalWhisper") as backend, \
+            patch.object(dayecho.engine, "codex_digest", side_effect=AssertionError) as provider, \
+            patch.object(dayecho.engine, "api", side_effect=AssertionError) as api, \
+            dayecho.Server(host, 0, os.environ["DAYECHO_CERT"], os.environ["DAYECHO_KEY"]) as server:
+        backend.return_value.transcribe.return_value = [
+            {"milliseconds": 0, "text": "課程"}, {"milliseconds": 8100, "text": "星期五交作業。"}]
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            local = dict(pairing, url=f"https://{host}:{server.server_port}")
+            result = subprocess.run([client, "--whisper"], input=json.dumps(local).encode(),
+                                    env={"PATH": os.environ["PATH"]}, timeout=45)
+            if result.returncode:
+                raise SystemExit("Mac 本机转写的接口检查失败。")
+            backend.return_value.transcribe.assert_called_once_with(b"DAYECHO_WHISPER_SAMPLE")
+            provider.assert_not_called()
+            api.assert_not_called()
+        finally:
+            server.shutdown()
+            worker.join()
+
+
 def check_results(client, host, pairing):
     # Exercise the real ledger and transport with synthetic output. No external provider is available.
     def sample(material):
@@ -82,6 +107,7 @@ def main():
                 server.shutdown()
                 worker.join()
         check_results(client, host, pairing)
+        check_whisper(client, host, pairing)
 
 
 if __name__ == "__main__":

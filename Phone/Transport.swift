@@ -140,12 +140,16 @@ struct Gateway {
     private let acceptsContinue: Bool
     private let resultLookup: Bool
     private let questions: Bool
+    let localWhisper: Bool
 
     init(pairing: Pairing, verified status: Health? = nil) {
         self.pairing = pairing
         acceptsContinue = status?.acceptsContinue == true
         resultLookup = status?.resultLookup == true
         questions = status?.questions == true && status?.summary == "codex" && status?.mode == "live"
+        let host = URL(string: pairing.url)?.host ?? ""
+        localWhisper = status?.localWhisper == true && pairing.valid && !pairing.pin.isEmpty &&
+            (MacDiscovery.isPrivate(host) || host == "127.0.0.1")
     }
 
     struct Transcript: Decodable { let text: String }
@@ -232,6 +236,16 @@ struct Gateway {
         }
     }
 
+    func transcribeOnMac(_ data: Data, clip: Clip) async throws -> Clip {
+        guard localWhisper, clip.canRetryOnline, clip.restored == nil, UUID(uuidString: clip.id) != nil,
+              Clip.fitsUpload(duration: clip.duration, bytes: data.count) else {
+            throw Notice("无法使用配对 Mac 本机转写，未发送录音。")
+        }
+        let response: MacTranscript = try await call("v1/mac-transcribe", body: data, id: clip.id, timeout: 900)
+        guard let result = response.preview(for: clip) else { throw Notice("录音编号、文字或时间点无效，未采用转写。") }
+        return result
+    }
+
     func transcribe(_ data: Data, id: String) async throws -> String {
         let value: Transcript = try await call("v1/transcribe", body: data, id: id)
         let result = value.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -299,8 +313,11 @@ struct Gateway {
             request.httpMethod = "POST"
             request.setValue(id == nil ? "application/json" : "audio/mp4", forHTTPHeaderField: "Content-Type")
             request.setValue(id, forHTTPHeaderField: "X-Clip-ID")
+            if path == "v1/mac-transcribe" {
+                request.setValue("small-v1", forHTTPHeaderField: "X-DayEcho-Whisper")
+            }
             // Let the Mac reject a changed route without starting a large upload.
-            if acceptsContinue && (path == "v1/ask" || body.count >= 65_536) {
+            if acceptsContinue && (path == "v1/ask" || path == "v1/mac-transcribe" || body.count >= 65_536) {
                 request.setValue("100-continue", forHTTPHeaderField: "Expect")
             }
             request.httpBody = body
