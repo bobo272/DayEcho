@@ -2,6 +2,24 @@
 import Foundation
 import NaturalLanguage
 
+/// Restrict both local search and any later excerpt selection to one reviewed chain.
+struct RecordingSearch: Sendable {
+    let start: Date
+    let clips: [Clip]
+    let missing: Int
+    let excluded: Int
+
+    init?(ids: [String], in archive: [Clip]) {
+        guard ids.count > 1, let first = ids.first,
+              let series = PlaybackSeries(around: first, in: archive),
+              let rows = series.originalRows(ids), let date = rows.first?.start else { return nil }
+        start = date
+        clips = rows.filter(\.summaryReady)
+        excluded = rows.filter { !$0.participates }.count
+        missing = rows.count - clips.count - excluded
+    }
+}
+
 /// Search the local, participating originals. Only short verbatim windows are
 /// returned, with an anchor in the original UTF-8 buffer for optional playback.
 struct Recall {

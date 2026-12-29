@@ -2,6 +2,8 @@ import SwiftUI
 
 struct RecallPage: View {
     @State var question: String
+    var recordingIDs: [String]? = nil
+    @State private var recording: RecordingSearch?
     @EnvironmentObject private var book: JournalStore
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var manualScope: Recall.Scope?
@@ -17,20 +19,29 @@ struct RecallPage: View {
         let text: String
         let scope: Recall.Scope
         let period: DateInterval?
+        let recordingIDs: [String]?
         let revision: UInt
         var tooLong: Bool { text.count > 256 || text.utf8.count > 1024 }
     }
 
     var body: some View {
         let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        let scope = manualScope ?? Recall.Scope.suggested(for: text)
+        let scope = recordingIDs == nil ? (manualScope ?? Recall.Scope.suggested(for: text)) : .all
         let request = Lookup(text: text, scope: scope, period: scope.interval(selected: book.day),
-                             revision: book.archiveRevision)
+                             recordingIDs: recordingIDs, revision: book.archiveRevision)
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 input(scope)
                 if !book.ready || book.demo {
                     ContentUnavailableView("暂时无法查找", systemImage: "lock")
+                } else if recordingIDs != nil && displayed?.revision != book.archiveRevision {
+                    ProgressView("正在核对录音…")
+                } else if recordingIDs != nil && recording == nil {
+                    ContentUnavailableView("连续片段已变化", systemImage: "arrow.clockwise",
+                                           description: Text("请返回片段列表重新打开全文。"))
+                } else if recording?.clips.isEmpty == true {
+                    ContentUnavailableView("没有可查的原文", systemImage: "text.quote",
+                                           description: Text("仅查已转写且允许参与整理的片段。"))
                 } else if text.isEmpty {
                     examples
                 } else if request.tooLong {
@@ -40,16 +51,16 @@ struct RecallPage: View {
                 } else if hits.isEmpty {
                     ContentUnavailableView("没有找到相关原文", systemImage: "text.magnifyingglass",
                                            description: Text(words.isEmpty ? "加上课程名、人名或一件具体的事。" :
-                                                                "试试原话里的词，或换个录音日期。"))
+                                               recordingIDs == nil ? "试试原话里的词，或换个录音日期。" : "试试这次录音里提到的词。"))
                 } else {
                     results
                 }
             }.padding(18).frame(maxWidth: 680)
         }
         .background(Palette.paper)
-        .accessibilityHidden(selection != nil)
+        .accessibilityHidden(selection != nil || opened != nil)
         .scrollDismissesKeyboard(.interactively)
-        .navigationTitle("问记录")
+        .navigationTitle(recordingIDs == nil ? "问记录" : "问这次录音")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if typing {
@@ -67,16 +78,30 @@ struct RecallPage: View {
         }
         .task(id: request) {
             showPartial = false
-            guard !request.text.isEmpty, !request.tooLong, !book.demo, book.ready,
-                  request.scope == .all || request.period != nil else {
+            guard !book.demo, book.ready, request.scope == .all || request.period != nil else {
+                words = []; hits = []; recording = nil; displayed = request
+                return
+            }
+            let originals = book.archive.clips
+            if let ids = request.recordingIDs,
+               displayed?.revision != request.revision || displayed?.recordingIDs != ids {
+                let current = await Task.detached(priority: .userInitiated) {
+                    RecordingSearch(ids: ids, in: originals)
+                }.value
+                guard !Task.isCancelled, book.archiveRevision == request.revision else { return }
+                recording = current
+            } else if request.recordingIDs == nil {
+                recording = nil
+            }
+            let candidates = request.recordingIDs == nil ? originals : (recording?.clips ?? [])
+            guard !request.text.isEmpty, !request.tooLong, !candidates.isEmpty else {
                 words = []; hits = []; displayed = request
                 return
             }
             do { try await Task.sleep(for: .milliseconds(260)) } catch { return }
-            let originals = book.archive.clips
             let work = Task.detached(priority: .userInitiated) {
                 let recall = Recall(request.text)
-                return (recall.words, recall.find(in: originals, during: request.period))
+                return (recall.words, recall.find(in: candidates, during: request.period))
             }
             let result = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
             guard !Task.isCancelled, book.archiveRevision == request.revision else { return }
@@ -101,6 +126,21 @@ struct RecallPage: View {
                 }
             }.frame(minHeight: 44)
             Divider()
+            if recordingIDs != nil {
+                Label("只在这次录音中查找", systemImage: "waveform").font(.subheadline.weight(.medium))
+                if let recording, displayed?.revision == book.archiveRevision {
+                    Text(Clock.format(recording.start, "M月d日 HH:mm") + " · 可查 \(recording.clips.count) 段" +
+                         " · 待转写 \(recording.missing) 段 · 已排除 \(recording.excluded) 段")
+                        .font(.footnote).foregroundStyle(Palette.detail)
+                }
+            } else {
+                dateScope(scope)
+            }
+        }.paperPanel(16)
+    }
+
+    private func dateScope(_ scope: Recall.Scope) -> some View {
+        Group {
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
                 : AnyLayout(HStackLayout(spacing: 10))
             layout {
@@ -119,7 +159,7 @@ struct RecallPage: View {
                 Label("本机查找", systemImage: "iphone").foregroundStyle(Palette.detail)
             }.font(.subheadline.weight(.medium))
             Text("只查允许参与整理的录音原文和手记。").font(.footnote).foregroundStyle(Palette.detail)
-        }.paperPanel(16)
+        }
     }
 
     private func title(_ scope: Recall.Scope) -> String {
@@ -129,7 +169,9 @@ struct RecallPage: View {
     private var examples: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("试着问").font(.headline)
-            ForEach(["作业什么时候交？", "上次会议定在哪里？", "昨天讨论了哪些实验？"], id: \.self) { example in
+            let questions = recordingIDs == nil ? ["作业什么时候交？", "上次会议定在哪里？", "昨天讨论了哪些实验？"]
+                : ["作业什么时候交？", "考试范围是什么？", "实验有什么要求？"]
+            ForEach(questions, id: \.self) { example in
                 Button {
                     typing = false
                     question = example

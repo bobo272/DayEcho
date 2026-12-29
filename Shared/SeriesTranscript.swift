@@ -1,6 +1,15 @@
 #if !os(watchOS)
 import Foundation
 
+extension PlaybackSeries {
+    /// A later transfer can extend either end of a recording, never the selection already open.
+    func originalRows(_ ids: [String]) -> ArraySlice<Clip>? {
+        guard let first = ids.first, let start = rows.firstIndex(where: { $0.id == first }) else { return nil }
+        let selected = rows[start...].prefix(ids.count)
+        return selected.map(\.id) == ids ? selected : nil
+    }
+}
+
 /// A temporary reading view of one linked recording. Never infer times from text length.
 struct SeriesTranscript: Sendable {
     struct Line: Identifiable, Sendable {
@@ -26,9 +35,8 @@ struct SeriesTranscript: Sendable {
     init?(_ series: PlaybackSeries, original: [String]? = nil) {
         let rows: ArraySlice<Clip>
         if let original {
-            guard let first = original.first, let start = series.rows.firstIndex(where: { $0.id == first }) else { return nil }
-            rows = series.rows[start...].prefix(original.count)
-            guard rows.map(\.id) == original else { return nil }
+            guard let selection = series.originalRows(original) else { return nil }
+            rows = selection
         } else { rows = series.rows[...] }
         guard let first = rows.first else { return nil }
         var lines = [Line]()

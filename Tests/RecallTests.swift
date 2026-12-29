@@ -6,6 +6,58 @@ final class RecallTests: XCTestCase {
         Clip(id: id, start: Clock.parse(day)!, duration: 300, origin: "Apple Watch", text: text)
     }
 
+    func testRecordingSearchStaysWithinTheOpenedPartsAndCurrentPermission() throws {
+        let ids = (0..<6).map { _ in UUID() }
+        var clips = ids.enumerated().map { i, id in
+            var part = row(id.uuidString, "第 \(i + 1) 份作业周五交。")
+            part.start.addTimeInterval(Double(300 * i))
+            if i > 0 { part.previousClipID = ids[i - 1] }
+            return part
+        }
+        clips[2].text = ""
+        clips[3].excludedFromSummary = true
+        clips.append(row(UUID().uuidString, "其他课的作业周四交。", day: "2026-12-28 14:00"))
+        let opened = Array(ids[1...4]).map(\.uuidString)
+        func search() throws -> RecordingSearch {
+            try XCTUnwrap(RecordingSearch(ids: opened, in: clips.reversed()))
+        }
+        var result = try search()
+        XCTAssertEqual(result.start, clips[1].start)
+        XCTAssertEqual(result.missing, 1)
+        XCTAssertEqual(result.excluded, 1)
+        let question = Recall("作业什么时候交？")
+        XCTAssertEqual(Set(question.find(in: result.clips).map(\.id)), [opened[0], opened[3]])
+        clips[1].excludedFromSummary = true
+        clips[4].excludedFromSummary = true
+        result = try search()
+        XCTAssertEqual(result.excluded, 3)
+        XCTAssertTrue(question.find(in: result.clips).isEmpty)
+        clips[3].text = "重新转写的作业周四交。"
+        XCTAssertTrue(try search().clips.isEmpty)
+        clips[2].text = "实验作业周一交。"
+        XCTAssertEqual(try question.find(in: search().clips).map(\.id), [opened[1]])
+    }
+
+    func testRecordingSearchFailsClosedOnAnInvalidOrAmbiguousChain() {
+        let ids = (0..<3).map { _ in UUID() }
+        let names = ids.map(\.uuidString)
+        let first = row(names[0], "上课")
+        var second = row(names[1], "作业", day: "2026-12-28 09:05")
+        var third = row(names[2], "考试", day: "2026-12-28 09:10")
+        second.previousClipID = ids[0]
+        third.previousClipID = ids[1]
+        let all = [first, second, third]
+        for selection in [[], [first.id], [first.id, third.id], [second.id, first.id], [first.id, first.id]] {
+            XCTAssertNil(RecordingSearch(ids: selection, in: all))
+        }
+        XCTAssertNil(RecordingSearch(ids: names, in: [first, third]))
+        var alternative = second
+        alternative.id = UUID().uuidString
+        XCTAssertNil(RecordingSearch(ids: names, in: all + [alternative]))
+        second.hasAudio = false
+        XCTAssertNil(RecordingSearch(ids: names, in: [first, second, third]))
+    }
+
     func testKeepsExactOriginalAndSeeksToMatchingPassage() throws {
         let intro = "上节课我们学过组合数学。"
         let middle = "离散数学作业本周四晚八点交。"
