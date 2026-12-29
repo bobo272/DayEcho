@@ -13,10 +13,49 @@ struct PlaybackSeries {
         guard let links = Links(clips, day: day), var first = links.byID[id] else { return nil }
         while let key = first.previousClipID?.uuidString, let prior = links.byID[key],
               links.successor(prior)?.id == first.id { first = prior }
+        self.init(startingAt: first.id, links: links)
+    }
+
+    /// Walk forward from an already identified head. A day can share one link index.
+    init?(startingAt id: String, links: Links) {
+        guard let first = links.byID[id] else { return nil }
         var chain = [first]
         while let last = chain.last, let next = links.successor(last) { chain.append(next) }
         guard chain.count > 1 else { return nil }
         rows = chain
+    }
+
+    var duration: TimeInterval { rows.reduce(0) { $0 + $1.duration } }
+    var markCount: Int { rows.reduce(0) { $0 + $1.markedSeconds.count } }
+
+    struct Mark: Identifiable, Equatable, Sendable {
+        let clip: String
+        let part: Int
+        let point: Int
+        let elapsed: Int
+        let excerpt: String?
+        let excluded: Bool
+        var id: String { "\(clip)/\(point)" }
+    }
+
+    /// Only build snippets on opening the recording. The elapsed time is for display.
+    /// Playback always uses the original file ID and the local mark.
+    func marks() -> [Mark] {
+        var result = [Mark]()
+        var elapsed: TimeInterval = 0
+        for (index, row) in rows.enumerated() {
+            if Task.isCancelled { return [] }
+            defer { elapsed += row.duration }
+            let points = row.markedSeconds
+            guard !points.isEmpty else { continue }
+            let passages = row.passages()
+            for point in points {
+                result.append(.init(clip: row.id, part: index + 1, point: point,
+                                    elapsed: Int(elapsed + Double(point)), excerpt: passages.nearMark(point),
+                                    excluded: !row.participates))
+            }
+        }
+        return result
     }
 
     struct Links {

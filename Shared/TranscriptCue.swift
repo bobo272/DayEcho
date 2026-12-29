@@ -69,6 +69,14 @@ extension Clip {
 }
 
 extension Array where Element == TranscriptPassage {
+    /// Cues are normally spaced by at most ten seconds of speech. After a long
+    /// pause, avoid attaching a misleading quote to an unrelated bookmark.
+    func nearMark(_ point: Int) -> String? {
+        guard let row = last(where: { $0.start < Double(point) + 1 }),
+              row.start >= Double(point) - 12 else { return nil }
+        return JournalSearch.excerpt(row.text, words: [])
+    }
+
     func matching(_ query: String) -> [TranscriptPassage] {
         let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty else { return self }
