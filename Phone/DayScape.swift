@@ -40,7 +40,7 @@ struct DayHeading: View {
     var journal: Bool
     var shortScreen: Bool
 
-    private var shortHeading: Bool { verticalSize == .compact || (journal && shortScreen) }
+    private var shortHeading: Bool { verticalSize == .compact || shortScreen }
     private var lowerInset: CGFloat {
         if shortHeading { return 48 }
         if typeSize.isAccessibilitySize { return 84 }
@@ -49,7 +49,8 @@ struct DayHeading: View {
     private var today: Bool { Calendar.current.isDateInToday(book.day) }
 
     var body: some View {
-        let rows = book.rows
+        let timeline = book.timeline
+        let rows = timeline.rows
         let recorded = rows.reduce(0) { $0 + $1.duration }
         let duration = max(0, Int(exactly: recorded.rounded()) ?? 0)
         let ready = rows.filter(\.ready).count
@@ -96,8 +97,11 @@ struct DayHeading: View {
                     Label(book.watch, systemImage: "applewatch")
                         .font(.subheadline.weight(.medium))
                 } else {
-                    let count = "\(rows.count) 条记录"
-                    let progress = "\(ready) 条" + (hasNotes ? "有文字" : "已转写")
+                    let grouped = timeline.cardCount != rows.count
+                    let count = "\(timeline.cardCount)" + (grouped && !hasNotes ? " 条录音" : " 条记录")
+                    let progress = grouped
+                        ? "\(ready)/\(rows.count)" + (hasNotes ? " 条有文字" : " 段已转写")
+                        : "\(ready) 条" + (hasNotes ? "有文字" : "已转写")
                     ViewThatFits(in: .horizontal) {
                         Text(count + "  ·  " + progress).fixedSize()
                         Text(count + "\n" + progress)
