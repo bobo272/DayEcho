@@ -4,11 +4,22 @@ struct ConversationPage: View {
     @ObservedObject var voices: ConversationStore
     @EnvironmentObject private var book: JournalStore
     @Environment(\.scenePhase) private var phase
-    @State private var mode = Mode.context
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var chosenMode: Mode?
     @State private var sample: Clip?
     @State private var forget = false
     @State private var destination: Destination?
-    private enum Mode: String, CaseIterable { case context = "对话", mine = "可能是我", review = "待核对" }
+    private enum Mode: String, CaseIterable {
+        case exchange = "有来回", context = "前后文", mine = "可能是我", review = "待核对"
+        var explanation: String {
+            switch self {
+            case .exchange: "附近至少出现两次交替发言。无法判断双方是否在交谈，电视或路人也可能被计入。"
+            case .context: "在同一次连续录音里，向前保留 30 秒、向后保留 60 秒。点开定位到起点，播放时可继续回听整段。"
+            case .mine: "估算的发言时间，不能用来确认身份。重叠或过短的声音可能无法匹配。"
+            case .review: "已分析但未匹配本人或上下文的整段录音。其他片段仍在时间线中。"
+            }
+        }
+    }
     private struct Destination: Identifiable {
         let clip: Clip
         let time: Double?
@@ -81,7 +92,8 @@ struct ConversationPage: View {
             Button("确认删除声纹", role: .destructive) { voices.forget() }
         } message: { Text("原录音、转写和日志都会保留。") }
         .onChange(of: phase) { _, state in if state == .background { voices.stop() } }
-        .onChange(of: book.key) { _, _ in voices.stop() }
+        .onChange(of: book.key) { _, _ in voices.stop(); chosenMode = nil }
+        .onChange(of: voices.enrolled) { _, _ in chosenMode = nil }
         .onDisappear { voices.stop() }
     }
 
@@ -138,12 +150,23 @@ struct ConversationPage: View {
         if clips.count > waiting.count {
             let groups = ConversationFocus.project(rows: clips, hits: voices.hits.mapValues(\.owner),
                                                    different: voices.hits.mapValues(\.different))
-            let items = locations(clips, groups: groups)
+            let hasExchange = groups.values.contains { !$0.exchanges.isEmpty }
+            let mode = chosenMode ?? (hasExchange ? .exchange : .context)
+            let items = locations(clips, groups: groups, mode: mode)
+            let picker = Picker("显示范围", selection: Binding(get: { mode }, set: { chosenMode = $0 })) {
+                ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
             Section {
-                Picker("显示范围", selection: $mode) {
-                    ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented)
-                if items.isEmpty {
+                if typeSize.isAccessibilitySize { picker.pickerStyle(.menu) }
+                else { picker.pickerStyle(.segmented) }
+                if mode == .exchange {
+                    if items.isEmpty {
+                        Text("暂未找到明显的接话，可到「前后文」回听。").foregroundStyle(.secondary)
+                    } else {
+                        Label("疑似交谈 · \(items.count) 处", systemImage: "bubble.left.and.bubble.right")
+                            .font(.headline).accessibilityIdentifier("voiceExchanges")
+                    }
+                } else if items.isEmpty {
                     Text(mode == .review ? "已分析的录音中暂无待核对片段。" : "暂未匹配到你的声音，原录音仍可回听。")
                         .foregroundStyle(.secondary)
                 }
@@ -153,15 +176,16 @@ struct ConversationPage: View {
                         destination = Destination(clip: item.clip, time: item.range.start)
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
-                            Label(item.label, systemImage: "headphones").font(.subheadline.weight(.medium))
-                            Text(item.snippet).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                            Label(item.label, systemImage: "headphones")
+                                .font(.subheadline.weight(.medium)).monospacedDigit().foregroundStyle(Palette.ink)
+                            Text(item.snippet).font(.subheadline).foregroundStyle(Palette.detail).lineLimit(2)
                         }
-                    }.accessibilityIdentifier("voiceResult-\(i)")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityIdentifier("voiceResult-\(i)")
                 }
             } footer: {
-                Text(mode == .context ? "在同一次连续录音里，向前保留 30 秒、向后保留 60 秒。点开定位到起点，播放时可继续回听整段。"
-                     : mode == .mine ? "估算的发言时间，不能用来确认身份。重叠或过短的声音可能无法匹配。"
-                     : "已分析但未匹配本人或上下文的整段录音。其他片段仍在时间线中。")
+                Text(mode.explanation)
             }
         }
     }
@@ -177,7 +201,8 @@ struct ConversationPage: View {
         var snippet: String {
             guard clip.ready else { return "回听原声" }
             let passages = clip.passages()
-            if let match = passages.last(where: { $0.start <= range.start }) ?? passages.first,
+            if let match = passages.last(where: { $0.start <= range.start && range.start - $0.start <= 12 })
+                ?? passages.first(where: { $0.start > range.start && $0.start - range.start <= 12 }),
                match.start < range.end {
                 return "附近原文 · " + match.text
             }
@@ -185,12 +210,13 @@ struct ConversationPage: View {
         }
     }
 
-    private func locations(_ clips: [Clip], groups: [String: ConversationFocus.Result]) -> [Location] {
+    private func locations(_ clips: [Clip], groups: [String: ConversationFocus.Result], mode: Mode) -> [Location] {
         var items: [Location] = []
         for clip in clips {
             guard let group = groups[clip.id] else { continue }
             let spans: [ConversationFocus.Span]
             switch mode {
+            case .exchange: spans = group.exchanges
             case .context: spans = group.conversations
             case .mine: spans = group.owner
             case .review: spans = group.conversations.isEmpty ? [.init(start: 0, end: clip.duration)] : []
