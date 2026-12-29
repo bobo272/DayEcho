@@ -12,6 +12,12 @@ final class JournalStore: ObservableObject {
             cachedTimeline = nil
             transcriptHistory = nil
             incomingHistory = nil
+            if !preferredClips.isEmpty {
+                let ids = preferredClips
+                let pending = archive.clips.lazy.filter { ids.contains($0.id) && $0.awaitingTranscript }
+                let remaining = Set(pending.map(\.id))
+                if remaining != ids { preferredClips = remaining }
+            }
         }
     }
     @Published var day = Date.now
@@ -38,6 +44,7 @@ final class JournalStore: ObservableObject {
         return lastReport
     }
     @Published var activeID: String?
+    @Published private(set) var preferredClips = Set<String>()
     @Published var writingDay: String?
     @Published private(set) var retrievingResult = false
     @Published var service: Pairing?
@@ -664,6 +671,18 @@ final class JournalStore: ObservableObject {
         waitingForMac = false
         enqueue()
     }
+
+    func prioritize(_ series: PlaybackSeries) {
+        guard ready, !demo, let first = series.ids.first,
+              let live = timeline.recordings[first], live.ids == series.ids else { return }
+        let selected = series.pending(excluding: activeID).intersection(live.pending(excluding: activeID))
+        guard !selected.isEmpty else { return }
+        preferredClips = selected
+        enqueue()
+    }
+
+    func clearPriority() { preferredClips.removeAll() }
+
     func enqueue() {
         guard ready, !demo else { return }
         processing.enqueue { [weak self] in
@@ -677,7 +696,7 @@ final class JournalStore: ObservableObject {
             if !uploading || (lastFailure?.timeIntervalSinceNow ?? -90) <= -60 { waitingForMac = false }
             while !demo, !Task.isCancelled,
                   let clip = archive.nextTranscription(uploading: uploading, waitingForMac: waitingForMac,
-                                                       waitingForModel: waitingForModel) {
+                                                       waitingForModel: waitingForModel, preferred: preferredClips) {
                 transcriptProgress = nil
                 activeID = clip.id
                 let file = Files.audio(clip.id)
