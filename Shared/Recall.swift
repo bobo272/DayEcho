@@ -71,6 +71,8 @@ struct Recall {
     private let wantsPlace: Bool
     private let latest: Bool
     private let earliest: Bool
+    private static let timeHint = try? NSRegularExpression(
+        pattern: "(周|星期|礼拜)[一二三四五六日天末]|[0-9零一二三四五六七八九十]+[点时日月号]|[0-9]:[0-9]|上午|下午|明天|后天|今晚")
     private static let alternatives = ["高数": "高等数学", "线代": "线性代数", "计组": "计算机组成原理",
                                        "计网": "计算机网络", "见面": "碰头", "周会": "例会"]
 
@@ -207,9 +209,8 @@ struct Recall {
                     if phrase == nil { phrase = pair.lowerBound }
                     score += 3
                 }
-                let time = wantsTime && window.range(
-                    of: "(周|星期|礼拜)[一二三四五六日天末]|[0-9零一二三四五六七八九十]+[点时日月号]|[0-9]:[0-9]|上午|下午|明天|后天|今晚",
-                    options: .regularExpression) != nil
+                let time = wantsTime && Self.timeHint?.firstMatch(
+                    in: String(window), range: NSRange(location: 0, length: window.utf16.count)) != nil
                 let place = wantsPlace && ["楼", "室", "路", "馆", "校区", "大厅", "线上"].contains(where: window.contains)
                 if time { score += 12 }
                 if place {
@@ -241,6 +242,15 @@ struct Recall {
             if let exact = text.range(of: word, options: .literal, range: range) { return exact.lowerBound }
             return alternatives[word].flatMap { text.range(of: $0, options: .literal, range: range)?.lowerBound }
         }
+        // Rule out an absent ASCII initial before doing a case- and width-insensitive search.
+        // Only skip basic Han and common punctuation. Any other Unicode needs the full matcher.
+        if let first = word.utf8.first, !text[range].unicodeScalars.contains(where: { c in
+            if c.isASCII { return (c.value | 0x20) == (UInt32(first) | 0x20) }
+            switch c {
+            case "\u{4E00}"..."\u{9FFF}", "，", "。", "、", "！", "？", "：", "；": return false
+            default: return true
+            }
+        }) { return nil }
         func identifier(_ c: Character) -> Bool {
             let narrow = c.isASCII ? c : (String(c).folding(options: .widthInsensitive, locale: .current).first ?? c)
             return narrow.isASCII && (narrow.isNumber || narrow.isLetter || "_+#".contains(narrow))

@@ -76,6 +76,34 @@ final class RecallTests: XCTestCase {
         XCTAssertTrue(hit.missingWords.contains("张教授"))
     }
 
+    func testMixedWidthIdentifiersKeepTheOriginalSpellingAndCue() throws {
+        let lead = String(repeating: "中文，。！？；、：基础词汇", count: 20) + "🧑🏽‍🎓e\u{301} "
+        for (query, token) in [("M42", "Ｍ４２"), ("C++", "Ｃ＋＋"), ("gpu", "GPU"),
+                               ("CORE_data", "ＣＯＲＥ＿data"), ("a72_99", "A72_99")] {
+            var item = row("match", lead + token + " 的使用说明。")
+            item.cues = [.init(milliseconds: 0, utf8Offset: 0),
+                         .init(milliseconds: 18_500, utf8Offset: lead.utf8.count)]
+            let longer = row("other", "参考 " + token + "0。")
+            let hits = Recall(query).find(in: [longer, item])
+            XCTAssertEqual(hits.map(\.id), ["match"], query)
+            let first = try XCTUnwrap(hits.first)
+            XCTAssertTrue(first.excerpt.contains(token), query)
+            XCTAssertEqual(first.offset, 18.5, query)
+        }
+    }
+
+    func testTimeClueWithinAUnicodeWindowStillOutranksANewerVagueMention() {
+        let lead = String(repeating: "🌕上课笔记", count: 48)
+        let newer = row("new", lead + "作业要求稍后通知。", day: "2026-12-29 09:00")
+        let question = Recall("作业什么时候交？")
+        for time in ["周五", "星期一", "15:30", "八点", "三月", "今晚", "后天"] {
+            let earlier = row("old", lead + "作业要求" + time + "提交。")
+            XCTAssertEqual(question.find(in: [newer, earlier]).first?.id, "old", time)
+        }
+        let outside = row("elsewhere", "周五" + lead + "作业要求稍后通知。")
+        XCTAssertEqual(question.find(in: [outside, newer]).first?.id, "new")
+    }
+
     func testAnswerSurvivesWindowEndAndPartialIdentifiersCannotAnchorPlayback() throws {
         let prefix = String(repeating: "前", count: 176)
         let line = row("line", prefix + "M42 的焦距是二百毫米。" + String(repeating: "星", count: 220))
