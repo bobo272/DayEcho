@@ -1,0 +1,105 @@
+#if !os(watchOS)
+import XCTest
+@testable import DayEchoCore
+
+final class ConversationFocusTests: XCTestCase {
+    private func span(_ start: Double, _ end: Double) -> ConversationFocus.Span {
+        .init(start: start, end: end)
+    }
+
+    func testUnorderedWindowsAndOneSecondGapMergeWithoutShorteningOwnerSpeech() {
+        let matches = [span(53, 56), span(40, 50), span(42, 44), span(49, 52), span(40, 50), span(57.1, 58)]
+        let result = ConversationFocus.group(matches, duration: 180)
+        XCTAssertEqual(result.owner, [span(40, 56), span(57.1, 58)])
+        XCTAssertEqual(result.conversations, [span(10, 118)])
+    }
+
+    func testTouchingContextMergesButActualBreakSeparatesConversations() {
+        let result = ConversationFocus.group([span(-1, 10), span(100, 110), span(200.5, 225)], duration: 220)
+        XCTAssertEqual(result.owner, [span(0, 10), span(100, 110), span(200.5, 220)])
+        XCTAssertEqual(result.conversations, [span(0, 170), span(170.5, 220)])
+    }
+
+    func testInvalidOrOutOfRangeMatchesCannotCreateContext() {
+        let invalid = [span(.nan, 4), span(1, .infinity), span(-.infinity, 5),
+                       span(-4, 0), span(15, 20), span(7, 7), span(9, 6)]
+        let empty = ConversationFocus.Result(owner: [], conversations: [])
+        XCTAssertEqual(ConversationFocus.group(invalid, duration: 15), empty)
+        XCTAssertEqual(ConversationFocus.group([], duration: 15), empty)
+        for duration in [Double.nan, .infinity, -1, 0] {
+            XCTAssertEqual(ConversationFocus.group([span(0, 1)], duration: duration), empty)
+        }
+    }
+
+    func testQuestionAndReplySurviveAcrossFiveMinuteFileBoundary() {
+        let result = ConversationFocus.group([span(298, 304)], duration: 600)
+        XCTAssertEqual(ConversationFocus.slices(result.owner, offset: 0, duration: 300), [span(298, 300)])
+        XCTAssertEqual(ConversationFocus.slices(result.owner, offset: 300, duration: 300), [span(0, 4)])
+        XCTAssertEqual(ConversationFocus.slices(result.conversations, offset: 0, duration: 300), [span(268, 300)])
+        XCTAssertEqual(ConversationFocus.slices(result.conversations, offset: 300, duration: 300), [span(0, 64)])
+    }
+
+    func testSlicesSkipBoundaryTouchesAndInvalidOffsets() {
+        let spans = [span(1, 10), span(11, 14), span(17, 22), span(30, 32)]
+        XCTAssertEqual(ConversationFocus.slices(spans, offset: 10, duration: 20), [span(1, 4), span(7, 12)])
+        for offset in [Double.nan, .infinity, -1] {
+            XCTAssertEqual(ConversationFocus.slices(spans, offset: offset, duration: 20), [])
+        }
+    }
+
+    private func linkedFiles() -> [Clip] {
+        let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(3600)
+        let ids = [UUID(), UUID(), UUID()]
+        return ids.enumerated().map { i, id in
+            Clip(id: id.uuidString, start: start.addingTimeInterval(Double(i) * 30),
+                 duration: 30, origin: "Apple Watch", previousClipID: i > 0 ? ids[i - 1] : nil)
+        }
+    }
+
+    func testProjectionKeepsNeighboringContextAndClipsOwnerToFile() {
+        let rows = linkedFiles(), ids = rows.map(\.id)
+        let result = ConversationFocus.project(rows: rows, hits: [
+            ids[0]: [], ids[1]: [span(4, 6), span(31, 40)], ids[2]: []
+        ])
+        XCTAssertEqual(result[ids[0]], ConversationFocus.Result(owner: [], conversations: [span(4, 30)]))
+        XCTAssertEqual(result[ids[1]], ConversationFocus.Result(owner: [span(4, 6)], conversations: [span(0, 30)]))
+        XCTAssertEqual(result[ids[2]], ConversationFocus.Result(owner: [], conversations: [span(0, 30)]))
+    }
+
+    func testProjectionCannotBridgeAnUnscannedOrFailedFile() {
+        let rows = linkedFiles(), ids = rows.map(\.id)
+        let result = ConversationFocus.project(rows: rows, hits: [ids[0]: [span(28, 30)], ids[2]: []])
+        XCTAssertEqual(result[ids[0]]?.conversations, [span(0, 30)])
+        XCTAssertNil(result[ids[1]])
+        XCTAssertEqual(result[ids[2]]?.conversations, [])
+    }
+
+    func testProjectionRequiresAnExplicitContinuousLink() {
+        var rows = linkedFiles()
+        let hits = [rows[0].id: [span(28, 30)], rows[1].id: [], rows[2].id: []]
+        rows[1].previousClipID = nil
+        XCTAssertEqual(ConversationFocus.project(rows: rows, hits: hits)[rows[1].id]?.conversations, [])
+        rows[1].previousClipID = UUID(uuidString: rows[0].id)
+        rows[1].start.addTimeInterval(1)
+        XCTAssertEqual(ConversationFocus.project(rows: rows, hits: hits)[rows[1].id]?.conversations, [])
+    }
+
+    func testUnscannedBranchStillPreventsAmbiguousContinuation() {
+        var rows = linkedFiles()
+        let hits = [rows[0].id: [span(28, 30)], rows[1].id: []]
+        rows[2].previousClipID = rows[1].previousClipID
+        XCTAssertEqual(ConversationFocus.project(rows: rows, hits: hits)[rows[1].id]?.conversations, [])
+    }
+
+    func testLongRecordingStaysStandaloneEvenIfLinked() {
+        var rows = linkedFiles()
+        rows[0].duration = 600
+        rows[1].start = rows[0].start.addingTimeInterval(600)
+        let result = ConversationFocus.project(rows: Array(rows.prefix(2)), hits: [
+            rows[0].id: [span(590, 595)], rows[1].id: []
+        ])
+        XCTAssertEqual(result[rows[0].id]?.conversations, [span(560, 600)])
+        XCTAssertEqual(result[rows[1].id]?.conversations, [])
+    }
+}
+#endif

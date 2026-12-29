@@ -58,6 +58,26 @@ final class JournalFlow: XCTestCase {
         XCTAssertTrue(row.label.contains("不参与整理"))
     }
 
+    func testOwnerVoice() {
+        launch()
+        defer { app.terminate() }
+        tap("dayConversations")
+        tap("voiceSample-00000000-0000-4000-8000-000000000123")
+        tap("确认是我独自说话")
+        XCTAssertTrue(app.buttons["scanVoices"].waitForExistence(timeout: 45))
+        app.terminate()
+        launch()
+        tap("dayConversations")
+        tap("scanVoices")
+        XCTAssertTrue(app.buttons["voiceResult-0"].waitForExistence(timeout: 45))
+        tap("voiceResult-0")
+        tap("clipEditorClose")
+        tap("forgetVoice")
+        tap("确认删除声纹")
+        XCTAssertTrue(app.buttons["voiceSample-00000000-0000-4000-8000-000000000123"]
+            .waitForExistence(timeout: 8))
+    }
+
     func testDayChangeAndLargeText() {
         launch(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"])
         defer { app.terminate() }

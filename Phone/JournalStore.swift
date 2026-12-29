@@ -4,6 +4,7 @@ import BackgroundTasks
 
 @MainActor
 final class JournalStore: ObservableObject {
+    let conversations = ConversationStore()
     private(set) var archiveRevision: UInt = 0
     @Published var archive = Archive() {
         didSet {
@@ -53,7 +54,12 @@ final class JournalStore: ObservableObject {
         return localModel?.label ?? "检查普通话模型…"
     }
     @Published var demo = false {
-        didSet { if demo { processing.cancel() } else { enqueue() } }
+        didSet {
+            if demo {
+                conversations.stop()
+                processing.cancel()
+            } else { enqueue() }
+        }
     }
     @Published var tab = 0
     @Published var health: Gateway.Health?
@@ -558,6 +564,7 @@ final class JournalStore: ObservableObject {
         // Commit the refusal of later Watch copies before removing any audio. Startup
         // retries this cleanup if iOS terminates the app between these two steps.
         try commit(next)
+        conversations.discard(review.ids)
         do {
             try await Task.detached(priority: .userInitiated) {
                 try AudioCopies.remove(review.ids, root: root, incoming: incoming)
@@ -575,6 +582,7 @@ final class JournalStore: ObservableObject {
         } else { next.remove(clip.id) }
         do {
             try commit(next)
+            conversations.discard([clip.id])
             try AudioCopies.remove([clip.id], root: Files.root, incoming: Files.incoming)
         } catch { message = "删除未完整执行。\(error.localizedDescription)" }
     }
