@@ -37,7 +37,10 @@ Short replies, overlapping speech, distance and recorded voices can cause errors
 
 ## Listen across the parts of a class
 
-On Apple Watch, DayEcho splits long recordings into files of up to about five minutes. On iPhone, open a linked recording and tap **连续片段** to see the parts in order, with transcript previews, bookmarks and resume positions. Pick a part, then tap play in the detail screen.
+Apple Watch splits long recordings into files of up to about five minutes. The iPhone timeline groups linked parts on the same day into a single **连续录音** card. Selecting a time period or a filter shows individual matches. Counts and journal selection still apply to individual parts.
+
+- Open the card to see all bookmarks. A mark 42 seconds into the thirteenth five-minute file appears at `1:00:42`. Tap it to open part 13 at the 37-second point, then tap play. Opening a mark preserves the previous resume position until you play. Marks remain usable without nearby timed text.
+- Choose **片段** to see previews and resume positions. Long-press any part to favorite it, change its journal selection or share its text. If there are no bookmarks, the list opens directly. From an individual file, tap **连续片段** to switch parts.
 
 - Enable **播完接下一段** to continue at the start of the next part when the current one finishes. This switch is off by default. Closing the detail screen, editing the transcript or an audio interruption turns it off. New arrivals stay outside the current playback queue.
 - Only new recordings with explicit split information can link. A silence that closes the recording, a date boundary, a missing part or a separate recording breaks the sequence. Earlier recordings and imported files stay separate. Each recording keeps its own sharing preferences.
@@ -46,7 +49,7 @@ On Apple Watch, DayEcho splits long recordings into files of up to about five mi
 
 ## Find a sentence in a long recording
 
-Open a linked recording, tap **连续片段 → 全文** and enter a phrase or the clock time of the recording, such as `09:12`. Tap the play icon beside a passage to hear it. If timestamps are unavailable or you have edited the transcript, playback starts at the beginning of that part. Search can follow a word across two neighboring passages. It stops at a missing transcript.
+Tap **查看和搜索全文** on the recording card or **连续片段 → 全文** in an individual file. Enter a phrase or the recording time, such as `09:12`. Tap the play icon beside a passage to open that location. If timestamps are unavailable, playback starts at the beginning of that part. Search can follow a word across two neighboring passages. It stops at a missing transcript.
 
 - Clear the search to export text. The button shows the number of included, transcribed parts. The exported text retains part numbers and recording times. It contains no audio, favorites, bookmarks or playback positions.
 - Excluded text is searchable on this phone and labeled **不导出**. Open the reader again to include parts that arrived while you were reading. Review the text before sharing.

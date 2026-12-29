@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import uuid
+import wave
 from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -126,6 +127,32 @@ def journal(device):
     return home / "Library/Application Support/DayEcho"
 
 
+def lesson(folder, root):
+    """90 minutes of linked, synthetic audio on today's timeline."""
+    start = datetime.now().replace(hour=9, minute=0, second=0, microsecond=0).timestamp() - 978307200
+    with wave.open(str(folder / "part.wav"), "wb") as out:
+        out.setparams((1, 2, 16000, 0, "NONE", ""))
+        out.writeframes(bytes(32000 * 300))
+    subprocess.run(["/usr/bin/afconvert", "-f", "m4af", "-d", "aac", "-b", "32000",
+                    folder / "part.wav", folder / "part.m4a"], check=True)
+    clips = []
+    for index in range(18):
+        ident = str(uuid.uuid4()).upper()
+        text = "今天从月相变化讲起。" if not index else f"观测记录第 {index + 1} 段。"
+        clip = dict(id=ident, origin="Apple Watch", start=start + index * 300, hasAudio=True,
+                    duration=300, text=text)
+        if index:
+            clip["previousClipID"] = clips[-1]["id"]
+        if index in (0, 12):
+            clip.update(marks=[42], resumeSeconds=97, excludedFromSummary=index == 12,
+                        cues=[dict(milliseconds=0, utf8Offset=0),
+                              dict(milliseconds=40000, utf8Offset=len(text.encode()))],
+                        text=text + ("周五前交观测报告，附两张照片。" if index else "记下月亮升起的方位和时间。"))
+        clips.append(clip)
+        shutil.copyfile(folder / "part.m4a", root / (ident + ".m4a"))
+    return json.dumps(dict(clips=clips, entries={}, deleted=[])).encode()
+
+
 def check(folder, fixture, device):
     # Only replace the device adapter in the scratch copy. Exercise the actual selection,
     # prompt builder and preview sheet even on simulators without Apple Intelligence.
@@ -234,6 +261,13 @@ enum OnDeviceSummary {
     root = journal(device)
     require((root / "timeline.json").read_bytes() == projected, "Filtered preview changed the selection.")
     print("PASS filtered preview keeps the full daily selection and respects exclusions", flush=True)
+
+    payload = lesson(folder, root)
+    (root / "timeline.json").write_bytes(payload)
+    run("testRecordingReview")
+    root = journal(device)
+    require((root / "timeline.json").read_bytes() == payload, "Opening a mark changed a checkpoint or the selection.")
+    print("PASS lesson overview, elapsed bookmark, local seek, transcript and unchanged archive", flush=True)
 
     if (folder / "Phone/VoiceModels.bundle").is_dir():
         from voice_check import fixtures
