@@ -355,8 +355,9 @@ struct Archive: Codable {
             for day in entries.keys.filter({ entries[$0]?.ids.contains(id) == true }) {
                 entries.removeValue(forKey: day)
             }
-            clips.removeAll { $0.id == id }
+            // The caller can pass an ID from the very row being removed.
             deleted.insert(id)
+            clips.removeAll { $0.id == id }
             if let pending = unconfirmedSummaries {
                 for day in pending.keys {
                     guard let range = Clock.interval(day) else { continue }
