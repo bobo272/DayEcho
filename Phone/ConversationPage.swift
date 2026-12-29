@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 struct ConversationPage: View {
@@ -11,8 +12,11 @@ struct ConversationPage: View {
     @State private var sample: Clip?
     @State private var forget = false
     @State private var destination: Destination?
+    @StateObject private var player = ConversationPlayer()
+    @State private var listenFailed = false
     private enum Mode: String, CaseIterable {
         case exchange = "有来回", context = "前后文", mine = "可能是我", review = "待核对"
+        var canListen: Bool { self == .exchange || self == .mine }
         var explanation: String {
             switch self {
             case .exchange: "附近至少出现两次交替发言。无法判断双方是否在交谈，电视或路人也可能被计入。"
@@ -66,7 +70,7 @@ struct ConversationPage: View {
             }
             Section {
                 if voices.enrolled {
-                    Button("删除我的声纹", role: .destructive) { forget = true }
+                    Button("删除我的声纹", role: .destructive) { player.stop(); forget = true }
                         .accessibilityIdentifier("forgetVoice")
                 }
                 if VoiceModelStore.bundled == nil && voices.prepared {
@@ -98,16 +102,33 @@ struct ConversationPage: View {
         .confirmationDialog("删除我的声纹和本次识别结果？", isPresented: $forget, titleVisibility: .visible) {
             Button("确认删除声纹", role: .destructive) { voices.forget() }
         } message: { Text("原录音、转写和日志都会保留。") }
-        .onChange(of: phase) { _, state in if state == .background { voices.stop() } }
+        .alert("暂时无法试听", isPresented: $listenFailed) {
+            Button("好", role: .cancel) {}
+        } message: { Text("请点时间打开原录音，检查对应的片段是否完整。") }
+        .onChange(of: phase) { _, state in
+            if state != .active { player.stop() }
+            if state == .background { voices.stop() }
+        }
+        .onChange(of: book.archiveRevision) { _, _ in player.stop() }
+        .onChange(of: chosenMode) { _, _ in player.stop() }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification).receive(on: RunLoop.main)) { _ in
+            player.stop()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: RunLoop.main)) { event in
+            if event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+                player.stop()
+            }
+        }
         .onChange(of: book.key) { _, _ in
+            player.stop()
             voices.stop()
             choosingTime = false
             window = nil
             chosenMode = nil
         }
-        .onChange(of: window) { _, _ in chosenMode = nil }
-        .onChange(of: voices.enrolled) { _, _ in chosenMode = nil }
-        .onDisappear { voices.stop() }
+        .onChange(of: window) { _, _ in player.stop(); chosenMode = nil }
+        .onChange(of: voices.enrolled) { _, _ in player.stop(); chosenMode = nil }
+        .onDisappear { player.stop(); voices.stop() }
     }
 
     @ViewBuilder private var enrollment: some View {
@@ -148,6 +169,7 @@ struct ConversationPage: View {
         Section {
             if all.count > 1 || window != nil {
                 Button {
+                    player.stop()
                     choosingTime = true
                 } label: {
                     HStack {
@@ -168,6 +190,7 @@ struct ConversationPage: View {
             } else if !waiting.isEmpty {
                 let button = window == nil ? "识别当天剩余 \(waiting.count) 段" : "识别所选时段剩余 \(waiting.count) 段"
                 Button(button, systemImage: "waveform") {
+                    player.stop()
                     voices.scan(clips, book: book)
                 }.disabled(voices.progress != nil).accessibilityIdentifier("scanVoices")
                 if failed > 0 { Text("\(failed) 段暂时无法识别，可重试或到时间线回听。").foregroundStyle(.secondary) }
@@ -204,22 +227,55 @@ struct ConversationPage: View {
                 }
                 ForEach(items.indices, id: \.self) { i in
                     let item = items[i]
-                    Button {
-                        destination = Destination(clip: item.clip, time: item.range.start)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Label(item.label, systemImage: "headphones")
-                                .font(.subheadline.weight(.medium)).monospacedDigit().foregroundStyle(Palette.ink)
-                            Text(item.snippet).font(.subheadline).foregroundStyle(Palette.detail).lineLimit(2)
+                    HStack {
+                        Button {
+                            player.stop()
+                            destination = Destination(clip: item.clip, time: item.range.start)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Label(item.label, systemImage: "headphones")
+                                    .font(.subheadline.weight(.medium)).monospacedDigit().foregroundStyle(Palette.ink)
+                                let first = i == 0 || items[i - 1].clip.id != item.clip.id
+                                if let snippet = item.snippet(firstInFile: first) {
+                                    Text(snippet).font(.subheadline).foregroundStyle(Palette.detail).lineLimit(2)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityIdentifier("voiceResult-\(i)")
+                        if mode.canListen {
+                            listen(item, in: clips).accessibilityIdentifier("listenTurn-\(i)")
                         }
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityIdentifier("voiceResult-\(i)")
+                    }
                 }
             } footer: {
-                Text(mode.explanation)
+                let hint = mode.canListen && !items.isEmpty
+                    ? "\n点右侧按钮试听开头，最多 15 秒，不改变续听位置。点时间打开原录音。" : ""
+                Text(mode.explanation + hint)
             }
         }
+    }
+
+    private func listen(_ item: Location, in clips: [Clip]) -> some View {
+        let first = player.active?.parts.first
+        let active = first?.id == item.clip.id && first?.start == item.range.start
+        return Button {
+            player.stop()
+            guard !active, phase == .active, voices.enrolled, voices.progress == nil else { return }
+            let analyzed = Set(clips.lazy.map(\.id).filter { voices.hits[$0] != nil })
+            guard let excerpt = ConversationExcerpt(id: item.clip.id, span: item.range, in: rows, analyzed: analyzed)
+                else { listenFailed = true; return }
+            do { try player.play(excerpt, url: Files.audio) }
+            catch { listenFailed = true }
+        } label: {
+            Image(systemName: active ? "stop.fill" : "play.fill")
+                .font(.body.weight(.medium))
+                .foregroundStyle(active ? Color.red : Palette.ink)
+                .frame(width: 44, height: 44).background(.thinMaterial, in: Circle())
+        }
+        .buttonStyle(.plain).disabled(voices.progress != nil)
+        .accessibilityLabel(active ? "停止试听" : "试听开头")
+        .accessibilityValue(item.label)
     }
 
     private struct Location {
@@ -230,14 +286,15 @@ struct ConversationPage: View {
             let b = Clock.format(clip.start.addingTimeInterval(range.end), "HH:mm:ss")
             return "\(a) – \(b)" + (clip.markedSeconds.isEmpty ? "" : " · 本段有重点")
         }
-        var snippet: String {
-            guard clip.ready else { return "回听原声" }
+        func snippet(firstInFile: Bool) -> String? {
+            guard clip.ready else { return firstInFile ? "回听原声" : nil }
             let passages = clip.passages()
             if let match = passages.last(where: { $0.start <= range.start && range.start - $0.start <= 12 })
                 ?? passages.first(where: { $0.start > range.start && $0.start - range.start <= 12 }),
                match.start < range.end {
                 return "附近原文 · " + match.text
             }
+            guard firstInFile else { return nil }
             return passages.isEmpty ? "整段摘录 · " + clip.preview() : "回听原声"
         }
     }
