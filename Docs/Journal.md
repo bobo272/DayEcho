@@ -149,7 +149,9 @@ In **日志** (Journal), tap the checklist in the top bar. **待办与日程** c
 - Update both the Mac service and the iPhone app to extract dated events from the recording day onward. Both check that the quoted text appears in the selected source. Tap the quote to open the original. A unique match with valid timing also positions playback at the relevant passage. The time by the quote is the source time. Check the proposed event time, duration and any cancellations before saving.
 - Suggestions without a quote remain limited to the next day. Within one summary, cited drafts take priority and slots cannot overlap. Older journals and cache hits may have no quotes. Different journals can still suggest the same event.
 - Groups follow deadlines and planned start times in your local time zone. Tasks without a deadline stay under **未定时间**. Tap a circle to check off a task. Expand **已完成** to undo it. Tap a title to open the source journal.
-- Tap **加入日历** under a future draft. Only the title and times are prefilled. Confirm in the system editor or cancel to leave the draft untouched. DayEcho remembers that you saved it and shows the original draft time. It cannot see later edits or deletions in Calendar.
+- Tap **加入日历** under a future draft. Confirm in the system editor or cancel to leave the draft untouched. DayEcho remembers that you saved it and shows the original draft time. It cannot see later edits or deletions in Calendar.
+- When the quoted words include a proposed venue, check it before choosing **带上地点** to prefill the location field or **仅标题和时间** to leave it blank. This choice applies to one event, including when rescheduling. Older drafts without a venue open the editor directly.
+- DayEcho uses a literal excerpt from the citation without requesting GPS or looking up an address. An exact match can still be the wrong venue, especially after a change of plans. Edit or clear the location in Calendar before saving.
 - If you excluded a source after summarizing it, that journal stays out of this view until you regenerate it with the new selection. The checklist works offline and sends no requests.
 
 <p align="center">

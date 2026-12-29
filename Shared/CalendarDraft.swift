@@ -33,6 +33,11 @@ struct Appointment: Identifiable {
     let day: String
     let plan: Digest.Plan
     let start: Date
+    var includeLocation = false
+
+    var calendarLocation: String? {
+        includeLocation ? plan.evidence?.quotedLocation : nil
+    }
 
     /// Round forward to a quarter hour, also across midnight. This is a suggestion only.
     static func suggestion(after now: Date) -> Date {
