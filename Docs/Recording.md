@@ -42,7 +42,9 @@ On the Watch, open **录音设置 → 本次时长** (Recording settings → Dur
 Tap the orange bookmark on the Watch as soon as you hear something important. When **正在确认重点** appears, the Watch is still determining whether it will keep that part of the recording.
 
 - If the audio at the instant you tapped is saved, the mark belongs to that position. The bookmark count increases on confirmation.
-- If the sound is discarded, the pending mark expires with it. Tapping the bookmark never extends the recording or forces silence to be saved.
+- By default, a pending mark expires with discarded audio. A bookmark does not extend the recording or force silence to be saved.
+- If you expect a quiet question, turn off **完整录音** and enable **标记时保留原声** in Watch recording settings before recording. The start confirmation will mention this choice. It resets after starting and is off by default for the next session.
+- With this option, a tap keeps up to about four seconds of audio already in the buffer plus about five seconds afterward, even without detected speech. Less may be available near the start or end. Untapped intervals still use speech detection. Get permission to retain these sounds, including background activity. The usual transcription and upload settings apply, including automatic audio upload for eligible clips if already authorized.
 
 
 - On the iPhone waveform, orange lines show the marked points. Tap the bookmark during playback to add another one.

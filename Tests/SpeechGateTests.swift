@@ -12,6 +12,31 @@ final class SpeechGateTests: XCTestCase {
         }
     }
 
+    func testExplicitBookmarkUsesOnlyTheExistingReserveThenReturnsToSpeechFiltering() {
+        var gate = SpeechGate<Int>(continuous: false, analysisWindow: 1)
+        XCTAssertTrue(gate.retainBookmark().isEmpty)
+        for i in 0..<10 { XCTAssertTrue(gate.push(i, duration: 1).isEmpty) }
+        XCTAssertEqual(encoded(gate.retainBookmark()), ["6@6", "7@7", "8@8", "9@9"])
+        XCTAssertTrue(gate.detect(end: 8, confidence: 1).isEmpty)
+        for i in 10..<15 { XCTAssertEqual(encoded(gate.push(i, duration: 1)), ["\(i)@\(i)"]) }
+        XCTAssertEqual(encoded(gate.push(15, duration: 1)), ["close"])
+        XCTAssertEqual(gate.saved, 9)
+        XCTAssertTrue(gate.finish().isEmpty)
+        XCTAssertTrue(gate.retainBookmark().isEmpty)
+    }
+
+    func testBookmarkDuringSpeechExtendsTheTailWithoutDuplicatingSamplesOrOverrunningStop() {
+        var gate = SpeechGate<Int>(continuous: false, analysisWindow: 1)
+        for i in 0..<3 { _ = gate.push(i, duration: 1) }
+        XCTAssertEqual(encoded(gate.detect(end: 3, confidence: 1)), ["1@1", "2@2"])
+        for i in 3..<7 { _ = gate.push(i, duration: 1) }
+        XCTAssertTrue(gate.retainBookmark().isEmpty)
+        for i in 7..<10 { XCTAssertEqual(encoded(gate.push(i, duration: 1)), ["\(i)@\(i)"]) }
+        XCTAssertEqual(encoded(gate.finish()), ["close"])
+        XCTAssertEqual(gate.saved, 9)
+        XCTAssertEqual(gate.elapsed, 10)
+    }
+
     func testQuietBuffersNeverReachFileOnStop() {
         var gate = SpeechGate<Int>(continuous: false)
         for i in 0..<100 { XCTAssertTrue(gate.push(i, duration: 1).isEmpty) }

@@ -78,6 +78,8 @@ enum AudioCheck {
             try run(rate, speech: true, continuous: false)
             try run(rate, speech: false, continuous: true)
             try delayedSpeech(rate)
+            try quietBookmark(rate, keep: false)
+            try quietBookmark(rate, keep: true)
         }
         try interruptedInput(overload: false)
         try interruptedInput(overload: true)
@@ -116,6 +118,38 @@ enum AudioCheck {
         try require(report.errors.count == 1 && report.errors[0].contains(overload ? "处理" : "格式") &&
                     !report.errors[0].contains(overload ? "格式" : "处理"), "Ambiguous input failure")
         print("PASS input \(overload ? "backlog" : "format change"), \(expected)s recovered")
+    }
+
+    private static func quietBookmark(_ rate: Double, keep: Bool) throws {
+        let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
+        let count = AVAudioFrameCount(rate / 4)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count)!
+        buffer.frameLength = count
+        buffer.floatChannelData![0].initialize(repeating: 0, count: Int(count))
+        let report = Report()
+        let pipeline = try AudioPipeline(input: format, continuous: false, keepMarkedAudio: keep) { report.record($0) }
+        let start = Calendar.current.startOfDay(for: .now).addingTimeInterval(3600)
+        pipeline.setStart(start)
+        for i in 1...64 {
+            pipeline.feed(buffer)
+            if i == 32 { pipeline.mark() }
+        }
+        pipeline.finish()
+        try require(report.done.wait(timeout: .now() + 5) == .success, "Bookmark stop timed out")
+        try require(report.elapsed == 16 && report.errors.isEmpty, "Bookmark changed recording length")
+        if keep {
+            guard let clip = report.files.first else { throw Failure(reason: "Lost opted-in bookmark") }
+            try require(report.files.count == 1 && report.accepted == 1 && report.rejected == 0,
+                        "Unexpected bookmark result")
+            try require(report.saved == 9 && clip.startedAt == start.addingTimeInterval(4) && clip.marks == [3],
+                        "Wrong quiet context or position")
+            let reopened = try WatchClip.recover(clip.file)
+            try require(abs(reopened.duration - 9) < 0.08 && reopened.marks == [3], "Missing saved mark or audio")
+        } else {
+            try require(report.files.isEmpty && report.saved == 0 && report.accepted == 0 && report.rejected == 1,
+                        "A regular mark must never cause silence to be saved")
+        }
+        print("PASS \(Int(rate)) Hz, quiet bookmark, opt-in \(keep), saved \(report.saved)s")
     }
 
     private static func delayedSpeech(_ rate: Double) throws {

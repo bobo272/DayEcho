@@ -69,6 +69,7 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
     private let analyzer: SNAudioStreamAnalyzer?
     private let report: @Sendable (Event) -> Void
     private var gate: SpeechGate<AVAudioPCMBuffer>
+    private let keepMarkedAudio: Bool
     private let window: RecordingWindow
     private var frame: AVAudioFramePosition = 0
     private var writtenFrames: AVAudioFramePosition = 0
@@ -80,13 +81,15 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
     private var finishing = false
     private var finished = false
 
-    init(input: AVAudioFormat, continuous: Bool, limit: RecordingLimit = .manual, report: @escaping @Sendable (Event) -> Void) throws {
+    init(input: AVAudioFormat, continuous: Bool, limit: RecordingLimit = .manual,
+         keepMarkedAudio: Bool = false, report: @escaping @Sendable (Event) -> Void) throws {
         guard let window = RecordingWindow(limit, rate: input.sampleRate),
               input.channelCount > 0, !input.isInterleaved,
               input.commonFormat == .pcmFormatFloat32,
               let mono = AVAudioFormat(standardFormatWithSampleRate: input.sampleRate, channels: 1)
         else { throw CocoaError(.featureUnsupported) }
         self.window = window
+        self.keepMarkedAudio = !continuous && keepMarkedAudio
         self.format = mono
         self.report = report
         gate = SpeechGate(continuous: continuous, analysisWindow: Self.analysisWindow)
@@ -196,33 +199,39 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
         queue.async { if self.finishing { self.finishPipeline() } }
     }
 
-    /// A tap never opens the speech gate. If classification is still in flight,
-    /// accept the mark only when the tapped sample actually reaches the encoder.
+    /// By default classification alone controls which audio is saved. In either mode
+    /// accept a mark only when its actual sample reaches the encoder.
     func mark() {
         queue.async {
             guard !self.finishing, !self.finished else { return }
             if let current = self.segment {
-                self.saveMark(at: current.frames)
+                if self.saveMark(at: current.frames), self.keepMarkedAudio {
+                    self.process(self.gate.retainBookmark())
+                }
             } else if self.gate.hasPendingAudio {
-                do { try self.pendingMarks.add(through: self.frame) }
-                catch { self.report(.mark(error.localizedDescription)) }
+                do {
+                    try self.pendingMarks.add(through: self.frame)
+                    if self.keepMarkedAudio { self.process(self.gate.retainBookmark()) }
+                } catch { self.report(.mark(error.localizedDescription)) }
             } else {
                 self.report(.mark(AudioMarks.Issue.unavailable.localizedDescription))
             }
         }
     }
 
-    private func saveMark(at frame: Int64) {
-        guard let current = segment else { return }
+    @discardableResult private func saveMark(at frame: Int64) -> Bool {
+        guard let current = segment else { return false }
         do {
             let length = Double(current.frames) / format.sampleRate
             let points = try AudioMarks.adding(at: Double(frame) / format.sampleRate, to: marks, duration: length)
             try WatchClip.saveMarks(points, for: current.id, previous: current.previous)
             marks = points
             report(.mark(nil))
+            return true
         } catch let issue as AudioMarks.Issue {
             report(.mark(issue.localizedDescription))
         } catch { report(.mark("标记未保存，录音继续")) }
+        return false
     }
 
     private func position(at offset: TimeInterval) -> Int64 {

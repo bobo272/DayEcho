@@ -16,7 +16,7 @@ struct SpeechGate<Sample> {
     private let maxDelay: TimeInterval
     private let retention: TimeInterval
     private var buffered: [(sample: Sample, start: Double, duration: Double)] = []
-    private var speechUntil = -Double.infinity
+    private var keepUntil = -Double.infinity
     private var clipLength: TimeInterval = 0
     private var elapsedError: TimeInterval = 0
     private(set) var elapsed: TimeInterval = 0
@@ -46,7 +46,7 @@ struct SpeechGate<Sample> {
         let adjusted = duration - elapsedError
         elapsed = start + adjusted
         elapsedError = (elapsed - start) - adjusted
-        if continuous || start < speechUntil {
+        if continuous || start < keepUntil {
             return write(sample, at: start, duration: duration)
         }
         buffered.append((sample, start, duration))
@@ -59,13 +59,25 @@ struct SpeechGate<Sample> {
     /// Classification arrives after the analyzer accumulates a window of samples.
     mutating func detect(end: TimeInterval, confidence: Double) -> [Action] {
         guard !continuous, (0.35...1).contains(confidence), end.isFinite, end > 0,
-              end >= elapsed - maxDelay - 0.000001, end + tail > speechUntil else { return [] }
+              end >= elapsed - maxDelay - 0.000001, end + tail > keepUntil else { return [] }
         // A window ending exactly at the oldest retained packet has no audio left in the buffer.
         if let first = buffered.first, end <= first.start { return [] }
-        speechUntil = min(end, elapsed) + tail
+        keepUntil = min(end, elapsed) + tail
         // The decision refers to [end - analysisWindow, end), not to the latest packet.
         // Retain whole packets at the boundary and skip unrelated earlier silence.
         let from = min(elapsed - preRoll, end - analysisWindow)
+        return flush(from: from)
+    }
+
+    /// An explicit, per-session opt-in can keep a marked sound without claiming it was speech.
+    /// Never grow the classifier's existing reserve or extend the recording timer.
+    mutating func retainBookmark() -> [Action] {
+        guard !continuous, writing || !buffered.isEmpty else { return [] }
+        keepUntil = max(keepUntil, elapsed + tail)
+        return flush(from: -Double.infinity)
+    }
+
+    private mutating func flush(from: TimeInterval) -> [Action] {
         var actions: [Action] = []
         for packet in buffered where packet.start + packet.duration > from {
             actions += write(packet.sample, at: packet.start, duration: packet.duration)
@@ -76,7 +88,7 @@ struct SpeechGate<Sample> {
 
     mutating func finish() -> [Action] {
         buffered.removeAll()
-        speechUntil = -Double.infinity
+        keepUntil = -Double.infinity
         return close()
     }
 
