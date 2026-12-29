@@ -221,6 +221,88 @@ class DayEchoTests(unittest.TestCase):
         self.assertEqual(checked["plan"], [first, second, end])
         self.assertEqual(checked["journal"], "原日志")
 
+    def test_sourced_dates_and_next_day_suggestions_across_year_end(self):
+        def event(start, quote):
+            return dict(title="课程", start=start, minutes=30,
+                        evidence=dict(sourceID=self.uid, quote=quote))
+
+        today = event("2026-12-31 19:00", "今天晚上七点开会")
+        tomorrow = event("2027-01-01 08:15", "元旦上午八点十五上课")
+        later = event("2027-01-07 08:15", "一月七日八点十五上课")
+        suggestion = dict(title="预习", start="2027-01-01 08:00", minutes=30, evidence=None)
+        legacy = dict(title="复习", start="2027-01-01 08:45", minutes=30)
+        self.case["clips"][0]["text"] = "。".join(e["evidence"]["quote"] for e in (today, tomorrow, later))
+        raw = dict(journal="课表", notes=[], tasks=[], plan=[
+            later, suggestion, today, tomorrow, legacy, tomorrow, dict(later, evidence=None),
+            dict(today, start="2026-12-30 19:00"), dict(legacy, start="2027-01-03 07:00"),
+            dict(today, start="2026-12-31 23:45"), dict(later, minutes=481)])
+        result = engine.digest(self.case, "api", lambda _, check: check(engine.compact(raw)))
+        self.assertEqual(result["plan"], [today, tomorrow, legacy, later])
+
+    def test_bad_plan_evidence_drops_only_its_event(self):
+        quote = "明天上午九点讨论 S1 " + "📅" * 148
+        self.assertEqual(len(quote), 160)
+        self.case["clips"][0]["text"] = quote + "。"
+        self.case["clips"].append(dict(id="other", time="18:01", text="无关材料"))
+        raw = engine.digest(self.case, "mock", None)
+        event = raw["plan"][0]
+        raw["plan"] = [dict(event, title="错误", evidence=dict(sourceID=source, quote=q))
+                       for source, q in [("S1", quote + "。"), ("S1", "明天上"), ("S1", "明天九点讨论"),
+                                         ("S1", None), ("S2", quote), ("S3", quote), (self.uid, quote),
+                                         (["S1"], quote)]]
+        raw["plan"].append(dict(event, evidence=dict(sourceID="S1", quote="  " + quote + "\n")))
+        for item in raw["notes"] + raw["tasks"]:
+            item["sourceIDs"] = ["S1"]
+
+        def generate(material, check):
+            _, restore = engine.model_material(material)
+            return check(restore(engine.compact(raw)))
+
+        result = engine.digest(self.case, "api", generate)
+        self.assertEqual(result["plan"], [dict(event, evidence=dict(sourceID=self.uid, quote=quote))])
+        self.assertEqual(result["notes"][0]["sourceIDs"], [self.uid])
+        self.assertEqual(result["tasks"][0]["sourceIDs"], [self.uid])
+        self.assertEqual(engine.model_size(result, "summaries"),
+                         len(engine.compact(result)) + 3 * (5 - len(self.uid)))
+
+    def test_only_this_batch_can_supply_evidence_across_two_merge_levels(self):
+        quote = "一月三日上午九点开会，带上作业"
+        self.case["clips"][0]["text"] = "甲" * 60000 + quote
+        event = dict(title="开会", start="2027-01-03 09:00", minutes=30,
+                     evidence=dict(sourceID="S1", quote=quote))
+        seen = []
+
+        def generate(material, check):
+            short, restore = engine.model_material(material)
+            self.assertNotIn(self.uid, short)
+            plan = [event]
+            if "summaries" in json.loads(short):
+                plan = [dict(event, minutes=15), dict(event, start="2027-01-02 09:00"),
+                        dict(event, evidence=dict(sourceID="S1", quote=quote[:-4])), event]
+            raw = engine.compact(dict(journal="会议", notes=[], tasks=[], plan=plan))
+            result = check(restore(raw))
+            seen.append(bool(result["plan"]))
+            return result
+
+        result = engine.digest(self.case, "api", generate, item_size=lambda *_: 21000)
+        self.assertEqual(seen, [False, False, False, True, False, True, True])
+        self.assertEqual(result["plan"], [dict(event, evidence=dict(sourceID=self.uid, quote=quote))])
+
+    def test_cache_revalidates_plan_quotes_against_batch_without_rebilling(self):
+        self.live()
+        old = engine.digest(self.case, "mock", None)
+        del old["plan"][0]["evidence"]
+        forged = dict(old["plan"][0], start="2027-01-02 12:00",
+                      evidence=dict(sourceID=self.uid, quote="后天中午十二点开会"))
+        cached = dict(old, plan=old["plan"] + [forged])
+        with patch("engine.codex_digest", return_value="{}") as cli:
+            with patch("engine.checked", return_value=cached):
+                dayecho.Service().digest(self.case)
+            reopened = dayecho.Service()
+            reopened.calls = 0
+            self.assertEqual(reopened.digest(self.case), old)
+            cli.assert_called_once()
+
     def test_plan_a_job_has_no_credentials(self):
         os.environ.update(OPENAI_API_KEY="test-key", PATH="/usr/bin:/bin")
         job = plan_a.job(self.path, "192.168.1.2")
