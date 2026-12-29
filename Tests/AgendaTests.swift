@@ -85,4 +85,24 @@ final class AgendaTests: XCTestCase {
         XCTAssertEqual(view.groups.count, 1)
         XCTAssertEqual(view.groups[.undated]?.count, 1)
     }
+
+    func testUpcomingSkipsPastSavedAndOutdatedRowsAndUsesOnePerDay() {
+        var item = entry(["2026-12-31 13:10", "2026-12-31 16:00", "2027-01-01 12:30"],
+                         plans: ["2026-12-31 09:00", "2026-12-31 11:00", "2027-01-01 10:00"])
+        item.scheduled = [1]
+        var stale = entry(["2026-12-31 10:05"])
+        stale.outdated = true
+        let archive = Archive(entries: ["2026-12-30": item, "2026-12-29": stale])
+        let rows = Agenda(archive, now: now).upcoming(at: now)
+        XCTAssertEqual(rows.map(\.id), ["2026-12-30-task-0", "2026-12-30-plan-2"])
+    }
+
+    func testUpcomingCanShowLaterAppointmentButNeverAnExcludedSource() {
+        let item = entry([nil], plans: ["2027-01-07 14:00"])
+        var archive = Archive(clips: [Clip(id: "a", start: now, duration: 0, origin: "手记", text: "开会")],
+                              entries: ["2026-12-31": item])
+        XCTAssertEqual(Agenda(archive, now: now).upcoming(at: now).first?.time, Clock.parse("2027-01-07 14:00"))
+        archive.clips[0].excludedFromSummary = true
+        XCTAssertTrue(Agenda(archive, now: now).upcoming(at: now).isEmpty)
+    }
 }

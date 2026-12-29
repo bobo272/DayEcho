@@ -90,8 +90,6 @@ In **Settings → 云端处理**, allow text summaries, then open **汇总时间
 
 If your paired Mac is offline and you have enabled Codex summaries, choose **连接后整理** in **日志**. Review the date and number of text entries, then confirm. DayEcho can send that text once within 24 hours when the app is open and the Mac is reachable. The request contains no audio. You can cancel it from the journal or **设置 → 等待 Mac 整理**. A change to the text or the sharing permission invalidates the request. If the request was sent and the response was lost, check the journal before retrying manually. Daily summaries have a separate setting.
 
-DayEcho orders suggested events by start time and keeps non-overlapping slots within the next day. It cannot check your existing appointments. Review each time in the system calendar editor before saving.
-
 Open a [queued day](../Screenshots/Reconnect.png) and choose **重连并继续** to check again now. Reconnecting continues only previously approved work. If a connection check fails, pending uploads stay on the phone as a batch and local transcription can continue. A request interrupted after submission is never silently repeated.
 
 ## Recover a journal from your Mac
@@ -144,10 +142,14 @@ In **查找记录** (Search), choose **全部** (All) to include journal entries
 
 ## See tasks and plans across journals
 
+On today's timeline, **近期安排** shows the next pending item for today and tomorrow. If both days are empty, it shows the next later item. Tap the card for the full list. Saved, outdated and expired drafts stay out of this preview.
+
 In **日志** (Journal), tap the checklist in the top bar. **待办与日程** combines tasks from all journals with draft plans starting today. A plan written last night for this morning appears under **今天**, even when today's journal is still empty.
 
+- Update both the Mac service and the iPhone app to extract dated events from the recording day onward. Both check that the quoted text appears in the selected source. Tap the quote to open the original. A unique match with valid timing also positions playback at the relevant passage. The time by the quote is the source time. Check the proposed event time, duration and any cancellations before saving.
+- Suggestions without a quote remain limited to the next day. Within one summary, cited drafts take priority and slots cannot overlap. Older journals and cache hits may have no quotes. Different journals can still suggest the same event.
 - Groups follow deadlines and planned start times in your local time zone. Tasks without a deadline stay under **未定时间**. Tap a circle to check off a task. Expand **已完成** to undo it. Tap a title to open the source journal.
-- Use the calendar button on a future draft, review the event, and confirm in the system editor. Cancelling leaves the draft untouched. DayEcho remembers that you saved it and shows the original draft time. It cannot see later edits or deletions in Calendar.
+- Tap **加入日历** under a future draft. Only the title and times are prefilled. Confirm in the system editor or cancel to leave the draft untouched. DayEcho remembers that you saved it and shows the original draft time. It cannot see later edits or deletions in Calendar.
 - If you excluded a source after summarizing it, that journal stays out of this view until you regenerate it with the new selection. The checklist works offline and sends no requests.
 
 <p align="center">

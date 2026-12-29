@@ -14,6 +14,7 @@ struct DigestPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var detail: Clip?
     @State private var appointment: Appointment?
+    @State private var planSource: PlanSource?
     @State private var deferredRequest: DigestRequest?
     @State private var retryRequest: DigestRequest?
     @State private var choosingScope = false
@@ -143,6 +144,9 @@ struct DigestPage: View {
         .sheet(item: $preview) { LocalDigestSheet(selection: $0) }
         .sheet(item: $sharing) { JournalShareSheet(share: $0) }
         .planEditor($appointment, in: book)
+        .sheet(item: $planSource) { source in
+            ClipEditor(clip: source.clip, search: source.quote, focusTime: source.offset)
+        }
         .alert("再次提交整理？", isPresented: Binding(
             get: { retryRequest != nil }, set: { if !$0 { retryRequest = nil } }
         ), presenting: retryRequest) { input in
@@ -184,23 +188,23 @@ struct DigestPage: View {
                 let state = CalendarDraft(plan, start: start, saved: entry.scheduled.contains(i),
                                           outdated: privateSources || entry.outdated == true, now: now)
                 if i > 0 { Divider().padding(.vertical, 15) }
-                HStack(spacing: 12) {
-                    RoundedRectangle(cornerRadius: 2).fill(.tint).frame(width: 3)
-                    VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(alignment: .firstTextBaseline) {
                         Text(plan.title).font(.headline)
-                        Text("\(plan.start) · \(plan.minutes) 分钟").font(.footnote).foregroundStyle(Palette.detail)
-                        if state != .upcoming {
-                            Text(state.label).font(.caption).foregroundStyle(Palette.detail)
+                        if state == .saved {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityHidden(true)
                         }
                     }
-                    Spacer(minLength: 1)
-                    if state == .saved {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityHidden(true)
-                    } else if let start {
+                    Text("\(plan.start) · \(plan.minutes) 分钟 · \(state.label(for: plan))")
+                        .font(.footnote).foregroundStyle(Palette.detail)
+                    if !privateSources && entry.outdated != true && plan.evidence != nil {
+                        PlanSourceLink(plan: plan, day: day, selection: $planSource)
+                    }
+                    if let start {
                         CalendarAction(item: .init(id: i, day: day, plan: plan, start: start),
                                        state: state, identifier: "journalCalendar", selection: $appointment)
                     }
-                }.fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }

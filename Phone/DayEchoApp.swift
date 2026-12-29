@@ -144,6 +144,11 @@ struct Root: View {
                 VStack(spacing: 0) {
                     DayHeading(journal: journal, shortScreen: shortScreen).id(DayAnchor.heading)
                     dayControls(journal)
+                    if !journal && !book.demo && Calendar.current.isDateInToday(book.day) &&
+                        !book.archive.entries.isEmpty {
+                        UpcomingAgenda { agenda = true }
+                            .padding(.horizontal, 18)
+                    }
                     Group {
                         if journal { DigestPage(detail: $detail) }
                         else {

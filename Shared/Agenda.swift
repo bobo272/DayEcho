@@ -31,6 +31,19 @@ struct Agenda {
     private(set) var groups = [Group: [Row]]()
     private(set) var hiddenDays = 0
 
+    /// Show one pending item per day. A saved calendar draft can have a different
+    /// time in Calendar, so don't present its original time as an upcoming event.
+    func upcoming(at now: Date) -> [Row] {
+        func first(_ group: Group) -> Row? {
+            groups[group]?.first {
+                !$0.done && !$0.outdated && ($0.time ?? .distantPast) > now
+            }
+        }
+        let near = [first(.today), first(.tomorrow)].compactMap { $0 }
+        if near.isEmpty, let later = first(.later) { return [later] }
+        return near
+    }
+
     // Retain only timestamps still used by this sheet, never journal text or a disk index.
     private let zone = TimeZone.current
     private var dates = [String: Date]()

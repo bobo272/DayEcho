@@ -56,6 +56,13 @@ struct TextBackup: Codable {
         let present = Set(records.map(\.id))
         entries = archive.entries.filter { _, entry in
             !entry.ids.isEmpty && entry.ids.allSatisfy(present.contains)
+        }.mapValues { entry in
+            // A corrected transcript may no longer contain the old quote. Preserve calendar progress
+            // without exporting a copy of superseded text as evidence.
+            guard entry.outdated == true else { return entry }
+            var copy = entry
+            for i in copy.digest.plan.indices { copy.digest.plan[i].evidence = nil }
+            return copy
         }
         try validate()
     }
@@ -69,17 +76,23 @@ struct TextBackup: Codable {
                   !row.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   !row.awaitingAudio || row.kind == .watch else { throw Failure.invalid }
         }
-        let ids = Set(records.map(\.id))
+        let texts = Dictionary(uniqueKeysWithValues: records.map { ($0.id, $0.text) })
         for (day, entry) in entries {
             let sources = Set(entry.ids), digest = entry.digest
-            guard day.utf8.count == 10, Clock.interval(day) != nil, entry.generated.validBackupDate,
-                  !sources.isEmpty, sources.count == entry.ids.count, sources.isSubset(of: ids),
+            guard day.utf8.count == 10, let date = Clock.interval(day), entry.generated.validBackupDate,
+                  !sources.isEmpty, sources.count == entry.ids.count, sources.allSatisfy({ texts[$0] != nil }),
                   entry.completed.allSatisfy(digest.tasks.indices.contains),
                   entry.scheduled.allSatisfy(digest.plan.indices.contains),
                   digest.notes.allSatisfy({ !$0.sourceIDs.isEmpty && $0.sourceIDs.allSatisfy(sources.contains) }),
-                  digest.tasks.allSatisfy({ !$0.sourceIDs.isEmpty && $0.sourceIDs.allSatisfy(sources.contains) }),
-                  digest.plan.allSatisfy({ (1...480).contains($0.minutes) && Clock.parse($0.start) != nil })
+                  digest.tasks.allSatisfy({ !$0.sourceIDs.isEmpty && $0.sourceIDs.allSatisfy(sources.contains) })
             else { throw Failure.invalid }
+            for plan in digest.plan {
+                guard plan.timeRange(from: date, outdated: entry.outdated == true) != nil else { throw Failure.invalid }
+                if let evidence = plan.evidence {
+                    guard sources.contains(evidence.sourceID), let text = texts[evidence.sourceID],
+                          evidence.matches(text) else { throw Failure.invalid }
+                }
+            }
         }
     }
 
@@ -107,7 +120,7 @@ struct TextBackup: Codable {
             try Task.checkCancellation()
             if archive.deleted.contains(row.id) { conflicts += 1; continue }
             if let old = current[row.id] {
-                guard old.text == row.text, old.start == row.start else { conflicts += 1; continue }
+                guard old.text.utf8.elementsEqual(row.text.utf8), old.start == row.start else { conflicts += 1; continue }
                 // Do not relax a privacy preference on either copy of the same record.
                 if old.participates && row.excludedFromSummary == true {
                     newExclusions.insert(old.id)

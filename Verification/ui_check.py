@@ -1,7 +1,7 @@
 """Opt-in iPhone UI checks. Use only a new simulator and a disposable Xcode project."""
 
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -187,6 +187,24 @@ enum OnDeviceSummary {
     require(row["excludedFromSummary"] is True and row["text"] == "Solar eclipse 4712"
             and not (root / "note-draft.json").exists(), "Draft content or sharing choice changed.")
     print("PASS setup, relaunch, private draft and local save", flush=True)
+
+    # Yesterday's note points to tomorrow, even with no journal or clips today.
+    noon = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0)
+    yesterday = noon - timedelta(days=1)
+    tomorrow = noon + timedelta(days=1)
+    quote = "后天下午三点在图书馆讨论项目"
+    note = dict(row, id=str(uuid.uuid4()).upper(), start=yesterday.timestamp() - 978307200,
+                text=f"小组说，{quote}。记得带草图。", excludedFromSummary=False)
+    plan = dict(title="项目讨论", start=f"{tomorrow:%Y-%m-%d} 15:00", minutes=30,
+                evidence=dict(sourceID=note["id"], quote=quote))
+    digest = dict(journal="小组约好了讨论时间。", notes=[], tasks=[], plan=[plan])
+    entry = dict(digest=digest, ids=[note["id"]], generated=note["start"], completed=[], scheduled=[])
+    agenda = json.dumps(dict(record, clips=[note], entries={f"{yesterday:%Y-%m-%d}": entry})).encode()
+    (root / "timeline.json").write_bytes(agenda)
+    run("testUpcomingAgendaSource")
+    root = journal(device)
+    require((root / "timeline.json").read_bytes() == agenda, "Reviewing the plan changed the archive.")
+    print("PASS upcoming plan, original quote and unchanged archive", flush=True)
 
     # Populate two long days in the temporary app. Both dates use the original note's local-only flag.
     notes = [dict(row, id=str(uuid.uuid4()).upper(), start=row["start"] - offset,

@@ -1,33 +1,20 @@
 import SwiftUI
 
-struct AgendaPage: View {
+/// Use the same day boundaries, exclusions and refresh rules on the timeline and in the full list.
+private struct LiveAgenda<Content: View>: View {
     @EnvironmentObject private var book: JournalStore
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.timeZone) private var zone
     @State private var agenda: Agenda?
     @State private var displayed: Request?
-    @State private var appointment: Appointment?
-    @State private var showCompleted = false
     private struct Request: Equatable { let revision: UInt; let minute: Date; let zone: TimeZone }
+    @ViewBuilder let content: (Agenda?, Date) -> Content
 
     var body: some View {
-        NavigationStack {
-            TimelineView(.everyMinute) { context in
-                let request = Request(revision: book.archiveRevision, minute: context.date, zone: zone)
-                Group {
-                    if let agenda {
-                        if agenda.groups.isEmpty {
-                            ContentUnavailableView("暂无待办与日程", systemImage: "checklist", description: Text(
-                                agenda.hiddenDays > 0 ? "包含已排除记录的日志已隐藏。请先按新范围重新整理。" :
-                                "整理记录后，各天日志中的待办和从今天起的日程草案会出现在这里。"))
-                        } else {
-                            list(agenda, now: context.date)
-                                .disabled(displayed != request)
-                        }
-                    } else {
-                        ProgressView("正在整理待办")
-                    }
-                }
+        TimelineView(.everyMinute) { context in
+            let request = Request(revision: book.archiveRevision, minute: context.date, zone: zone)
+            content(agenda, context.date)
+                .opacity(agenda == nil || request.revision == displayed?.revision ? 1 : 0)
+                .disabled(displayed != request)
                 .task(id: request) {
                     let archive = book.archive, previous = agenda
                     let task = Task.detached(priority: .userInitiated) {
@@ -38,6 +25,79 @@ struct AgendaPage: View {
                     agenda = result
                     displayed = request
                 }
+        }
+    }
+}
+
+struct UpcomingAgenda: View {
+    let open: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        LiveAgenda { agenda, now in
+            VStack(spacing: 0) {
+                if let rows = agenda?.upcoming(at: now), !rows.isEmpty {
+                    Button(action: open) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Label("近期安排", systemImage: "calendar").font(.subheadline.weight(.semibold))
+                                Spacer()
+                                Text("全部").font(.subheadline)
+                                Image(systemName: "chevron.right").font(.caption.bold())
+                            }.foregroundStyle(Palette.ink)
+                            ForEach(rows) { item in
+                                if let time = item.time {
+                                    let layout = typeSize.isAccessibilitySize
+                                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                                        : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+                                    layout {
+                                        Text(stamp(time)).font(.subheadline.monospacedDigit()).foregroundStyle(Palette.detail)
+                                        switch item.kind {
+                                        case .task(let task): Text("截止 · " + task.title)
+                                        case .plan(let plan): Text((plan.evidence == nil ? "建议 · " : "草案 · ") + plan.title)
+                                        }
+                                    }.font(.body.weight(.medium)).lineLimit(2)
+                                }
+                            }
+                        }
+                        .multilineTextAlignment(.leading)
+                        .paperPanel(16)
+                    }
+                    .buttonStyle(RowPress()).accessibilityIdentifier("upcomingAgenda")
+                    .padding(.bottom, 16)
+                }
+            }
+        }
+    }
+
+    private func stamp(_ date: Date) -> String {
+        if Calendar.current.isDateInToday(date) { return "今天 " + Clock.time(date) }
+        if Calendar.current.isDateInTomorrow(date) { return "明天 " + Clock.time(date) }
+        return Clock.format(date, "M月d日 HH:mm")
+    }
+}
+
+struct AgendaPage: View {
+    @EnvironmentObject private var book: JournalStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var appointment: Appointment?
+    @State private var planSource: PlanSource?
+    @State private var showCompleted = false
+
+    var body: some View {
+        NavigationStack {
+            LiveAgenda { agenda, now in
+                if let agenda {
+                    if agenda.groups.isEmpty {
+                        ContentUnavailableView("暂无待办与日程", systemImage: "checklist", description: Text(
+                            agenda.hiddenDays > 0 ? "包含已排除记录的日志已隐藏。请先按新范围重新整理。" :
+                            "整理记录后，各天日志中的待办和从今天起的日程草案会出现在这里。"))
+                    } else {
+                        list(agenda, now: now)
+                    }
+                } else {
+                    ProgressView("正在整理待办")
+                }
             }
             .navigationTitle("待办与日程")
             .toolbar {
@@ -46,6 +106,9 @@ struct AgendaPage: View {
                 }
             }
             .planEditor($appointment, in: book)
+            .sheet(item: $planSource) { source in
+                ClipEditor(clip: source.clip, search: source.quote, focusTime: source.offset)
+            }
         }
     }
 
@@ -96,9 +159,14 @@ struct AgendaPage: View {
                     Image(systemName: "calendar").font(.title3).foregroundStyle(Palette.ink)
                         .frame(width: 44, height: 44).accessibilityHidden(true)
                     let state = CalendarDraft(plan, start: start, saved: item.done, outdated: item.outdated, now: now)
-                    link(item, title: plan.title, caption: "\(stamp(start, group)) · \(plan.minutes) 分钟 · \(state.label)")
-                    CalendarAction(item: .init(id: item.index, day: item.day, plan: plan, start: start),
-                                   state: state, identifier: "agendaCalendar", selection: $appointment)
+                    VStack(alignment: .leading, spacing: 6) {
+                        link(item, title: plan.title, caption: "\(stamp(start, group)) · \(plan.minutes) 分钟 · \(state.label(for: plan))")
+                        if !item.outdated, plan.evidence != nil {
+                            PlanSourceLink(plan: plan, day: item.day, selection: $planSource)
+                        }
+                        CalendarAction(item: .init(id: item.index, day: item.day, plan: plan, start: start),
+                                       state: state, identifier: "agendaCalendar", selection: $appointment)
+                    }
                 }
             }
         }
@@ -107,6 +175,7 @@ struct AgendaPage: View {
     private func link(_ item: Agenda.Row, title: String, caption: String, overdue: Bool = false) -> some View {
         Button {
             book.day = item.origin
+            book.tab = 1
             dismiss()
         } label: {
             VStack(alignment: .leading, spacing: 5) {

@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-Record a class or conversation on Apple Watch with everyone's permission. Play it back, transcribe it, and correct the transcript on your iPhone. When you want a recap, a paired Mac can use Codex to turn the day's text into a journal entry, notes with links to the original passages, a task list, and a plan for tomorrow.
+Record a class or conversation on Apple Watch with everyone's permission. Play it back, transcribe it, and correct the transcript on your iPhone. When you want a recap, a paired Mac can use Codex to turn the day's text into a journal entry, notes with links to the original passages, a task list, and [calendar drafts with source quotes](Docs/Journal.md#see-tasks-and-plans-across-journals).
 
 **Source distribution** · iOS 26+ · watchOS 11+ · Simplified Chinese interface
 
@@ -125,7 +125,7 @@ The audio check feeds synthetic PCM into a temporary copy of the Watch pipeline 
 
 ### Optional iPhone UI checks
 
-Run this separately on a Mac with an available iPhone simulator configuration.
+Run this separately on a Mac with an available iPhone simulator configuration. In addition to the six checks below, the simulator opens a cross-day draft from the timeline, verifies its source and compares the archive without writing to Calendar.
 
 ```sh
 python3 -B Verification/ui_check.py
