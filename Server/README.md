@@ -65,6 +65,7 @@ Mac 在登录桌面后通过 launchd 自动运行，休眠时不会阻止系统�
 | 2 订阅总结 | OpenAI `gpt-transcribe` | 本机 `codex exec`，需要已登录 ChatGPT 订阅的 Codex CLI |
 | 3 API 总结 | OpenAI `gpt-transcribe` | OpenAI Responses API，`gpt-5.4-mini`，关闭响应保存 |
 | 4 仅文字 | iPhone 端 Apple 本机转写，Mac 拒收音频 | 通过 Mac 的 Codex CLI 提交文字，使用 ChatGPT 订阅 |
+| 5 Mac 本机 | 在 Mac 上用已安装的 Whisper small 转写单段录音 | 可选 Codex 文字整理，需另行登录和授权 |
 
 **已有 ChatGPT 订阅时可先试 4。** 在 iPhone 选择本机转写，确认有权限分享转写文字后在 Mac 输入 YES。该模式不需要 API Key，转写由 iPhone 完成。Mac 在读取音频请求正文前就会拒绝录音接口并返回 403，手机本机转写不成功时也不会代为上传。
 
@@ -74,11 +75,37 @@ Mac 在登录桌面后通过 launchd 自动运行，休眠时不会阻止系统�
 
 按 [OpenAI 赠额规则](https://developers.openai.com/api/docs/guides/chatgpt-api-credits)，组织的 API 赠额用尽后可能继续使用已购余额，另需留意自动充值设置。实际余额及模型权限分别见 [Credit grants](https://platform.openai.com/settings/organization/billing/credit-grants) 和 [Limits](https://platform.openai.com/settings/organization/limits)。本工具不能从项目 Key 推算组织赠额余额。
 
+### 在 Mac 本机用 Whisper 转写
+
+选项 5 是独立的前台模式。默认的演示、方案 A 和选项 4 保持原来的行为。只要本机转写时，不需要 API Key 或 Codex 登录。文字整理和问答仍会通过 Codex 发送文字，请先核对手机上已有的授权。
+
+准备 [OpenAI Whisper](https://github.com/openai/whisper) 和 FFmpeg。已装好可跳过安装。下面的示例使用 [Homebrew](https://formulae.brew.sh/formula/openai-whisper)，首次运行 Whisper 会下载多语言 small 模型，使用临时生成的 1 秒静音完成预热。
+
+```sh
+brew install openai-whisper ffmpeg
+python3 -B - <<'PY'
+import subprocess, tempfile
+with tempfile.TemporaryDirectory() as folder:
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono",
+                    "-t", "1", "example.wav"], cwd=folder, check=True)
+    subprocess.run(["whisper", "example.wav", "--model", "small", "--language", "zh",
+                    "--device", "cpu", "--fp16", "False", "--output_format", "txt"], cwd=folder, check=True)
+PY
+```
+
+1. 确认没有正在处理的请求。若方案 A 正在运行，先按上文停止它，再运行 `Start.command` 选择 5。服务只使用本地缓存中与[官方版本](https://github.com/openai/whisper/blob/main/whisper/__init__.py)校验一致的 `small.pt`，默认位置为 `~/.cache/whisper/small.pt`。设置过 `XDG_CACHE_HOME` 时优先用该缓存目录。
+2. 保持终端开启。新版手机单段确认后，才会通过配对的 HTTPS 连接传输对应录音。旧客户端不能启用这个入口。服务同时处理一段录音，忙时不排队，失败不会转交给云端。
+3. 临时音频、解码文件和模型输出在请求结束时清理，不使用云端转写缓存或付费分钟预算。中途关闭手机页面无法撤回已发出的音频。服务被强制结束时可能留下临时文件。需要退出时，等转写结束再按 Control-C。若要恢复纯文字方案 A，重新运行 `PlanA.command`。
+
+录音给 Mac 处理时，音频会离开 iPhone。使用自己的 Mac 和可信局域网，先征得许可。转写可能漏字或猜错内容，尤其要回听核对姓名、时间和地点。
+
+为减少静音时凭空生成的文字，解码后所有 100 毫秒片段的均方根音量都低于约 −66 dBFS 时，服务会跳过识别。结果有至少 12 段、其中八成以上文字完全相同时，也会提示回听。轻声或反复练习同一句话可能触发提示，原录音仍保留在手机。
+
 ## 预算和数据保护
 
 | 环境变量 | 默认值 | 含义 |
 |---|---|---|
-| `DAYECHO_DAILY_MINUTES` | 360 | 本机每日转写上限，按每段时长向上取整到秒。设为 0 可暂停新转写 |
+| `DAYECHO_DAILY_MINUTES` | 360 | 每日云端转写上限，按每段时长向上取整到秒。设为 0 可暂停新云端转写 |
 | `DAYECHO_DAILY_SUMMARIES` | 24 | 日志整理和问答共用的每日模型调用上限。长日志分组和最终汇总按多次统计 |
 | `DAYECHO_CACHE_HOURS` | 24 | 0 仅在内存中去重，1 至 24 表示本地缓存时长 |
 | `DAYECHO_PORT` | 8787 | 监听的 TCP 端口 |
@@ -116,7 +143,8 @@ DAYECHO_CACHE_HOURS=0 DAYECHO_DAILY_MINUTES=180 python3 -B launcher.py
 
 | 方法和路径 | 请求 | 结果 |
 |---|---|---|
-| GET /health | 无正文 | mode、summary、audioEnabled（仅 2 和 3 为 true） |
+| GET /health | 无正文 | mode、summary、audioEnabled（仅 2 和 3 为 true）。只有选项 5 返回 `localWhisper: "small-v1"` |
+| POST /v1/mac-transcribe | 仅模式 5。单轨 AAC M4A，不超过 24 MB 和 15 分钟。需 `X-Clip-ID` UUID 与 `X-DayEcho-Whisper: small-v1` | id 和 segments，每段含起始毫秒 milliseconds、文字 text |
 | POST /v1/transcribe | `audio/mp4`，`X-Clip-ID` 为 UUID。单轨 AAC 的 M4A 最大 24 MB，最长 15 分钟。演示仅接收字节串 `DAYECHO_DEMO_V1` | text |
 | POST /v1/digest | JSON，date 为 yyyy-MM-dd，clips 数组含 id、time（HH:mm）、text，总计最多 3 MB、5000 段 | journal、notes、tasks、plan |
 | POST /v1/ask | JSON，question 和 1 至 5 条 sources，总计最多 64 KiB | points 数组含 0 至 3 组 answer、sourceID、quote |

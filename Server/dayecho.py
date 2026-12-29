@@ -195,13 +195,19 @@ class Service:
         self.auth = ("Bearer " + token).encode()
         self.mode = os.environ.get("DAYECHO_MODE", "mock")
         self.summary = "mock" if self.mode == "mock" else os.environ.get("DAYECHO_SUMMARY")
-        self.audio_enabled = self.mode == "live" and os.environ.get("DAYECHO_AUDIO", "1") == "1"
+        audio = os.environ.get("DAYECHO_AUDIO", "1")
+        self.audio_enabled = self.mode == "live" and audio == "1"
+        self.whisper = None
         if self.mode == "mock":
             return
         if self.mode != "live" or self.summary not in ("api", "codex"):
             raise ValueError("启用付费调用需要 DAYECHO_MODE=live 和 DAYECHO_SUMMARY=codex 或 api。")
-        if not self.audio_enabled and (self.summary != "codex" or os.environ.get("DAYECHO_AUDIO") != "0"):
-            raise ValueError("DAYECHO_AUDIO=0 只适用于 Codex 文字总结。")
+        if not self.audio_enabled and (self.summary != "codex" or audio not in ("0", "whisper")):
+            raise ValueError("DAYECHO_AUDIO=0 或 whisper 只适用于 Codex 文字总结。")
+        if audio == "whisper":
+            # Plan A's text-only background copy never imports the optional adapter.
+            from local_whisper import LocalWhisper
+            self.whisper = LocalWhisper()
         if self.audio_enabled and not os.environ.get("OPENAI_API_KEY", "").strip():
             raise ValueError("未配置 OPENAI_API_KEY。")
         self.seconds = int(os.environ.get("DAYECHO_DAILY_MINUTES", "360")) * 60
@@ -340,6 +346,8 @@ class Handler(BaseHTTPRequestHandler):
             raise Problem(401, "配对口令无效，请重新配对。")
         if self.command == "GET" and self.path == "/health":
             health = {"mode": service.mode, "summary": service.summary, "audioEnabled": service.audio_enabled}
+            if service.whisper is not None:
+                health["localWhisper"] = "small-v1"
             if (service.mode == "live" and service.summary == "codex" and
                     self.headers.get_all("X-DayEcho-Questions", []) == ["1"]):
                 health["questions"] = True
@@ -362,9 +370,25 @@ class Handler(BaseHTTPRequestHandler):
             if result is None:
                 raise Problem(404, "Mac 暂无可取回的结果。可能仍在整理，或服务已重启、结果已过期。")
             return result
-        if self.command != "POST" or self.path not in ("/v1/transcribe", "/v1/digest", "/v1/ask"):
+        if self.command != "POST" or self.path not in ("/v1/transcribe", "/v1/mac-transcribe", "/v1/digest", "/v1/ask"):
             raise Problem(404, "没有这个接口。")
-        audio = self.path == "/v1/transcribe"
+        local = self.path == "/v1/mac-transcribe"
+        audio = local or self.path == "/v1/transcribe"
+        # Never route a one-time local request to a paid provider, even if the
+        # Mac has changed mode since the phone checked its capabilities.
+        if local:
+            if (service.whisper is None or self.headers.get_all("X-DayEcho-Whisper", []) != ["small-v1"]
+                    or "X-DayEcho-Summary" in self.headers or "X-DayEcho-Result-ID" in self.headers):
+                raise Problem(403, "请在 Mac 启动本机 Whisper 模式，并单独确认这次转写。")
+            ids = self.headers.get_all("X-Clip-ID", [])
+            try:
+                uid = str(uuid.UUID(ids[0])) if len(ids) == 1 else None
+            except ValueError:
+                uid = None
+            if not uid or uid != ids[0].lower():
+                raise Problem(400, "录音编号无效。")
+        elif "X-DayEcho-Whisper" in self.headers:
+            raise Problem(409, "本机转写请求与接口不匹配。")
         asking = self.path == "/v1/ask"
         if asking and (service.mode != "live" or service.summary != "codex" or
                        self.headers.get_all("X-DayEcho-Summary", []) != ["codex"] or
@@ -378,7 +402,7 @@ class Handler(BaseHTTPRequestHandler):
             if routes != [service.summary] and (routes or service.summary == "api"):
                 raise Problem(409, "汇总方式不符。请更新拾声并在设置中重新确认汇总方式。")
         # 在读取请求体、校验录音或查找缓存之前拒绝，旧客户端也不能绕过。
-        if audio and service.mode == "live" and not service.audio_enabled:
+        if audio and not local and service.mode == "live" and not service.audio_enabled:
             raise Problem(403, "仅接收文字，请在 iPhone 本机转写。")
         if self.headers.get_content_type() != ("audio/mp4" if audio else "application/json"):
             raise Problem(415, "不支持的内容格式。")
@@ -397,6 +421,8 @@ class Handler(BaseHTTPRequestHandler):
         data = self.rfile.read(int(size))
         if len(data) != int(size):
             raise Problem(400, "收到的内容不完整。")
+        if local:
+            return {"id": uid, "segments": service.whisper.transcribe(data)}
         if audio:
             return service.transcribe(self.headers.get("X-Clip-ID", ""), data)
         try:
