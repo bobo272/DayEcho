@@ -13,6 +13,7 @@ struct ClipEditor: View {
     }
     @State private var sections: Sections?
     @State private var retryReview: TranscriptRetry?
+    @State private var macRequest: OneTimeTranscription?
     @State private var showingMarks = false
     @State private var showingParts = false
     @State private var activePart: Clip?
@@ -163,6 +164,9 @@ struct ClipEditor: View {
                     .presentationBackground(.regularMaterial)
                     .presentationDragIndicator(.visible)
                 }
+            }
+            .sheet(item: $macRequest) { request in
+                MacTranscriptSheet(request: request)
             }
             .sheet(item: $sections) { data in
                 PlaybackSections(rows: data.rows, position: position, query: data.initial) { passage in
@@ -450,6 +454,12 @@ struct ClipEditor: View {
                     } else if row.localOnly == true {
                         Text("这份录音仅在 iPhone 上转写。").font(.footnote).foregroundStyle(.secondary)
                     }
+                }
+                if !transcribing, !changedText, !needsReview, book.canOfferMacTranscript(row) {
+                    Button("在 Mac 本机转写…", systemImage: "desktopcomputer") {
+                        suspendPlayback()
+                        if let current { macRequest = book.reviewMacTranscript(current) }
+                    }.frame(minHeight: 44).accessibilityIdentifier("reviewMacTranscript")
                 }
             }
         }

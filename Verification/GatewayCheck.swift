@@ -13,6 +13,8 @@ struct GatewayCheck {
             if CommandLine.arguments.dropFirst().first == "--results" {
                 try await checkQuestion(pair)
                 try await checkResult(pair)
+            } else if CommandLine.arguments.dropFirst().first == "--whisper" {
+                try await checkWhisper(pair)
             } else {
                 try await check(pair)
             }
@@ -24,6 +26,38 @@ struct GatewayCheck {
             print("失败 · \(problem.domain) \(problem.code)")
             exit(1)
         }
+    }
+
+    static func checkWhisper(_ pair: Pairing) async throws {
+        let initial = Gateway(pairing: pair)
+        let status = try await initial.health()
+        guard status.localWhisper, status.audioEnabled == false else { throw Failed(stage: "本机转写能力不符") }
+        let remote = Pairing(url: "https://example.org", token: pair.token, pin: pair.pin)
+        let unpinned = Pairing(url: pair.url, token: pair.token, pin: "")
+        let local = Pairing(url: "https://192.168.1.20:8787", token: pair.token, pin: pair.pin)
+        guard !Gateway(pairing: remote, verified: status).localWhisper,
+              !Gateway(pairing: unpinned, verified: status).localWhisper,
+              Gateway(pairing: local, verified: status).localWhisper else {
+            throw Failed(stage: "Mac 转写必须限制在配对的本地地址")
+        }
+        let client = Gateway(pairing: pair, verified: status)
+        let clip = Clip(id: UUID().uuidString, start: Date(), duration: 120, origin: "Apple Watch",
+                        problem: "转写未完成", marks: [8], excludedFromSummary: true)
+        var privateClip = clip
+        privateClip.localOnly = true
+        let data = Data("DAYECHO_WHISPER_SAMPLE".utf8)
+        for (gateway, row) in [(initial, clip), (client, privateClip)] {
+            do {
+                _ = try await gateway.transcribeOnMac(data, clip: row)
+                throw Failed(stage: "未经核验或仅限手机的录音被发送")
+            } catch is Notice {}
+        }
+        let result = try await client.transcribeOnMac(data, clip: clip)
+        guard result.id == clip.id, result.passages().map(\.start) == [0, 8.1],
+              result.text == "课程\n星期五交作业。", result.marks == [8], !result.participates else {
+            throw Failed(stage: "转写片段、时间点或汇总设置不符")
+        }
+        print("通过 · 仅配对 Mac 接收所选单段，简体文字和时间点匹配，保留标记和汇总设置")
     }
 
     static func checkQuestion(_ pair: Pairing) async throws {

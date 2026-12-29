@@ -635,6 +635,52 @@ final class JournalStore: ObservableObject {
         uploading && connected && !uncommittedRevocation ? audioRevision : nil
     }
 
+    func canOfferMacTranscript(_ clip: Clip) -> Bool {
+        guard ready, !demo, !uploading, !uncommittedRevocation, activeID != clip.id,
+              let service, health?.localWhisper == true, OneTimeTranscription.eligible(clip, waitingForModel: waitingForModel)
+        else { return false }
+        return Gateway(pairing: service, verified: health).localWhisper
+    }
+
+    func reviewMacTranscript(_ clip: Clip) -> OneTimeTranscription? {
+        guard canOfferMacTranscript(clip) else { return nil }
+        return OneTimeTranscription(clip: clip, waitingForModel: waitingForModel,
+                                    route: routeRevision, consent: audioRevision)
+    }
+
+    func currentMacTranscript(_ request: OneTimeTranscription) -> Bool {
+        ready && !demo && !uploading && connected && !uncommittedRevocation &&
+            request.current(in: archive, activeID: activeID, route: routeRevision, consent: audioRevision)
+    }
+
+    func transcribeOnce(_ request: OneTimeTranscription) async throws -> Clip {
+        guard currentMacTranscript(request), !request.used else { throw Notice("录音或配对已改变，请重新选择。") }
+        let clip = request.clip
+        let payload = Task.detached(priority: .userInitiated) {
+            try AudioImport.uploadData(Files.audio(clip.id), duration: clip.duration)
+        }
+        let data = try await withTaskCancellationHandler { try await payload.value } onCancel: { payload.cancel() }
+        try Task.checkCancellation()
+        let (endpoint, status) = try await verifiedMac()
+        try Task.checkCancellation()
+        guard currentMacTranscript(request),
+              request.claim(in: archive, activeID: activeID, route: routeRevision, consent: audioRevision, status: status)
+        else { throw Notice("录音、授权或 Mac 模式已改变，未发送录音。") }
+        let result = try await Gateway(pairing: endpoint, verified: status).transcribeOnMac(data, clip: clip)
+        try Task.checkCancellation()
+        guard currentMacTranscript(request) else { throw Notice("原录音或配对已改变，未采用结果。") }
+        return result
+    }
+
+    func acceptMacTranscript(_ result: Clip, for request: OneTimeTranscription) throws {
+        var next = archive
+        guard request.used, currentMacTranscript(request), result.ready,
+              next.applyTranscript(result, original: request.clip) else {
+            throw Notice("录音或授权已改变，请返回原录音核对。")
+        }
+        try commit(next)
+    }
+
     func reviewRetry(_ rows: [Clip], deviceOnly: Bool = false) -> TranscriptRetry? {
         guard ready, !demo else { return nil }
         return TranscriptRetry(rows, approval: deviceOnly ? nil : retryApproval)

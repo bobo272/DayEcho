@@ -100,6 +100,15 @@ On the timeline, choose a date and optionally filter by time or type, then tap *
 
 <p align="center">Synthetic clips on the iPhone simulator</p>
 
+## Transcribe one recording on your paired Mac
+
+1. Follow the [Mac setup guide](../Server/README.md#在-mac-本机用-whisper-转写) to install open-source Whisper and the multilingual small model. Choose option 5 in `Server/Start.command`, confirm, and leave it running. Check the pairing in iPhone settings.
+2. If iPhone transcription failed or the Mandarin model is unavailable, open a recording without text and choose **在 Mac 本机转写…**. Recordings restricted to the phone, restored from backup, in progress or already transcribed are ineligible. Each request accepts one AAC M4A up to 15 minutes and 24 MB.
+3. Get permission from everyone recorded. Tap **仅发送这一段** to send this audio over the encrypted connection to your Mac. Keep the sheet open. Stopping the wait cannot retract audio already sent.
+4. Review the preview. Tap **采用这份转写** to save the Simplified Chinese text, or close it to discard the result. Multiple valid time points enable replay by passage. Check names, dates and places against the audio.
+
+This action leaves cloud transcription and automatic summaries off if they were off. Accepting preserves audio, bookmarks and existing summary choices. If text processing was already authorized, its settings still apply. Exclude the recording from summaries first to keep its text on the phone.
+
 ## Dates and long recordings
 
 Tap the date above the timeline. Dots mark days with entries. Choose **有记录** (Recorded days) to jump to an earlier day and see which journals need an update. Demo mode hides your personal dates.
