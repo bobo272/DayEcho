@@ -39,6 +39,44 @@ struct Appointment: Identifiable {
         includeLocation ? plan.evidence?.quotedLocation : nil
     }
 
+    /// Local drafts only. A previous save says nothing about what is currently in Calendar.
+    struct Overlap: Equatable {
+        let day, title, start: String
+        let minutes: Int
+        let saved, duplicate: Bool
+
+        fileprivate var priority: Int { (duplicate ? 2 : 0) + (saved ? 1 : 0) }
+    }
+
+    /// Prefer an exact repeat, then a previous save, then the most recent journal.
+    /// Only called when opening the calendar, including after choosing a new time.
+    func overlap(in archive: Archive, at proposed: Date) -> Overlap? {
+        guard (1...480).contains(plan.minutes) else { return nil }
+        let end = proposed.addingTimeInterval(Double(plan.minutes) * 60)
+        // Existing valid drafts cannot cross midnight. A new time can.
+        let days = [Clock.day(proposed), Clock.day(end)]
+        var best: Overlap?
+        for (key, entry) in archive.entries where entry.outdated != true {
+            for (i, other) in entry.digest.plan.enumerated() {
+                guard key != day || i != id, days.contains(where: other.start.hasPrefix),
+                      let origin = Clock.interval(key), let range = other.timeRange(from: origin),
+                      range.start < end, proposed < range.end,
+                      archive.includesAllSources(of: entry) else { continue }
+                if let evidence = other.evidence {
+                    guard entry.ids.contains(evidence.sourceID),
+                          let clip = archive.clips.first(where: { $0.id == evidence.sourceID }),
+                          clip.summaryReady, evidence.matches(clip.text) else { continue }
+                }
+                let same = range.start == proposed && other.title == plan.title && other.minutes == plan.minutes
+                let match = Overlap(day: key, title: other.title, start: other.start, minutes: other.minutes,
+                                    saved: entry.scheduled.contains(i), duplicate: same)
+                if let best, (best.priority, best.day) >= (match.priority, match.day) { continue }
+                best = match
+            }
+        }
+        return best
+    }
+
     /// Round forward to a quarter hour, also across midnight. This is a suggestion only.
     static func suggestion(after now: Date) -> Date {
         Date(timeIntervalSince1970: ((now.timeIntervalSince1970 / 900).rounded(.down) + 1) * 900)

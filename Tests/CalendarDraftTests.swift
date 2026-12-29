@@ -50,6 +50,72 @@ final class CalendarDraftTests: XCTestCase {
                        Clock.parse("2027-01-01 00:15"))
     }
 
+    func testOtherDraftMustActuallyOverlapAndTheCurrentDraftNeverCounts() {
+        var copy = archive
+        XCTAssertNil(item.overlap(in: copy, at: item.start))
+        for (time, expected) in [("09:30", false), ("09:31", true), ("10:00", true),
+                                 ("10:29", true), ("10:30", false), ("25:30", false)] {
+            let other = Digest.Plan(title: "组会", start: "2027-01-01 " + time, minutes: 30)
+            copy.entries[day]?.digest.plan = [plan, other]
+            let hit = item.overlap(in: copy, at: item.start)
+            XCTAssertEqual(hit != nil, expected, time)
+            if expected {
+                XCTAssertEqual(hit?.title, "组会")
+                XCTAssertEqual(hit?.duplicate, false)
+            }
+        }
+        // Compare the proposed slot, including a move across New Year's Eve.
+        let early = Digest.Plan(title: "跨年观测", start: "2027-01-01 00:05", minutes: 15)
+        copy.entries[day]?.digest.plan = [plan, early]
+        XCTAssertNil(item.overlap(in: copy, at: item.start))
+        XCTAssertEqual(item.overlap(in: copy, at: now)?.title, early.title)
+    }
+
+    private func repeatedEvent() -> Archive {
+        var copy = archive
+        let earlier = Clip(id: "b", start: now.addingTimeInterval(-86400), duration: 0,
+                           origin: "手记", hasAudio: false, text: "元旦十点一起核对星图。")
+        copy.clips.append(earlier)
+        var other = plan
+        other.evidence = .init(sourceID: earlier.id, quote: "元旦十点一起核对星图")
+        copy.entries["2026-12-30"] = JournalEntry(
+            digest: .init(journal: "", notes: [], tasks: [], plan: [other]), ids: [earlier.id], scheduled: [0])
+        return copy
+    }
+
+    func testPreviousSaveAndExactRepeatOutrankAnotherSuggestion() throws {
+        var copy = repeatedEvent()
+        let third = "2026-12-29"
+        copy.entries[third] = copy.entries["2026-12-30"]
+        copy.entries[third]?.scheduled = []
+        let hit = try XCTUnwrap(item.overlap(in: copy, at: item.start))
+        XCTAssertTrue(hit.saved && hit.duplicate)
+        XCTAssertEqual(hit.day, "2026-12-30")
+        copy.entries["2026-12-30"]?.digest.plan[0].minutes = 15
+        let repeatOnly = try XCTUnwrap(item.overlap(in: copy, at: item.start))
+        XCTAssertEqual(repeatOnly.day, third)
+        XCTAssertTrue(repeatOnly.duplicate)
+        XCTAssertFalse(repeatOnly.saved)
+        XCTAssertNil(item.overlap(in: copy, at: item.start.addingTimeInterval(1800)))
+        XCTAssertEqual(copy.entries[day]?.scheduled, [])
+    }
+
+    func testPrivateOutdatedMissingAndChangedEvidenceNeverSurfaceInWarnings() {
+        let old = "2026-12-30"
+        func hidden(_ update: (inout Archive) -> Void, line: UInt = #line) {
+            var copy = repeatedEvent()
+            update(&copy)
+            XCTAssertNil(item.overlap(in: copy, at: item.start), line: line)
+        }
+        hidden { $0.entries[old]?.outdated = true }
+        hidden { $0.entries[old]?.ids.append("missing") }
+        hidden { $0.entries[old]?.ids = ["a"] }
+        hidden { $0.clips[1].excludedFromSummary = true }
+        hidden { $0.clips[1].text = "地点和时间待定。" }
+        hidden { $0.clips.removeLast() }
+        hidden { $0.entries[old]?.digest.plan[0].minutes = 0 }
+    }
+
     func testChangedPrivateRemovedAndSavedSourcesDoNotReachEditor() {
         func rejected(_ change: (inout Archive) -> Void, line: UInt = #line) {
             var current = archive
