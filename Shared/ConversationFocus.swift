@@ -11,6 +11,11 @@ enum ConversationFocus {
         let conversations: [Span]
         // One anchor at the first turn, even if the exchange continues in the next file.
         var exchanges = [Span]()
+        var bookmarks = [Span]()
+
+        func isMarked(_ span: Span) -> Bool {
+            bookmarks.contains { $0.start < span.end && $0.end > span.start }
+        }
     }
 
     static func group(_ matches: [Span], duration: Double, different: [Span] = []) -> Result {
