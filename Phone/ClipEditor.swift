@@ -5,6 +5,7 @@ import SwiftUI
 struct ClipEditor: View {
     let clip: Clip?
     var search = ""
+    var focusTime: TimeInterval? = nil
     private struct Sections: Identifiable {
         let id: String
         let rows: [TranscriptPassage]
@@ -188,7 +189,9 @@ struct ClipEditor: View {
                 includeText = note.excludedFromSummary != true
             } else {
                 correction = TextCorrection(current?.text ?? "")
-                if let seconds = current?.resumeAt {
+                if let focusTime, let row = current, (0..<row.duration).contains(focusTime) {
+                    position = focusTime
+                } else if let seconds = current?.resumeAt {
                     position = Double(seconds)
                     resumed = true
                 }
@@ -614,8 +617,11 @@ struct ClipEditor: View {
 
     private func finishListening() {
         if playing, !seeking, let player, player.isPlaying { position = player.currentTime }
+        let recordPosition = focusTime == nil || player != nil || activePart != nil
         stop()
-        if let row = current, row.hasAudio { book.rememberPlayback(row.id, at: position) }
+        if let row = current, row.hasAudio, recordPosition {
+            book.rememberPlayback(row.id, at: position)
+        }
     }
 
     private func seek(by interval: TimeInterval, in row: Clip) {

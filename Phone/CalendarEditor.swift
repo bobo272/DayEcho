@@ -58,11 +58,17 @@ struct CalendarAction: View {
                 else { changed = true; return }
                 selection = item
             } label: {
-                if expired { Text("改期").font(.subheadline.weight(.medium)) }
-                else { Label("加入日历", systemImage: "calendar.badge.plus").labelStyle(.iconOnly) }
+                HStack(spacing: 6) {
+                    Image(systemName: expired ? "calendar.badge.clock" : "calendar.badge.plus")
+                        .accessibilityHidden(true)
+                    Text(expired ? "改期" : "加入日历")
+                }
+                .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(Palette.ink.opacity(0.09), in: .capsule)
+                .frame(minHeight: 44).contentShape(.rect)
             }
-            .buttonStyle(.glass).buttonBorderShape(.capsule)
-            .fixedSize().frame(minWidth: 44, minHeight: 44)
+            .buttonStyle(.plain)
             .disabled(book.demo || book.busy)
             .accessibilityValue(item.plan.title).accessibilityIdentifier(identifier)
             .alert("草案已变化，请重新核对日志。", isPresented: $changed) { Button("好") {} }

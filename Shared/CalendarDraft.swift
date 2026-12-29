@@ -16,13 +16,13 @@ enum CalendarDraft: Equatable {
         self = start > now ? .upcoming : .expired
     }
 
-    var label: String {
+    func label(for plan: Digest.Plan) -> String {
         switch self {
         case .saved: "已加入日历"
         case .needsReview: "请重新整理"
         case .invalid: "草案不完整"
         case .expired: "已过开始时间"
-        case .upcoming: "日程草案"
+        case .upcoming: plan.evidence == nil ? "次日建议" : "日程草案"
         }
     }
 }
@@ -45,6 +45,11 @@ struct Appointment: Identifiable {
               let entry = archive.entries[day], entry.digest.plan.indices.contains(id),
               entry.digest.plan[id] == plan, !entry.scheduled.contains(id),
               entry.outdated != true, archive.includesAllSources(of: entry) else { return false }
+        if let evidence = plan.evidence {
+            guard entry.ids.contains(evidence.sourceID),
+                  let source = archive.clips.first(where: { $0.id == evidence.sourceID }),
+                  evidence.matches(source.text) else { return false }
+        }
         let state = CalendarDraft(plan, start: start, saved: false, outdated: false, now: now)
         return state == .expired || state == .upcoming
     }

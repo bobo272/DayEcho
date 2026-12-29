@@ -117,7 +117,35 @@ struct DigestRequest: Codable, Equatable, Sendable {
 struct Digest: Codable, Equatable {
     struct Note: Codable, Equatable { var title, body: String; var sourceIDs: [String] }
     struct Todo: Codable, Equatable { var title: String; var due: String?; var sourceIDs: [String] }
-    struct Plan: Codable, Equatable { var title, start: String; var minutes: Int }
+    struct Plan: Codable, Equatable {
+        struct Evidence: Codable, Equatable {
+            var sourceID, quote: String
+
+            func matches(_ text: String) -> Bool {
+                (4...160).contains(quote.unicodeScalars.count) &&
+                    quote == quote.trimmingCharacters(in: .whitespacesAndNewlines) &&
+                    text.utf8.firstRange(of: quote.utf8) != nil
+            }
+        }
+
+        var title, start: String
+        var minutes: Int
+        var evidence: Evidence? = nil
+
+        // Calendar progress belongs to the event even if a new digest cites a different passage.
+        func sameEvent(as other: Self) -> Bool {
+            title == other.title && start == other.start && minutes == other.minutes
+        }
+
+        func timeRange(from day: DateInterval, outdated: Bool = false) -> DateInterval? {
+            guard (1...480).contains(minutes), !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  let begin = Clock.parse(start), begin >= day.start,
+                  let target = Clock.interval(Clock.day(begin)),
+                  evidence != nil || target.start == day.end || outdated else { return nil }
+            let end = begin.addingTimeInterval(Double(minutes) * 60)
+            return end <= target.end ? DateInterval(start: begin, end: end) : nil
+        }
+    }
     var journal: String
     var notes: [Note]
     var tasks: [Todo]
@@ -132,10 +160,10 @@ struct Digest: Codable, Equatable {
     }
 
     func vetted(against input: DigestRequest) -> Digest {
-        let ids = Set(input.clips.map(\.id))
+        let texts = Dictionary(input.clips.map { ($0.id, $0.text) }, uniquingKeysWith: { _, _ in "" })
         func sources(_ references: [String]) -> [String] {
             var seen = Set<String>()
-            return references.filter { ids.contains($0) && seen.insert($0).inserted }
+            return references.filter { texts[$0] != nil && seen.insert($0).inserted }
         }
         var result = self
         result.notes = notes.compactMap {
@@ -151,18 +179,27 @@ struct Digest: Codable, Equatable {
             return valid.isEmpty ? nil : Todo(title: $0.title, due: due, sourceIDs: valid)
         }
         result.plan = []
-        guard let today = Clock.interval(input.date),
-              let tomorrow = Clock.interval(Clock.day(today.end)) else { return result }
-        var available = tomorrow.start
-        for item in plan.sorted(by: { $0.start < $1.start }) {
-            guard let start = Clock.parse(item.start), start >= available,
-                  (1...480).contains(item.minutes),
-                  !item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
-            let end = start.addingTimeInterval(Double(item.minutes) * 60)
-            guard end <= tomorrow.end else { continue }
+        guard let today = Clock.interval(input.date) else { return result }
+        let ordered = plan.sorted { $0.start < $1.start }
+        // Keep cited events first. Fill only the remaining gaps with tomorrow's suggestions.
+        var occupied = [DateInterval]()
+        for item in ordered {
+            guard let evidence = item.evidence, let text = texts[evidence.sourceID],
+                  let range = item.timeRange(from: today), range.start >= (occupied.last?.end ?? today.start),
+                  evidence.matches(text) else { continue }
             result.plan.append(item)
-            available = end
+            occupied.append(range)
         }
+        var upcoming = occupied[...]
+        var available = today.end
+        for item in ordered where item.evidence == nil {
+            guard let range = item.timeRange(from: today), range.start >= available else { continue }
+            while let next = upcoming.first, next.end <= range.start { upcoming.removeFirst() }
+            if let next = upcoming.first, next.start < range.end { continue }
+            result.plan.append(item)
+            available = range.end
+        }
+        result.plan.sort { $0.start < $1.start }
         return result
     }
 
@@ -194,7 +231,7 @@ struct JournalEntry: Codable, Equatable {
 
     // A replacement digest may arrive while the system calendar sheet is open.
     mutating func markScheduled(_ item: Digest.Plan) -> Bool {
-        guard let index = digest.plan.firstIndex(of: item) else { return false }
+        guard let index = digest.plan.firstIndex(where: { $0.sameEvent(as: item) }) else { return false }
         scheduled.insert(index)
         return true
     }
@@ -219,7 +256,7 @@ struct JournalEntry: Codable, Equatable {
             completed.insert(i)
         }
         for i in digest.plan.indices where old.digest.plan.indices.contains(where: {
-            old.scheduled.contains($0) && old.digest.plan[$0] == digest.plan[i]
+            old.scheduled.contains($0) && old.digest.plan[$0].sameEvent(as: digest.plan[i])
         }) {
             scheduled.insert(i)
         }

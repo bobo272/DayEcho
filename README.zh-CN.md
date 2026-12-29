@@ -2,7 +2,7 @@
 
 [English](README.md) · **简体中文**
 
-用 Apple Watch 记录获准录制的课程和对话，在 iPhone 上回听、转写和校对。需要总结时，可让配对的 Mac 通过 Codex 整理当天的文字，生成带原文出处的纪要、日记、待办和次日计划。
+用 Apple Watch 记录获准录制的课程和对话，在 iPhone 上回听、转写和校对。需要总结时，可让配对的 Mac 通过 Codex 整理当天的文字，生成纪要、日记、待办和[可核对原话的日程草案](Docs/Journal.zh-CN.md#跨天查看待办与日程)。
 
 **源码分发** · iOS 26+ · watchOS 11+ · 简体中文界面
 
@@ -125,7 +125,7 @@ xcodebuild -project DayEcho.xcodeproj -scheme DayEcho -configuration Release \
 
 ### 可选的 iPhone 界面测试
 
-在已配置 iPhone 模拟器的 Mac 上单独运行。
+在已配置 iPhone 模拟器的 Mac 上单独运行。除下列六项检查外，还会从时间线打开跨日日程、核对来源并确认存档不变。这个检查不会写入日历。
 
 ```sh
 python3 -B Verification/ui_check.py

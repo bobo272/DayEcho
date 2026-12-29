@@ -188,6 +188,31 @@ final class JournalFlow: XCTestCase {
         XCTAssertTrue(app.staticTexts["已选 2 / 3"].waitForExistence(timeout: 5))
     }
 
+    func testUpcomingAgendaSource() {
+        launch()
+        defer { app.terminate() }
+        let upcoming = app.buttons["upcomingAgenda"].firstMatch
+        XCTAssertTrue(upcoming.waitForExistence(timeout: 10))
+        XCTAssertTrue(upcoming.label.contains("项目讨论") || (upcoming.value as? String)?.contains("项目讨论") == true)
+        tap("upcomingAgenda")
+        XCTAssertTrue(app.navigationBars["待办与日程"].waitForExistence(timeout: 6))
+        // Check availability only. Never launch the system calendar editor.
+        let calendar = app.buttons["agendaCalendar"].firstMatch
+        XCTAssertTrue(calendar.waitForExistence(timeout: 6))
+        XCTAssertTrue(calendar.label.contains("加入日历"))
+        let source = app.buttons["planSource"].firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 6))
+        let quote = "后天下午三点在图书馆讨论项目"
+        XCTAssertTrue(source.label.contains(quote) || (source.value as? String)?.contains(quote) == true)
+        tap("planSource")
+        let original = app.textViews.matching(NSPredicate(format: "value == %@", "小组说，" + quote + "。记得带草图。")).firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 6))
+        tap("clipEditorClose")
+        XCTAssertTrue(original.waitForNonExistence(timeout: 6))
+        tap("closeAgenda")
+        XCTAssertTrue(upcoming.waitForExistence(timeout: 6))
+    }
+
     func testConflictingIndex() {
         launch()
         defer { app.terminate() }
