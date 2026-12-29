@@ -2,6 +2,13 @@
 import Foundation
 
 extension ConversationFocus {
+    /// Bookmarks store the whole second containing the tap, including fractional speech starts.
+    private static func marks(_ clip: Clip, offset: Double) -> [Span] {
+        clip.markedSeconds.map {
+            Span(start: offset + Double($0), end: offset + min(Double($0) + 1, clip.duration))
+        }
+    }
+
     /// Rows are in chronological order for one day. Only successful scans (including
     /// an empty match list) can contribute context to a neighboring file.
     static func project(rows: [Clip], hits: [String: [Span]], different: [String: [Span]] = [:]) -> [String: Result] {
@@ -14,6 +21,7 @@ extension ConversationFocus {
             if links.byID[row.id] == nil, row.hasAudio, row.origin == "Apple Watch",
                row.start >= day.start, row.start < day.end, row.duration.isFinite, row.duration > 0 {
                 output[row.id] = group(hits[row.id] ?? [], duration: row.duration, different: different[row.id] ?? [])
+                output[row.id]?.bookmarks = marks(row, offset: 0)
                 continue
             }
             var next = links.byID[row.id]
@@ -34,18 +42,23 @@ extension ConversationFocus {
             let result = group(matches, duration: duration, different: others)
             var owner = result.owner[...], context = result.conversations[...]
             var exchanges = result.exchanges[...]
+            var bookmarks = files.flatMap { marks($0.clip, offset: $0.offset) }[...]
             for (clip, offset) in files {
                 // The grouped spans are sorted and disjoint. Advance instead of
                 // scanning the full recording again at each file boundary.
-                func local(_ remaining: inout ArraySlice<Span>) -> [Span] {
+                func local(_ remaining: inout ArraySlice<Span>, through duration: Double) -> [Span] {
                     remaining = remaining.drop { $0.end <= offset }
-                    let overlaps = remaining.prefix { $0.start < offset + clip.duration }
-                    return slices(Array(overlaps), offset: offset, duration: clip.duration)
+                    let overlaps = remaining.prefix { $0.start < offset + duration }
+                    return slices(Array(overlaps), offset: offset, duration: duration)
                 }
                 let here = exchanges.prefix { $0.start < offset + clip.duration }
                 let anchors = here.map { Span(start: $0.start - offset, end: $0.end - offset) }
                 exchanges = exchanges.dropFirst(here.count)
-                output[clip.id] = Result(owner: local(&owner), conversations: local(&context), exchanges: anchors)
+                // An exchange belongs to its first file, but its bookmark can be in the reply.
+                let limit = max(clip.duration, anchors.last?.end ?? 0)
+                output[clip.id] = Result(owner: local(&owner, through: clip.duration),
+                                         conversations: local(&context, through: clip.duration), exchanges: anchors,
+                                         bookmarks: local(&bookmarks, through: limit))
             }
         }
         return output

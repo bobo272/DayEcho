@@ -14,6 +14,8 @@ struct ConversationPage: View {
     @State private var destination: Destination?
     @StateObject private var player = ConversationPlayer()
     @State private var listenFailed = false
+    @State private var markedOnly = false
+    @State private var markIssue: String?
     private enum Mode: String, CaseIterable {
         case exchange = "有来回", context = "前后文", mine = "可能是我", review = "待核对"
         var canListen: Bool { self == .exchange || self == .mine }
@@ -105,12 +107,16 @@ struct ConversationPage: View {
         .alert("暂时无法试听", isPresented: $listenFailed) {
             Button("好", role: .cancel) {}
         } message: { Text("请点时间打开原录音，检查对应的片段是否完整。") }
+        .alert("未能标记重点", isPresented: Binding(
+            get: { markIssue != nil }, set: { if !$0 { markIssue = nil } }
+        )) { Button("好") {} } message: { Text(markIssue ?? "") }
         .onChange(of: phase) { _, state in
             if state != .active { player.stop() }
             if state == .background { voices.stop() }
         }
         .onChange(of: book.archiveRevision) { _, _ in player.stop() }
-        .onChange(of: chosenMode) { _, _ in player.stop() }
+        .onChange(of: chosenMode) { _, _ in player.stop(); markedOnly = false }
+        .onChange(of: markedOnly) { _, _ in player.stop() }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification).receive(on: RunLoop.main)) { _ in
             player.stop()
         }
@@ -124,10 +130,11 @@ struct ConversationPage: View {
             voices.stop()
             choosingTime = false
             window = nil
+            markedOnly = false
             chosenMode = nil
         }
-        .onChange(of: window) { _, _ in player.stop(); chosenMode = nil }
-        .onChange(of: voices.enrolled) { _, _ in player.stop(); chosenMode = nil }
+        .onChange(of: window) { _, _ in player.stop(); chosenMode = nil; markedOnly = false }
+        .onChange(of: voices.enrolled) { _, _ in player.stop(); chosenMode = nil; markedOnly = false }
         .onDisappear { player.stop(); voices.stop() }
     }
 
@@ -191,6 +198,7 @@ struct ConversationPage: View {
                 let button = window == nil ? "识别当天剩余 \(waiting.count) 段" : "识别所选时段剩余 \(waiting.count) 段"
                 Button(button, systemImage: "waveform") {
                     player.stop()
+                    markedOnly = false
                     voices.scan(clips, book: book)
                 }.disabled(voices.progress != nil).accessibilityIdentifier("scanVoices")
                 if failed > 0 { Text("\(failed) 段暂时无法识别，可重试或到时间线回听。").foregroundStyle(.secondary) }
@@ -207,13 +215,20 @@ struct ConversationPage: View {
                                                    different: voices.hits.mapValues(\.different))
             let hasExchange = groups.values.contains { !$0.exchanges.isEmpty }
             let mode = chosenMode ?? (hasExchange ? .exchange : .context)
-            let items = locations(clips, groups: groups, mode: mode)
+            let results = locations(clips, groups: groups, mode: mode)
+            let marked = results.filter(\.marked)
+            let filterable = mode.canListen && !marked.isEmpty && marked.count < results.count
+            let items = markedOnly && filterable ? marked : results
             let picker = Picker("显示范围", selection: Binding(get: { mode }, set: { chosenMode = $0 })) {
                 ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
             Section {
                 if typeSize.isAccessibilitySize { picker.pickerStyle(.menu) }
                 else { picker.pickerStyle(.segmented) }
+                if filterable {
+                    Toggle("只看重点 · \(marked.count) 处", isOn: $markedOnly)
+                        .accessibilityIdentifier("markedVoices")
+                }
                 if mode == .exchange {
                     if items.isEmpty {
                         Text("暂未找到明显的接话，可到「前后文」回听。").foregroundStyle(.secondary)
@@ -233,7 +248,7 @@ struct ConversationPage: View {
                             destination = Destination(clip: item.clip, time: item.range.start)
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {
-                                Label(item.label, systemImage: "headphones")
+                                Label(item.label, systemImage: item.marked ? "bookmark.fill" : "headphones")
                                     .font(.subheadline.weight(.medium)).monospacedDigit().foregroundStyle(Palette.ink)
                                 let first = i == 0 || items[i - 1].clip.id != item.clip.id
                                 if let snippet = item.snippet(firstInFile: first) {
@@ -247,13 +262,30 @@ struct ConversationPage: View {
                             listen(item, in: clips).accessibilityIdentifier("listenTurn-\(i)")
                         }
                     }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        if mode.canListen && !item.marked && voices.progress == nil {
+                            Button("标记开头", systemImage: "bookmark") { mark(item) }
+                                .tint(Palette.ink).disabled(book.busy || book.demo)
+                        }
+                    }
                 }
             } footer: {
                 let hint = mode.canListen && !items.isEmpty
-                    ? "\n点右侧按钮试听开头，最多 15 秒，不改变续听位置。点时间打开原录音。" : ""
+                    ? "\n点右侧按钮试听开头，最多 15 秒，不改变续听位置。点时间打开原录音，左滑未标记的结果可标记开头。" : ""
                 Text(mode.explanation + hint)
             }
         }
+    }
+
+    private func mark(_ item: Location) {
+        player.stop()
+        do {
+            guard phase == .active, book.ready, !book.busy, voices.progress == nil,
+                  voices.hits[item.clip.id] != nil, window?.contains(item.clip) != false,
+                  rows.contains(where: { $0.id == item.clip.id && $0.start == item.clip.start && $0.duration == item.clip.duration })
+            else { throw AudioMarks.Issue.unavailable }
+            try book.changeMark(item.clip.id, at: item.range.start)
+        } catch { markIssue = error.localizedDescription }
     }
 
     private func listen(_ item: Location, in clips: [Clip]) -> some View {
@@ -281,10 +313,11 @@ struct ConversationPage: View {
     private struct Location {
         let clip: Clip
         let range: ConversationFocus.Span
+        let marked: Bool
         var label: String {
             let a = Clock.format(clip.start.addingTimeInterval(range.start), "HH:mm:ss")
             let b = Clock.format(clip.start.addingTimeInterval(range.end), "HH:mm:ss")
-            return "\(a) – \(b)" + (clip.markedSeconds.isEmpty ? "" : " · 本段有重点")
+            return "\(a) – \(b)" + (marked ? " · 有重点" : "")
         }
         func snippet(firstInFile: Bool) -> String? {
             guard clip.ready else { return firstInFile ? "回听原声" : nil }
@@ -310,7 +343,7 @@ struct ConversationPage: View {
             case .mine: spans = group.owner
             case .review: spans = group.conversations.isEmpty ? [.init(start: 0, end: clip.duration)] : []
             }
-            items += spans.map { Location(clip: clip, range: $0) }
+            items += spans.map { Location(clip: clip, range: $0, marked: group.isMarked($0)) }
         }
         return items
     }

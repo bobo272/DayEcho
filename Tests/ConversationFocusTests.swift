@@ -117,6 +117,38 @@ final class ConversationFocusTests: XCTestCase {
         XCTAssertEqual(cut[ids[1]]?.exchanges, [])
     }
 
+    func testBookmarkOnlyHighlightsTheSpeechThatTouchesItsSecond() throws {
+        var clip = linkedFiles()[0]
+        clip.marks = [5, 15, -1, 30]
+        for length in [30.0, 600.0] {
+            clip.duration = length
+            let hits = [clip.id: [span(2, 5), span(10, 12), span(15.7, 17), span(20, 22)]]
+            let result = try XCTUnwrap(ConversationFocus.project(rows: [clip], hits: hits)[clip.id])
+            XCTAssertEqual(result.owner.map(result.isMarked), [false, false, true, false])
+            XCTAssertFalse(result.isMarked(span(6, 8)))
+            XCTAssertTrue(result.isMarked(span(5, 5.2)))
+            XCTAssertTrue(result.isMarked(try XCTUnwrap(result.conversations.first)))
+        }
+    }
+
+    func testAReplyCanMarkAnExchangeInThePreviousFileButNotAnyEarlierSpeech() throws {
+        var rows = linkedFiles()
+        let ids = rows.map(\.id)
+        let hits = [ids[0]: [span(26, 28)], ids[1]: [span(2, 4)]]
+        let others = [ids[0]: [span(29, 30)], ids[1]: [span(0, 1)]]
+        rows[1].marks = [3, 20]
+        let result = ConversationFocus.project(rows: rows, hits: hits, different: others)
+        let first = try XCTUnwrap(result[ids[0]])
+        XCTAssertTrue(first.isMarked(try XCTUnwrap(first.exchanges.first)))
+        XCTAssertFalse(first.isMarked(span(26, 28)))
+        XCTAssertEqual(first.bookmarks, [span(33, 34)])
+        XCTAssertEqual(result[ids[1]]?.bookmarks, [span(3, 4), span(20, 21)])
+        let partial = ConversationFocus.project(rows: rows, hits: [ids[0]: hits[ids[0]]!], different: others)
+        XCTAssertEqual(partial[ids[0]]?.bookmarks, [])
+        rows[1].previousClipID = nil
+        XCTAssertEqual(ConversationFocus.project(rows: rows, hits: hits, different: others)[ids[0]]?.bookmarks, [])
+    }
+
     func testNeverUsesVoicesFromFailedOrUnscannedFiles() {
         let rows = linkedFiles(), ids = rows.map(\.id)
         let result = ConversationFocus.project(rows: rows, hits: [ids[0]: [span(25, 28)], ids[2]: [span(0, 3)]],
