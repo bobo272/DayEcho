@@ -102,8 +102,10 @@ struct ClipEditor: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .interactiveDismissDisabled(hasChanges)
+            .accessibilityHidden(showingParts)
             .navigationTitle(clip == nil ? "写手记" : "记录详情")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(showingParts ? .hidden : .visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭", systemImage: "xmark") {
@@ -218,6 +220,13 @@ struct ClipEditor: View {
         }
         .onChange(of: current?.text) { _, updated in
             if let updated { correction.receive(updated) }
+        }
+        .onChange(of: current?.resumeAt) { _, saved in
+            // A search result can open this same clip above the parts list. Keep
+            // its newer checkpoint when the underlying editor is later closed.
+            guard showingParts else { return }
+            position = Double(saved ?? 0)
+            resumed = saved != nil
         }
         .onChange(of: book.archiveRevision, initial: true) { _, _ in refreshSeries() }
         .onChange(of: editing) { _, focused in if focused { approved = [] } }
@@ -358,7 +367,7 @@ struct ClipEditor: View {
             }
             if let series, let index = series.rows.firstIndex(where: { $0.id == row.id }) {
                 Button {
-                    if playing { finishListening() }
+                    finishListening()
                     showingParts = true
                 } label: {
                     HStack {
@@ -616,6 +625,7 @@ struct ClipEditor: View {
     }
 
     private func finishListening() {
+        guard !showingParts else { return }
         if playing, !seeking, let player, player.isPlaying { position = player.currentTime }
         let recordPosition = focusTime == nil || player != nil || activePart != nil
         stop()

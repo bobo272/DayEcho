@@ -120,6 +120,47 @@ final class JournalFlow: XCTestCase {
         XCTAssertEqual(matches.count, 1)
     }
 
+    func testAskThisRecording() throws {
+        launch()
+        defer { app.terminate() }
+        tap("timelineFilter")
+        tap("kind-续听")
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "上节课复习了组合数学")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        row.tap()
+        tap("openParts")
+        tap("readSeries")
+        tap("askRecording")
+        XCTAssertFalse(app.buttons["recallScope"].exists)
+        tap("作业什么时候交？")
+        let matches = app.buttons.matching(identifier: "recallSource")
+        XCTAssertTrue(matches.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertEqual(matches.count, 1)
+        XCTAssertTrue(matches.firstMatch.label.contains("本周五"))
+        XCTAssertFalse(app.buttons["partialSource"].exists)
+        tap("recallSource")
+        let slider = app.sliders["录音进度"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 6))
+        XCTAssertEqual(app.buttons.matching(identifier: "clipEditorClose").count, 1)
+        XCTAssertEqual(slider.value as? String, "31 秒")
+        tap("播放")
+        tap("暂停")
+        tap("前进 10 秒")
+        let latest = try XCTUnwrap((slider.value as? String)?.split(separator: " ").first.flatMap { Int($0) })
+        tap("clipEditorClose")
+        XCTAssertTrue(matches.firstMatch.waitForExistence(timeout: 6))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["askRecording"].waitForExistence(timeout: 6))
+        app.navigationBars.buttons.firstMatch.tap()
+        tap("closeParts")
+        XCTAssertTrue(slider.waitForExistence(timeout: 6))
+        // The label rounds to nearest while the checkpoint keeps completed seconds.
+        let restored = try XCTUnwrap((slider.value as? String)?.split(separator: " ").first.flatMap { Int($0) })
+        XCTAssertTrue((latest - 1...latest).contains(restored))
+        tap("clipEditorClose")
+        XCTAssertTrue(row.waitForExistence(timeout: 6))
+    }
+
     func testLocalPreview() {
         launch(["-journal", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
         defer { app.terminate() }
