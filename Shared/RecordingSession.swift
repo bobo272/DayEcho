@@ -8,6 +8,17 @@ struct RecordingSession: Codable, Identifiable, Equatable {
     var startPercent, endPercent: Int?
     var reason: String
     var batteryOnly: Bool?
+    /// Wall time at detection. The microphone may already have stalled before this.
+    var interruptionDetectedAt: Date?
+
+    mutating func finish(_ reason: String, at now: Date = .now) {
+        self.reason = reason
+        if RecordingInterruption.Cause(rawValue: reason) != nil {
+            if interruptionDetectedAt == nil { interruptionDetectedAt = now }
+        } else {
+            interruptionDetectedAt = nil
+        }
+    }
 
     var day: String { Clock.day(startedAt) }
     var reduction: Int? {
@@ -22,6 +33,36 @@ struct RecordingSession: Codable, Identifiable, Equatable {
     var valid: Bool {
         elapsed.isFinite && saved.isFinite && elapsed >= 0 && saved >= 0 && saved <= elapsed + 0.01 &&
         [startPercent,endPercent].compactMap { $0 }.allSatisfy { (0...100).contains($0) }
+    }
+}
+
+/// Use reports, never gaps between speech-filtered files, to identify a stop.
+struct RecordingInterruption: Identifiable, Equatable {
+    enum Cause: String {
+        case system = "系统中断", stream = "音频断流", error = "录音异常", battery = "低电量保护"
+    }
+
+    let session: RecordingSession
+    let cause: Cause
+    let time: Date
+    let nextStart: Date?
+    var id: UUID { session.id }
+    var estimated: Bool { session.interruptionDetectedAt == nil }
+
+    static func on(_ day: String, in sessions: [RecordingSession], now: Date = .now) -> [Self] {
+        let reports = sessions.filter { $0.valid && $0.startedAt <= now }
+            .sorted { $0.startedAt < $1.startedAt }
+        return reports.indices.compactMap { i in
+            let session = reports[i]
+            guard let cause = Cause(rawValue: session.reason) else { return nil }
+            // Older watches only sent a sample count. Silence is part of elapsed time.
+            let time = session.interruptionDetectedAt ?? session.startedAt.addingTimeInterval(session.elapsed)
+            guard time >= session.startedAt, time <= now, Clock.day(time) == day else { return nil }
+            let following = reports.dropFirst(i + 1).first?.startedAt
+            // An overlapping or absent report cannot establish a gap.
+            let next = following.flatMap { $0 > time ? $0 : nil }
+            return Self(session: session, cause: cause, time: time, nextStart: next)
+        }.sorted { $0.time > $1.time }
     }
 }
 

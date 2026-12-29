@@ -59,6 +59,7 @@ final class WatchRecorder: NSObject, ObservableObject {
         super.init()
         if UserDefaults.standard.bool(forKey: activeKey) {
             UserDefaults.standard.removeObject(forKey: activeKey)
+            status = "上次意外中断"
             errorMessage = "上次录音意外结束，最后一段可能不完整。请手动重新开始。"
         }
         loadOutbox()
@@ -221,7 +222,7 @@ final class WatchRecorder: NSObject, ObservableObject {
             return
         }
         guard recording else { return }
-        currentSession?.reason = reason
+        currentSession?.finish(reason)
         detachInput()
         status = "正在保存"
         pipeline?.finish()
@@ -328,7 +329,7 @@ final class WatchRecorder: NSObject, ObservableObject {
             pending = outbox.count
             flush()
         case let .failure(reason):
-            currentSession?.reason = "录音异常"
+            currentSession?.finish("录音异常")
             detachInput()
             status = "正在保存"
             errorMessage = reason
@@ -351,9 +352,13 @@ final class WatchRecorder: NSObject, ObservableObject {
             WKInterfaceDevice.current().isBatteryMonitoringEnabled = false
             let timed = currentSession?.reason == "到时停止"
             let noSpeech = (timed || currentSession?.reason == "手动结束") && !continuous && elapsed > 0 && saved == 0
+            if let summary = currentSession, let stopped = summary.interruptionDetectedAt {
+                status = summary.reason + " · " + Clock.time(stopped)
+            } else {
+                status = noSpeech ? "未检测到人声" : (timed ? "已到设定时长" : "录音已停止")
+            }
             currentSession = nil
             pipeline = nil
-            status = noSpeech ? "未检测到人声" : (timed ? "已到设定时长" : "录音已停止")
             flush()
         }
     }

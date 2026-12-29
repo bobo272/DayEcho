@@ -71,6 +71,9 @@ struct TimelinePage: View {
                 }.buttonStyle(RowPress())
                     .accessibilityIdentifier(review ? "incomingReview" : "recentWatchReport")
             }
+            if !book.demo, let reports = book.archive.sessions, !reports.isEmpty {
+                RecordingStops(notices: RecordingInterruption.on(key, in: reports)).id(key)
+            }
             if !book.demo && book.waitingForModel {
                 let waiting = rows.filter { $0.waitingLocally(uploading: book.uploading) }.count
                 if waiting > 0 {
@@ -192,7 +195,9 @@ struct TimelinePage: View {
                         DisclosureGroup {
                             VStack(alignment: .leading, spacing: 5) {
                                 Text("开启 \(Clock.duration(session.elapsed))  ·  保存 \(Clock.duration(session.saved))")
-                                if let reduction = session.reduction { Text("跳过约 \(reduction)% 的音频时长") }
+                                if !session.continuous, let reduction = session.reduction {
+                                    Text("人声筛选模式 · 约 \(reduction)% 的音频时长未保存")
+                                }
                                 if let a = session.startPercent, let b = session.endPercent { Text("手表电量  \(a)% → \(b)%") }
                                 if let rate = session.drainPerHour {
                                     Text(String(format: "整表平均每小时下降 %.1f 个百分点", rate))

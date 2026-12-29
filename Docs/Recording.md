@@ -64,6 +64,12 @@ In speech mode, the last word can end before the classifier has enough input for
 
 ## Interrupted transfers and upload permission
 
+After a system interruption, stalled input, recording error or low battery stop, the Watch keeps the reason and the time it detected the problem on screen after saving. Check your time limit and confirm again to start a new recording.
+
+When the report arrives, expand **录音中断** on the iPhone timeline for the day the Watch detected the stop. Older reports give an approximate time based on start and capture duration. A stall can precede detection. Reports can be delayed or missing, so the interval between reports cannot measure lost speech. Gaps from speech filtering alone never trigger a notice.
+
+Choose **在此时补写手记** to add a note at this time. You can edit the time. Participation in summaries starts off. Finish any existing draft first.
+
 - **Watch input.** If the microphone format changes or the audio queue fills, the Watch stops capture and tries to finish the audio it already received. Check the last clip and start recording again manually. Speech mode can still discard audio that the classifier does not recognize.
 - **Audio.** When iPhone restarts DayEcho, it checks for recordings interrupted after the file was copied. It verifies the playable duration and saves the journal before confirming receipt to the Watch. A partial transfer can be retried from the Watch.
 - **Cloud transcription.** Plan A keeps recordings on your devices. With the optional API service, a Watch clip qualifies for automatic upload only if recording began and delivery completed during the same opt-in. Turning uploads off and back on leaves older and unverified transfers local. Check the clip before explicitly retrying cloud transcription.
