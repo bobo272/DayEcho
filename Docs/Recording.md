@@ -132,6 +132,10 @@ The timeline shows today's last report if the Watch was recording or awaiting re
 
 **设置 → 录音与耗电** (Settings → Recording and Battery) shows the latest 60 sessions and a seven-day breakdown by mode. The average is weighted by session length and includes sessions of 30 minutes or more with valid readings and no observed charging. These figures cover the entire watch. Skipped audio duration does not measure battery savings. At local midnight the watch starts a separate clip for the next day.
 
+Once a session has synced, open **按录音时长看耗电**. Choose a duration from the same presets as the Watch timer. A 45-minute selection covers sessions that lasted 40–50 minutes during the last 30 calendar days. The window extends five minutes either side, with a 30-minute minimum. The comparison uses elapsed microphone time, including silence.
+
+Only manual or scheduled stops with complete readings and no observed charging qualify. Each mode lists its own start and end readings. Once a mode has at least three samples, tap below its median drop to inspect them. Network use, screen time and workouts can affect these figures. They cannot isolate DayEcho's energy use or predict the next session's runtime.
+
 ---
 
 [Replay, transcribe and back up](Review.md) · [Journals, tasks and plans](Journal.md) · [Connect a Mac](Mac.md)

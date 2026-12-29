@@ -55,6 +55,14 @@ struct RecordingHistory: View {
             } else if !records.isEmpty {
                 let speech = RecordingOverview(records, continuous: false)
                 let continuous = RecordingOverview(records, continuous: true)
+                Section {
+                    NavigationLink {
+                        RecordingBatteryView()
+                    } label: {
+                        Label("按录音时长看耗电", systemImage: "battery.75percent")
+                    }
+                    .accessibilityIdentifier("recordingBattery")
+                }
                 if speech.count + continuous.count > 0 {
                     Section {
                         if speech.count > 0 { summary(speech, continuous: false) }
