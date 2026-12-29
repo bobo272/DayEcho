@@ -103,10 +103,10 @@ class Ledger:
                 raise refusal(429, f"接下来预计需调用模型 {estimate} 次，Mac 今日还可调用 {remaining} 次。"
                                    "请在「整理范围」减少记录，或明天再试。")
 
-    def run(self, kind, key, fingerprint, units, limit, produce, *, decode_cached=json.loads):
+    def run(self, kind, key, fingerprint, units, limit, produce, *, decode_cached=json.loads, cache=True):
         with self.lock, closing(sqlite3.connect(self.db)) as db:
             today = dt.date.today().isoformat()
-            existing = self.cached(db, key)
+            existing = self.cached(db, key) if cache else None
             if existing:
                 if existing[0] != fingerprint:
                     raise Problem(409, "录音编号与先前文件不匹配。")
@@ -118,6 +118,8 @@ class Ledger:
             db.execute("INSERT OR REPLACE INTO usage VALUES (?,?,?)", (today, kind, total))
             db.commit()  # 超时也可能已计费，故失败不退回本地预算。
             result = produce()
+            if not cache:
+                return result
             if self.ttl:
                 db.execute("INSERT OR REPLACE INTO cache VALUES (?,?,?,?)",
                            (key, fingerprint, int(time.time()), compact(result)))
@@ -128,7 +130,7 @@ class Ledger:
 
 
 class RecentResults:
-    """A bounded, process-local copy of completed journals for bodyless lookup after a lost reply."""
+    """A bounded, process-local copy of completed results. Each use has a separate namespace."""
 
     MAX_ITEMS = 24
     MAX_BYTES = 8_000_000
@@ -156,14 +158,19 @@ class RecentResults:
             while len(self.items) > self.MAX_ITEMS or size > self.MAX_BYTES:
                 size -= len(self.items.pop(next(iter(self.items)))[2])
 
-    def find(self, key):
+    def read(self, key):
         self.cleanup()
         with self.lock:
             item = self.items.get(key)
         if item is None:
             return None
         _, fingerprint, payload = item
-        return {"id": key, "fingerprint": fingerprint, "digest": json.loads(payload)}
+        return fingerprint, json.loads(payload)
+
+    def find(self, key):
+        item = self.read(key)
+        if item is not None:
+            return {"id": key, "fingerprint": item[0], "digest": item[1]}
 
 
 class Service:
@@ -189,7 +196,23 @@ class Service:
             raise ValueError("请检查每日预算设置。")
         self.ledger = Ledger(state_dir())
         self.results = RecentResults(self.ledger.ttl)
+        self.answers = RecentResults(600)
         self.digest_lock = threading.Lock()
+
+    def ask(self, data):
+        if self.mode != "live" or self.summary != "codex":
+            raise Problem(409, "问答仅支持 Mac 上已登录的 Codex 订阅。")
+        material = engine.question_material(data)
+        key = sha(material.encode())
+        with self.digest_lock:
+            found = self.answers.read(key)
+            if found:
+                return found[1]
+            # One shared daily call, with no question, quote or response in the disk cache.
+            answer = self.ledger.run("digest", "ask:" + key, key, 1, self.calls,
+                                     lambda: engine.codex_answer(material), cache=False)
+            self.answers.remember(key, key, answer)
+            return answer
 
     def digest(self, data, result_id=None, fingerprint=None):
         if self.mode == "mock":
@@ -294,6 +317,9 @@ class Handler(BaseHTTPRequestHandler):
             raise Problem(401, "配对口令无效，请重新配对。")
         if self.command == "GET" and self.path == "/health":
             health = {"mode": service.mode, "summary": service.summary, "audioEnabled": service.audio_enabled}
+            if (service.mode == "live" and service.summary == "codex" and
+                    self.headers.get_all("X-DayEcho-Questions", []) == ["1"]):
+                health["questions"] = True
             if service.mode == "live" and self.headers.get_all("X-DayEcho-Results", []) == ["1"]:
                 health["resultLookup"] = True
             if self.headers.get_all("X-DayEcho-Expect", []) == ["100-continue"]:
@@ -313,10 +339,15 @@ class Handler(BaseHTTPRequestHandler):
             if result is None:
                 raise Problem(404, "Mac 暂无可取回的结果。可能仍在整理，或服务已重启、结果已过期。")
             return result
-        if self.command != "POST" or self.path not in ("/v1/transcribe", "/v1/digest"):
+        if self.command != "POST" or self.path not in ("/v1/transcribe", "/v1/digest", "/v1/ask"):
             raise Problem(404, "没有这个接口。")
         audio = self.path == "/v1/transcribe"
-        result_id = None if audio else self.result_id(service)
+        asking = self.path == "/v1/ask"
+        if asking and (service.mode != "live" or service.summary != "codex" or
+                       self.headers.get_all("X-DayEcho-Summary", []) != ["codex"] or
+                       "X-DayEcho-Result-ID" in self.headers):
+            raise Problem(409, "问答仅支持已确认的 Codex 订阅，请检查 Mac 服务。")
+        result_id = None if audio or asking else self.result_id(service)
         if not audio:
             routes = self.headers.get_all("X-DayEcho-Summary", [])
             # Pin consent to this request, even if the service restarted after /health.
@@ -332,7 +363,8 @@ class Handler(BaseHTTPRequestHandler):
         if (not re.fullmatch("[0-9]{1,9}", size) or self.headers.get("Transfer-Encoding")
                 or len(self.headers.get_all("Content-Length")) != 1):
             raise Problem(411, "需要明确的请求长度。")
-        if not 0 < int(size) <= (24_000_000 if audio else 3_000_000):
+        maximum = 24_000_000 if audio else (65_536 if asking else 3_000_000)
+        if not 0 < int(size) <= maximum:
             raise Problem(413, "请求为空或超出单次限制。")
         if audio and service.mode == "mock" and int(size) != len(b"DAYECHO_DEMO_V1"):
             raise Problem(403, "演示模式不接收真实音频。")
@@ -348,6 +380,8 @@ class Handler(BaseHTTPRequestHandler):
             obj = json.loads(data.decode("utf-8"))
         except (ValueError, RecursionError):
             raise Problem(400, "无法读取 JSON。")
+        if asking:
+            return service.ask(obj)
         if result_id:
             digest = base64.b64encode(hashlib.sha256(data).digest()).decode("ascii")
             return service.digest(obj, result_id, digest)
@@ -393,6 +427,7 @@ class Server(ThreadingHTTPServer):
             if not self.service.ledger.lock.locked():
                 self.service.ledger.cleanup()
                 self.service.results.cleanup()
+                self.service.answers.cleanup()
                 self.next_cleanup = time.monotonic() + 900
 
     def finish_request(self, request, address):

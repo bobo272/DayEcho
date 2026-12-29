@@ -123,6 +123,105 @@ class DayEchoTests(unittest.TestCase):
             parser.assert_not_called()
             cli.assert_called_once()
 
+    def question(self):
+        return {"question": "离散数学作业什么时候交？",
+                "sources": [{"id": "S1", "recorded": "2026-12-26 10:20:00", "text": "离散数学作业改到周五晚八点交。"},
+                            {"id": "S2", "recorded": "2026-12-24 09:00:00", "text": "最初说的是周四。"}]}
+
+    def test_question_budget_only_once_on_concurrent_replay_and_no_disk_cache(self):
+        os.environ.update(DAYECHO_MODE="live", DAYECHO_SUMMARY="codex", DAYECHO_AUDIO="0",
+                          DAYECHO_DAILY_SUMMARIES="1", DAYECHO_CACHE_HOURS="24")
+        self.start()
+        self.assertNotIn("questions", self.request("/health")[1])
+        self.assertTrue(self.request("/health", extra={"X-DayEcho-Questions": "1"})[1]["questions"])
+        data = self.question()
+        result = {"points": [{"answer": "后来改到周五晚上八点。", "sourceID": "S1", "quote": "改到周五晚八点交"}]}
+        with patch("engine.api", side_effect=AssertionError) as api, \
+                patch("engine._codex_json", return_value=engine.compact(result)) as cli, \
+                concurrent.futures.ThreadPoolExecutor(2) as pool:
+            for response in pool.map(lambda _: self.request("/v1/ask", data, summary="codex"), range(2)):
+                self.assertEqual(response, (200, result))
+            # The client can reorder JSON object fields without spending another call.
+            shuffled = dict(reversed(list(data.items())))
+            self.assertEqual(self.request("/v1/ask", shuffled, summary="codex"), (200, result))
+            cli.assert_called_once_with(engine.compact(data), engine.ANSWER_RULES, engine.ANSWER_SCHEMA)
+            api.assert_not_called()
+            self.assertEqual(self.request("/health", budget=True)[1]["digestBudget"]["used"], 1)
+            self.assertEqual(self.request("/v1/ask", dict(data, question="另一个问题"), summary="codex")[0], 429)
+            self.assertEqual(self.request("/v1/digest", self.case, summary="codex")[0], 429)
+            service = self.server.service
+            self.assertFalse(service.results.items)
+            self.assertFalse(service.ledger.memory)
+            disk = service.ledger.db.read_bytes()
+            for text in (data["question"], data["sources"][0]["text"], result["points"][0]["answer"]):
+                self.assertNotIn(text.encode(), disk)
+            # An expired answer cannot be retrieved after the daily budget runs out.
+            service.answers.ttl = 0
+            self.assertEqual(self.request("/v1/ask", data, summary="codex")[0], 429)
+            self.assertEqual(cli.call_count, 1)
+
+    def test_question_requires_codex_even_before_accepting_body(self):
+        self.live()
+        self.start()
+        data = self.question()
+        with patch("engine._codex_json", side_effect=AssertionError) as cli, \
+                patch("engine.api", side_effect=AssertionError) as api:
+            self.assertEqual(self.before_body("/v1/ask", 100, authorized=False), 401)
+            self.assertEqual(self.before_body("/v1/ask", 100, summary="api"), 409)
+            self.assertEqual(self.before_body("/v1/ask", 65537), 413)
+            self.assertEqual(self.request("/v1/ask", data)[0], 409)
+            self.assertEqual(self.request("/v1/ask", data, summary="codex",
+                                          extra={"X-DayEcho-Result-ID": self.uid})[0], 409)
+            self.server.service.summary = "api"
+            self.assertNotIn("questions", self.request("/health", extra={"X-DayEcho-Questions": "1"})[1])
+            self.assertEqual(self.before_body("/v1/ask", 100), 409)
+            self.assertEqual(self.before_body("/v1/ask", 100, summary="api"), 409)
+            self.assertEqual(self.request("/health", budget=True)[1]["digestBudget"]["used"], 0)
+            cli.assert_not_called()
+            api.assert_not_called()
+
+    def test_question_rejects_unreviewed_fields_and_invalid_excerpts_without_reserving_budget(self):
+        self.live()
+        service = dayecho.Service()
+        data = self.question()
+        sample = data["sources"][0]
+        invalid = [None, [], {}, dict(data, history="other"), dict(data, question=" \t"),
+                   dict(data, question="问" * 400), dict(data, sources=[]), dict(data, sources=[sample] * 6),
+                   dict(data, sources=[sample, sample]), dict(data, sources=[False])]
+        for update in ({"id": self.uid}, {"id": "S3"}, {"recorded": "2026-02-29 09:00:00"},
+                       {"text": ""}, {"text": "x" * 2049}, {"text": "\ud800"}, {"path": "/tmp"}):
+            invalid.append(dict(data, sources=[dict(sample, **update)]))
+        with patch("engine._codex_json", side_effect=AssertionError) as cli:
+            for case in invalid:
+                with self.assertRaises(engine.Problem) as failure:
+                    service.ask(case)
+                self.assertEqual(failure.exception.status, 400)
+            self.assertEqual(service.ledger.budget(service.calls)["used"], 0)
+            cli.assert_not_called()
+
+    def test_question_rejects_mismatched_and_fabricated_quotes_and_accepts_abstention(self):
+        material = engine.question_material(self.question())
+        point = {"answer": "周五。", "quote": "周五晚八点", "sourceID": "S1"}
+        broken = [{"sourceID": "S3"}, {"sourceID": "S2"}, {"quote": "周五晚上八点"},
+                  {"answer": " "}, {"quote": "周"}, {"quote": ["八点"]}, {"action": "run"}]
+        with patch("engine._codex_json") as cli:
+            for value in ([{"points": [point, dict(point, **update)]} for update in broken] +
+                          [None, [], {}, {"points": "yes"}, {"points": [point] * 4}, {"points": [], "extra": "ok"}]):
+                cli.return_value = engine.compact(value)
+                with self.assertRaises(engine.Problem) as failure:
+                    engine.codex_answer(material)
+                self.assertEqual(failure.exception.status, 502)
+            cli.return_value = '{"points":[]}'
+            self.assertEqual(engine.codex_answer(material), {"points": []})
+
+    def test_question_never_runs_on_demo_service(self):
+        self.start()
+        self.assertNotIn("questions", self.request("/health", extra={"X-DayEcho-Questions": "1"})[1])
+        self.assertEqual(self.before_body("/v1/ask", 100), 409)
+        with self.assertRaises(engine.Problem) as failure:
+            self.server.service.ask(self.question())
+        self.assertEqual(failure.exception.status, 409)
+
     def test_recover_a_completed_journal_without_a_body_or_new_charge(self):
         self.live()
         self.start()
