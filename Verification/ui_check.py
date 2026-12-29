@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import uuid
+import wave
 from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -224,6 +225,32 @@ enum OnDeviceSummary {
     root = journal(device)
     require((root / "timeline.json").read_bytes() == payload, "Search changed the archive.")
     print("PASS February and December search in records, journals and tasks", flush=True)
+
+    # A longer middle passage shifts only later UTF-8 offsets, even after a relaunch.
+    parts = ["观察猎户座星云。", "年 12 月复测。", "\n请记录观测时间。", "\n寻找 M4", "2 的位置。"]
+    cues = [dict(milliseconds=ms, utf8Offset=len("".join(parts[:i]).encode()))
+            for i, ms in enumerate((0, 10000, 25000, 40000, 55000))]
+    timed = dict(row, id=str(uuid.uuid4()).upper(), origin="Apple Watch", duration=90,
+                 text="".join(parts), cues=cues, hasAudio=True, marks=[19], resumeSeconds=17,
+                 excludedFromSummary=True)
+    with wave.open(str(folder / "passages.wav"), "wb") as out:
+        out.setparams((1, 2, 16000, 0, "NONE", ""))
+        out.writeframes(bytes(32000 * 90))
+    audio_name = timed["id"] + ".m4a"
+    subprocess.run(["/usr/bin/afconvert", "-f", "m4af", "-d", "aac", "-b", "32000",
+                    folder / "passages.wav", root / audio_name], check=True)
+    original_audio = (root / audio_name).read_bytes()
+    (root / "timeline.json").write_bytes(json.dumps(dict(record, clips=[timed])).encode())
+    run("testPassageCorrection")
+    root = journal(device)
+    revised = json.loads((root / "timeline.json").read_bytes())["clips"][0]
+    for cue in cues[2:]:
+        cue["utf8Offset"] += 4
+    require(revised["text"].replace("2027", "") == timed["text"] and revised["cues"] == cues
+            and revised["marks"] == [19] and revised["resumeSeconds"] == 17
+            and revised["excludedFromSummary"] is True and (root / audio_name).read_bytes() == original_audio,
+            "Correcting a passage damaged timing, selection, playback state or audio.")
+    print("PASS corrected passage, offsets, relaunch and unchanged audio and selection", flush=True)
 
     # Two matches, one excluded. Keep the selected non-match in the daily journal.
     hidden = dict(row, text="Lunar private 4712")

@@ -50,7 +50,8 @@ DayEcho checks for locally available Mandarin speech models. It prefers the long
 
 - **Waiting for a model.** In Settings, tap **准备本地中文模型** to [start the download](../Screenshots/Model.png). You can cancel it without deleting recordings. When the model is ready, the queue resumes on iPhone. The app never switches to the paid transcription service on its own.
 - **Find the right moment.** For a newly transcribed recording with timing data, open **按段回听**. Search for a phrase or time, then tap a passage to play from its start. A matching word from a timeline search carries over to **定位搜索结果** in the recording.
-- **After an edit.** Saving corrected text clears transcript timing but keeps your bookmarks. Removing the audio clears both. Older recordings and transcripts without usable timing still have the waveform and playback slider while audio is present. Time markers stay on the device and are excluded from summaries and text backups.
+- **Correct one passage.** In **按段回听**, tap the pencil next to the passage. For search results spanning two passages, choose the start time to edit. Saving preserves passage times, bookmarks, resume positions and sharing preferences. Related journals are marked as outdated. If the underlying text or timing changes, reopen the passage.
+- **Edit the full text or remove the audio.** Saving changes in the full-text editor clears transcript timing and keeps bookmarks. Removing the audio clears both. Older recordings and transcripts without usable timing still have the waveform and playback slider while audio is present. Time markers stay on the device and are excluded from summaries and text backups.
 
 <p align="center">
   <img src="../Screenshots/Sections.png" width="245" alt="A list of six timed passages on an iPhone">

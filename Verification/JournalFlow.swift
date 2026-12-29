@@ -157,6 +157,56 @@ final class JournalFlow: XCTestCase {
         XCTAssertTrue(records.firstMatch.label.contains("2026年2月26日"))
     }
 
+    func testPassageCorrection() {
+        launch()
+        defer { app.terminate() }
+        func openPassages() {
+            let recording = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "观察猎户座")).firstMatch
+            XCTAssertTrue(recording.waitForExistence(timeout: 8))
+            recording.tap()
+            tap("playbackSections")
+        }
+        openPassages()
+        tap("correctPassage-1")
+        let field = app.textViews["passageEditor"]
+        XCTAssertTrue(field.waitForExistence(timeout: 6))
+        XCTAssertEqual(field.value as? String, "年 12 月复测。")
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.03)).tap()
+        field.typeText("2027")
+        tap("savePassage")
+        XCTAssertTrue(field.waitForNonExistence(timeout: 6))
+        tap("clipEditorClose")
+        app.terminate()
+        launch()
+        openPassages()
+        let middle = app.buttons["playbackSection-1"]
+        XCTAssertTrue(middle.waitForExistence(timeout: 6))
+        XCTAssertTrue(middle.label.contains("2027"))
+        XCTAssertTrue(middle.label.contains("00:10"))
+        XCTAssertTrue(app.buttons["playbackSection-2"].label.contains("00:25"))
+        let query = app.searchFields.firstMatch
+        query.tap()
+        query.typeText("M42")
+        tap("choosePassage-3")
+        tap("校对 00:55")
+        XCTAssertTrue(field.waitForExistence(timeout: 6))
+        XCTAssertEqual(field.value as? String, "2 的位置。")
+        field.tap()
+        field.typeText("7")
+        tap("cancelPassage")
+        tap("放弃修改")
+        XCTAssertTrue(field.waitForNonExistence(timeout: 6))
+        let result = app.buttons["playbackSection-3"]
+        XCTAssertTrue(result.waitForExistence(timeout: 6))
+        XCTAssertTrue(result.label.contains("寻找 M42 的位置"))
+        // Returning to active search preserves the query and the system search bar.
+        if !app.buttons["closePlaybackSections"].exists {
+            app.navigationBars["按段回听"].buttons["关闭"].firstMatch.tap()
+        }
+        tap("closePlaybackSections")
+        tap("clipEditorClose")
+    }
+
     func testFilteredPreview() {
         launch(["-journal", "-audio", "NO"])
         defer { app.terminate() }
