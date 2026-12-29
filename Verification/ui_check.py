@@ -245,7 +245,7 @@ enum OnDeviceSummary {
             duration = enrollment.getnframes() / enrollment.getframerate()
         clip = dict(row, id=voice_id, start=noon, hasAudio=True, duration=duration, origin="Apple Watch",
                     text="我们今天下午要准备一场校园摄影展。")
-        dialogue = dict(clip, id=str(uuid.uuid4()).upper(), start=noon + 600, duration=40,
+        dialogue = dict(clip, id=str(uuid.uuid4()).upper(), start=noon + 45 * 60, duration=40,
                         text="周末去山里徒步的时候，最好带上水和一件轻便的外套。")
         payload = json.dumps(dict(record, clips=[clip, dialogue])).encode()
         (root / "timeline.json").write_bytes(payload)

@@ -6,6 +6,8 @@ struct ConversationPage: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var chosenMode: Mode?
+    @State private var window: SummaryWindow?
+    @State private var choosingTime = false
     @State private var sample: Clip?
     @State private var forget = false
     @State private var destination: Destination?
@@ -80,6 +82,11 @@ struct ConversationPage: View {
         .sheet(item: $destination) { target in
             ClipEditor(clip: target.clip, focusTime: target.time)
         }
+        .sheet(isPresented: $choosingTime) {
+            if let day = Clock.interval(book.key) {
+                ScopeTimeSheet(day: day, rows: rows, window: $window, forVoice: true)
+            }
+        }
         .alert("用这段录音建立我的声纹？", isPresented: Binding(
             get: { sample != nil }, set: { if !$0 { sample = nil } }
         ), presenting: sample) { clip in
@@ -92,7 +99,13 @@ struct ConversationPage: View {
             Button("确认删除声纹", role: .destructive) { voices.forget() }
         } message: { Text("原录音、转写和日志都会保留。") }
         .onChange(of: phase) { _, state in if state == .background { voices.stop() } }
-        .onChange(of: book.key) { _, _ in voices.stop(); chosenMode = nil }
+        .onChange(of: book.key) { _, _ in
+            voices.stop()
+            choosingTime = false
+            window = nil
+            chosenMode = nil
+        }
+        .onChange(of: window) { _, _ in chosenMode = nil }
         .onChange(of: voices.enrolled) { _, _ in chosenMode = nil }
         .onDisappear { voices.stop() }
     }
@@ -128,14 +141,33 @@ struct ConversationPage: View {
         }
     }
 
-    @ViewBuilder private func results(_ clips: [Clip]) -> some View {
+    @ViewBuilder private func results(_ all: [Clip]) -> some View {
+        let clips = window.map { all.filter($0.contains) } ?? all
         let waiting = clips.filter { voices.hits[$0.id] == nil }
         let failed = waiting.filter { voices.failures.contains($0.id) }.count
         Section {
+            if all.count > 1 || window != nil {
+                Button {
+                    choosingTime = true
+                } label: {
+                    HStack {
+                        Label(window?.label ?? "按时段筛选", systemImage: "clock")
+                        Spacer()
+                        Text(Clock.duration(clips.reduce(0) { $0 + $1.duration }))
+                            .font(.subheadline).foregroundStyle(Palette.detail)
+                    }
+                }
+                .disabled(voices.progress != nil).accessibilityIdentifier("voiceTime")
+                if window != nil {
+                    Button("查看全天") { window = nil }
+                        .disabled(voices.progress != nil).accessibilityIdentifier("voiceAll")
+                }
+            }
             if clips.isEmpty {
-                Text("当天没有可识别的手表录音。可返回时间线换一天。")
+                Text(window == nil ? "当天没有可识别的手表录音。可返回时间线换一天。" : "这个时段没有开始录制的片段。")
             } else if !waiting.isEmpty {
-                Button("识别当天剩余 \(waiting.count) 段", systemImage: "waveform") {
+                let button = window == nil ? "识别当天剩余 \(waiting.count) 段" : "识别所选时段剩余 \(waiting.count) 段"
+                Button(button, systemImage: "waveform") {
                     voices.scan(clips, book: book)
                 }.disabled(voices.progress != nil).accessibilityIdentifier("scanVoices")
                 if failed > 0 { Text("\(failed) 段暂时无法识别，可重试或到时间线回听。").foregroundStyle(.secondary) }
@@ -145,7 +177,7 @@ struct ConversationPage: View {
         } header: {
             Text(Clock.format(book.day, "yyyy 年 M 月 d 日") + " · 已录入声纹")
         } footer: {
-            Text("只分析这一天的手表录音。完成的结果暂存在内存中，离开此页或切到后台将停止处理。")
+            Text("按开始时间选中整段录音，已完成的片段不会重复分析。结果暂存在内存中，离开此页或切到后台将停止处理。")
         }
         if clips.count > waiting.count {
             let groups = ConversationFocus.project(rows: clips, hits: voices.hits.mapValues(\.owner),

@@ -3,6 +3,7 @@ import SwiftUI
 struct ScopeTimeSheet: View {
     let day: DateInterval
     let rows: [Clip]
+    let forVoice: Bool
     @Binding var window: SummaryWindow?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var size
@@ -11,9 +12,10 @@ struct ScopeTimeSheet: View {
     @State private var until: Date
     @State private var toEnd: Bool
 
-    init(day: DateInterval, rows: [Clip], window: Binding<SummaryWindow?>) {
+    init(day: DateInterval, rows: [Clip], window: Binding<SummaryWindow?>, forVoice: Bool = false) {
         self.day = day
         self.rows = rows
+        self.forVoice = forVoice
         _window = window
         let current = window.wrappedValue
         let from = current?.start ?? rows.first?.start ?? day.start
@@ -58,13 +60,17 @@ struct ScopeTimeSheet: View {
                         let matches = rows.filter(value.contains)
                         LabeledContent(value.label, value: "匹配 \(matches.count) 条")
                             .monospacedDigit()
-                        let pending = matches.filter { !$0.ready }.count
-                        if pending > 0 { Text("其中 \(pending) 条待转写").foregroundStyle(Palette.detail) }
+                        if forVoice {
+                            LabeledContent("录音时长", value: Clock.duration(matches.reduce(0) { $0 + $1.duration }))
+                        } else {
+                            let pending = matches.filter { !$0.ready }.count
+                            if pending > 0 { Text("其中 \(pending) 条待转写").foregroundStyle(Palette.detail) }
+                        }
                     } else {
                         Label("结束时间需晚于开始时间", systemImage: "clock.badge.exclamationmark")
                     }
                 } footer: {
-                    Text("只筛选当前列表，已选记录不会改变。")
+                    Text(forVoice ? "只筛选手表录音，点识别后才会分析。无需等转写完成。" : "只筛选当前列表，已选记录不会改变。")
                 }
             }
             .onChange(of: minutes) { old, new in

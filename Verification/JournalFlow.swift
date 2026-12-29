@@ -68,6 +68,19 @@ final class JournalFlow: XCTestCase {
         app.terminate()
         launch()
         tap("dayConversations")
+        tap("voiceTime")
+        tap("applyScopeTime")
+        let scan = app.buttons["scanVoices"].firstMatch
+        XCTAssertTrue(scan.waitForExistence(timeout: 6))
+        XCTAssertTrue(scan.label.contains("剩余 1 段"))
+        tap("scanVoices")
+        let solo = app.buttons["voiceResult-0"].firstMatch
+        XCTAssertTrue(solo.waitForExistence(timeout: 45))
+        XCTAssertTrue(solo.label.contains("校园摄影展"))
+        XCTAssertFalse(app.buttons["voiceResult-1"].exists)
+        tap("voiceAll")
+        XCTAssertTrue(scan.waitForExistence(timeout: 6))
+        XCTAssertTrue(scan.label.contains("剩余 1 段"))
         tap("scanVoices")
         let exchanges = app.descendants(matching: .any).matching(identifier: "voiceExchanges").firstMatch
         XCTAssertTrue(exchanges.waitForExistence(timeout: 45))
