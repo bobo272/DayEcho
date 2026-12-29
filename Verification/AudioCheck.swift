@@ -80,6 +80,7 @@ enum AudioCheck {
             try delayedSpeech(rate)
             try quietBookmark(rate, keep: false)
             try quietBookmark(rate, keep: true)
+            try fiveMinuteSplit(rate, atMidnight: rate == 16_000, aligned: rate == 48_000)
         }
         try interruptedInput(overload: false)
         try interruptedInput(overload: true)
@@ -197,14 +198,58 @@ enum AudioCheck {
                     "Lost marks or source after retry")
     }
 
-    // A frequency sweep exposes dropped, duplicated or swapped samples across midnight.
+    // Check both kinds of file boundary using the real encoder, sample positions and sidecars.
+    private static func fiveMinuteSplit(_ rate: Double, atMidnight: Bool, aligned: Bool) throws {
+        let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
+        let report = Report()
+        let pipeline = try AudioPipeline(input: format, continuous: true) { report.record($0) }
+        let day = Calendar(identifier: .gregorian).startOfDay(for: Date())
+        let start = day.addingTimeInterval(atMidnight ? -300 : 3600)
+        pipeline.setStart(start)
+        let boundary = Int(rate) * 300, wing = Int(rate) / 8
+        let end = boundary + wing
+        let packet = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096)!
+        var offset = 0
+        while offset < end {
+            let stop = aligned && offset < boundary ? boundary : end
+            let count = min(4096, stop - offset)
+            packet.frameLength = AVAudioFrameCount(count)
+            packet.floatChannelData![0].initialize(repeating: 0, count: count)
+            if offset + count > boundary - wing {
+                for i in max(0, boundary - wing - offset)..<count {
+                    packet.floatChannelData![0][i] = signal(offset + i - boundary + wing, rate: rate)
+                }
+            }
+            pipeline.feed(packet)
+            if offset < boundary && offset + count >= boundary { pipeline.mark() }
+            offset += count
+        }
+        pipeline.finish()
+        try require(report.done.wait(timeout: .now() + 5) == .success, "Rollover stop timed out")
+        try require(report.errors.isEmpty && report.files.count == 2 && report.accepted == 1,
+                    "Rollover lost a file or bookmark")
+        let first = report.files[0], second = report.files[1]
+        try require(report.saved == Double(end) / rate && first.duration == 300 && second.duration == Double(wing) / rate &&
+                    second.startedAt == start.addingTimeInterval(300), "File boundary drifted")
+        let before = try WatchClip.recover(first.file), after = try WatchClip.recover(second.file)
+        try require(before.marks == (aligned ? [299] : []) && after.marks == (aligned ? [] : [0]),
+                    "Bookmark moved across the five-minute boundary")
+        try require(before.previousClipID == nil && after.previousClipID == (atMidnight ? nil : first.id),
+                    "Linked across midnight or lost a contiguous file")
+        try verifySignal(first.file, offset: 0, frames: wing, rate: rate, readAt: boundary - wing)
+        try verifySignal(second.file, offset: wing, frames: wing, rate: rate)
+        print("PASS \(Int(rate)) Hz, 300s boundary, midnight \(atMidnight), aligned \(aligned)")
+    }
+
+    // A frequency sweep exposes dropped, duplicated or swapped samples across file boundaries.
     private static func signal(_ frame: Int, rate: Double) -> Float {
         let time = Double(frame) / rate
         return Float(0.2 * sin(2 * Double.pi * (310 * time + 2200 * time * time)))
     }
 
-    private static func verifySignal(_ file: URL, offset: Int, frames: Int, rate: Double) throws {
+    private static func verifySignal(_ file: URL, offset: Int, frames: Int, rate: Double, readAt: Int = 0) throws {
         let audio = try AVAudioFile(forReading: file)
+        if readAt > 0 { audio.framePosition = AVAudioFramePosition(readAt) }
         let pcm = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: AVAudioFrameCount(frames))!
         try audio.read(into: pcm)
         try require(audio.processingFormat.sampleRate == rate && Int(pcm.frameLength) == frames,

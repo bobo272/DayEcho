@@ -281,16 +281,10 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
 
     private func process(_ actions: [SpeechGate<AVAudioPCMBuffer>.Action]) {
         do {
-            // Only a length split followed by a write in this same batch may link two files.
-            var previous: UUID?
             for action in actions {
                 switch action {
                 case let .write(buffer, at: offset):
-                    try append(buffer, at: offset, previous: previous)
-                    previous = nil
-                case .split:
-                    previous = segment?.id
-                    closeSegment()
+                    try append(buffer, at: offset)
                 case .close:
                     closeSegment()
                 }
@@ -300,10 +294,17 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
         }
     }
 
-    private func append(_ buffer: AVAudioPCMBuffer, at offset: Double, previous: UUID?) throws {
+    private func append(_ buffer: AVAudioPCMBuffer, at offset: Double) throws {
         var used = 0
         let total = Int(buffer.frameLength)
         while used < total {
+            // Wait for another sample before rolling over. A tap on the boundary can
+            // still mark the last sample. Never link across silence or midnight.
+            var previous: UUID?
+            if let current = segment, current.frames == current.day.fileFrames {
+                if current.frames < current.day.frames { previous = current.id }
+                closeSegment()
+            }
             if segment == nil {
                 let time = (start ?? Date()).addingTimeInterval(offset + Double(used) / format.sampleRate)
                 guard let day = RecordingDay(start: time, rate: format.sampleRate) else {
@@ -316,16 +317,15 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
                     AVNumberOfChannelsKey: 1,
                     AVEncoderBitRateKey: 32_000
                 ])
-                segment = (file, clip.id, day, 0, used == 0 ? previous : nil)
+                segment = (file, clip.id, day, 0, previous)
             }
             guard let current = segment else { throw CocoaError(.fileWriteUnknown) }
-            let left = current.day.frames - current.frames
             let count = current.day.packetCount(after: current.frames, available: total - used)
             guard count > 0 else { throw CocoaError(.fileWriteUnknown) }
             if count == total {
                 try current.file.write(from: buffer)
             } else {
-                // Only the midnight packet needs copies. The classifier still owns the original.
+                // Only a packet spanning two files needs copies. The classifier owns the original.
                 guard let part = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
                       let src = buffer.floatChannelData?[0], let dst = part.floatChannelData?[0] else {
                     throw CocoaError(.fileWriteUnknown)
@@ -337,7 +337,7 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
             writtenFrames += Int64(count)
             segment?.frames += Int64(count)
             if !pendingMarks.isEmpty {
-                // One input packet can cross midnight. Resolve against each written part
+                // One input packet can span two files. Resolve against each written part
                 // before its file closes, using the original capture timeline.
                 let begin = position(at: offset) + Int64(used)
                 discardMarks(through: begin)
@@ -346,7 +346,6 @@ final class AudioPipeline: NSObject, SNResultsObserving, @unchecked Sendable {
                 }
             }
             used += count
-            if Int64(count) == left { closeSegment() }
         }
     }
 

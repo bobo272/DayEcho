@@ -33,6 +33,7 @@ Developers can run `python3 -B Verification/stop_check.py` to exercise the Swift
 On the Watch, open **录音设置 → 本次时长** (Recording settings → Duration). Choose 30, 45, 60, 90 or 120 minutes. Start the recording yourself after getting everyone's permission. The next recording returns to manual stop after this one starts.
 
 - The countdown measures captured microphone audio, including silence in both modes. It starts when capture begins. The app stops accepting new samples at the limit and finishes the current file. You can still stop early.
+- Continuous audio splits every five minutes by sample count. A full 90-minute recording on the same day gives 18 parts. Local midnight starts a separate file for the new day.
 - An interruption or battery protection can end a session sooner. This is not a wall-clock alarm. Starting a new session always needs confirmation.
 
 [Time left](../Screenshots/WatchTimed.png) · [Last second](../Screenshots/WatchEnding.png) · Layout previews rendered with sample data.
