@@ -7,7 +7,8 @@ struct RecordingRow: View {
 
     var body: some View {
         let marks = series.markCount
-        let pending = series.rows.filter { !$0.ready }.count
+        let pending = series.rows.filter(\.awaitingTranscript).count
+        let failed = series.rows.filter(\.failedTranscript).count
         HStack(alignment: .top, spacing: 13) {
             if !typeSize.isAccessibilitySize {
                 Image(systemName: "rectangle.stack")
@@ -39,8 +40,10 @@ struct RecordingRow: View {
                         Label("\(marks) 处重点", systemImage: "bookmark.fill").foregroundStyle(Palette.ink)
                     }
                 }.font(.footnote.weight(.medium)).foregroundStyle(Palette.detail)
-                if pending > 0 {
-                    Text("\(pending) 段待转写").font(.footnote).foregroundStyle(Palette.detail)
+                if pending + failed > 0 {
+                    Text("已转写 \(series.rows.filter(\.ready).count) / \(series.rows.count) 段" +
+                         (failed > 0 ? " · \(failed) 段失败" : ""))
+                        .font(.footnote).foregroundStyle(Palette.detail)
                 }
             }
         }
@@ -68,6 +71,7 @@ struct RecordingReview: View {
                     VStack(alignment: .leading, spacing: 16) {
                         Text("\(Clock.time(head.start)) 开始 · \(Clock.duration(series.duration))")
                             .font(.title3.weight(.semibold)).monospacedDigit()
+                        transcription(series)
                         if series.rows.contains(where: \.ready) {
                             NavigationLink {
                                 SeriesReader(selection: first, original: series.ids) { id, offset in
@@ -126,6 +130,58 @@ struct RecordingReview: View {
     private func open(_ id: String, offset: TimeInterval?) {
         guard let row = book.timeline.recordings[first]?.rows.first(where: { $0.id == id }) else { return }
         opened = Selection(clip: row, offset: offset)
+    }
+
+    @ViewBuilder private func transcription(_ series: PlaybackSeries) -> some View {
+        let done = series.rows.filter(\.ready).count
+        if done < series.rows.count && !book.demo {
+            let pending = series.pending(excluding: book.activeID)
+            let active = series.rows.firstIndex { $0.id == book.activeID && $0.awaitingTranscript }
+            let failed = series.rows.filter(\.failedTranscript).count
+            let preferred = pending.intersection(book.preferredClips)
+            VStack(alignment: .leading, spacing: 10) {
+                ProgressView(value: Double(done), total: Double(series.rows.count)) {
+                    Text("已转写 \(done) / \(series.rows.count) 段").font(.headline)
+                }.tint(Palette.ink)
+                if let active {
+                    Text("正在转写第 \(active + 1) 段").font(.subheadline)
+                }
+                if book.uploading && book.waitingForMac {
+                    let waiting = series.rows.filter { pending.contains($0.id) && $0.canUpload(enabled: true) }
+                    if !waiting.isEmpty {
+                        Label("\(waiting.count) 段等待 Mac 重新连接", systemImage: "wifi.slash")
+                            .font(.footnote).foregroundStyle(Palette.detail)
+                    }
+                }
+                if book.waitingForModel {
+                    let waiting = series.rows.filter { pending.contains($0.id) && $0.waitingLocally(uploading: book.uploading) }
+                    if !waiting.isEmpty {
+                        Label("\(waiting.count) 段暂时无法在本机转写，\(book.model)", systemImage: "waveform")
+                            .font(.footnote).foregroundStyle(Palette.detail)
+                    }
+                }
+                if failed > 0 {
+                    Text("\(failed) 段失败，请打开对应片段核对后重试。")
+                        .font(.footnote).foregroundStyle(Palette.detail)
+                }
+                if !preferred.isEmpty {
+                    Text("已优先安排 \(preferred.count) 段。稍后同步的片段按原顺序处理。")
+                        .font(.subheadline).accessibilityIdentifier("priorityCount")
+                    Button("取消优先", action: book.clearPriority)
+                        .frame(minHeight: 44).accessibilityIdentifier("clearPriority")
+                } else if !pending.isEmpty && book.archive.clips.contains(where: {
+                    $0.id != book.activeID && !pending.contains($0.id) && $0.awaitingTranscript
+                }) {
+                    Button { book.prioritize(series) } label: {
+                        Label(book.preferredClips.isEmpty ? "优先转写这次录音" : "改为优先转写这次录音",
+                              systemImage: "arrow.up.to.line")
+                            .frame(maxWidth: .infinity)
+                    }.buttonStyle(.glass).controlSize(.large).accessibilityIdentifier("priorityRecording")
+                    Text("优先处理这 \(pending.count) 段，不打断正在转写的片段。只调整顺序，沿用原转写方式和上传授权。")
+                        .font(.footnote).foregroundStyle(Palette.detail)
+                }
+            }.paperPanel(16)
+        }
     }
 }
 

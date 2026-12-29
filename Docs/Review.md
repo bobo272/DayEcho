@@ -39,6 +39,7 @@ Short replies, overlapping speech, distance and recorded voices can cause errors
 
 Apple Watch splits long recordings into files of up to about five minutes. The iPhone timeline groups linked parts on the same day into a single **连续录音** card. Selecting a time period or a filter shows individual matches. Counts and journal selection still apply to individual parts.
 
+- With more than one recording queued, open a card and choose **优先转写这次录音**. After the active part finishes, eligible parts already on the phone go first in recording order. New arrivals keep the usual order. Retry failed parts separately. Upload choices, Mac connectivity and local model requirements still apply. Tap **取消优先**, select another recording or restart the app to clear this priority.
 - Open the card to see all bookmarks. A mark 42 seconds into the thirteenth five-minute file appears at `1:00:42`. Tap it to open part 13 at the 37-second point, then tap play. Opening a mark preserves the previous resume position until you play. Marks remain usable without nearby timed text.
 - Choose **片段** to see previews and resume positions. Long-press any part to favorite it, change its journal selection or share its text. If there are no bookmarks, the list opens directly. From an individual file, tap **连续片段** to switch parts.
 

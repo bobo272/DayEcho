@@ -333,11 +333,18 @@ struct Archive: Codable {
         return changed
     }
 
-    func nextTranscription(uploading: Bool, waitingForMac: Bool, waitingForModel: Bool = false) -> Clip? {
-        clips.first { row in
-            guard row.awaitingTranscript else { return false }
-            return row.canUpload(enabled: uploading) ? !waitingForMac : !waitingForModel
+    func nextTranscription(uploading: Bool, waitingForMac: Bool, waitingForModel: Bool = false,
+                           preferred: Set<String> = []) -> Clip? {
+        var fallback: Clip?, earliest: Clip?
+        for row in clips where row.awaitingTranscript {
+            if row.canUpload(enabled: uploading) ? waitingForMac : waitingForModel { continue }
+            if preferred.isEmpty { return row }
+            if fallback == nil { fallback = row }
+            if preferred.contains(row.id), earliest.map({ row.start < $0.start }) ?? true {
+                earliest = row
+            }
         }
+        return earliest ?? fallback
     }
     func search(_ query: String, filter: RecordFilter) -> [Clip] {
         let terms = query.split(whereSeparator: { $0.isWhitespace }).map(SearchTerm.init)
