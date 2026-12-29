@@ -58,6 +58,35 @@ final class JournalFlow: XCTestCase {
         XCTAssertTrue(row.label.contains("不参与整理"))
     }
 
+    func testRecordingReview() {
+        launch()
+        defer { app.terminate() }
+        let cards = app.buttons.matching(identifier: "reviewRecording")
+        XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(cards.count, 1)
+        XCTAssertTrue(cards.firstMatch.label.contains("18 段"))
+        tap("reviewRecording")
+        let mark = app.buttons["recordingMark-13-42"]
+        XCTAssertTrue(mark.waitForExistence(timeout: 8))
+        XCTAssertTrue(mark.label.contains("1:00:42"))
+        XCTAssertTrue(mark.label.contains("周五前交观测报告"))
+        XCTAssertTrue(mark.label.contains("不参与整理"))
+        tap("recordingMark-13-42")
+        let slider = app.sliders["录音进度"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 6))
+        XCTAssertEqual(slider.value as? String, "37 秒")
+        XCTAssertEqual(app.buttons["openParts"].value as? String, "第 13 段，共 18 段")
+        tap("clipEditorClose")
+        tap("片段 18")
+        let first = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "今天从月相变化讲起")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 6))
+        tap("recordingText")
+        tap("passage-1-0")
+        XCTAssertTrue(slider.waitForExistence(timeout: 6))
+        XCTAssertEqual(slider.value as? String, "0 秒")
+        tap("clipEditorClose")
+    }
+
     func testOwnerVoice() {
         launch()
         defer { app.terminate() }

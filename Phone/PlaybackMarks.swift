@@ -17,8 +17,7 @@ struct PlaybackMarks: View {
                 Section {
                     ForEach(points, id: \.self) { point in
                         Button { select(point) } label: {
-                            let snippet = passages.last { $0.start < Double(point) + 1 }
-                                .map { JournalSearch.excerpt($0.text, words: []) }
+                            let snippet = passages.nearMark(point)
                             TimedPlaybackLabel(time: AudioMarks.time(point),
                                                text: snippet ?? "重点 \((points.firstIndex(of: point) ?? 0) + 1)")
                         }

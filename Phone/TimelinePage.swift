@@ -29,7 +29,9 @@ struct TimelinePage: View {
         let timeline = book.timeline
         let rows = timeline.rows
         let selected = period != .day || filter != .all
-        let visible = timeline.visible(period: period, filter: filter, newestFirst: !book.demo && newestFirst)
+        let fold = !book.demo && !selected
+        let visible = timeline.visible(period: period, filter: filter, newestFirst: !book.demo && newestFirst,
+                                       foldRecordings: fold)
         let key = book.key
         let sessions = book.demo ? [] : (book.archive.sessions ?? []).filter { $0.day == key }
         // Only the rows are lazy. Two nested height estimates can keep invalidating each other.
@@ -160,27 +162,20 @@ struct TimelinePage: View {
                 }
                 LazyVStack(spacing: 0) {
                     ForEach(visible) { row in
-                        Button { detail = row } label: {
-                            ClipRow(clip: row, working: book.activeID == row.id,
-                                    progress: book.activeID == row.id ? book.transcriptProgress : nil,
-                                    waitingForModel: book.waitingForModel && row.waitingLocally(uploading: book.uploading))
-                        }
-                        .buttonStyle(RowPress())
-                        .contextMenu {
-                            if !book.demo {
-                                Button(row.favorite == true ? "取消收藏" : "收藏",
-                                       systemImage: row.favorite == true ? "star.slash" : "star") {
-                                    book.toggleFavorite(row.id)
+                        Group {
+                            if fold, let series = timeline.recordings[row.id] {
+                                NavigationLink {
+                                    RecordingReview(first: row.id)
+                                } label: {
+                                    RecordingRow(start: row.start, series: series)
                                 }
-                                Button(row.participates ? "不参与整理" : "参与整理",
-                                       systemImage: row.participates ? "text.badge.minus" : "text.badge.plus") {
-                                    do { try book.setParticipation(!row.participates, ids: [row.id], day: row.day) }
-                                    catch { book.message = error.localizedDescription }
-                                }
-                                if row.ready { ShareLink("分享文字", item: row.text) }
+                                .buttonStyle(RowPress())
+                                .accessibilityIdentifier("reviewRecording")
+                            } else {
+                                TimelineClipButton(row: row) { detail = row }
+                                    .matchedTransitionSource(id: row.id, in: namespace)
                             }
                         }
-                        .matchedTransitionSource(id: row.id, in: namespace)
                         .overlay(alignment: .bottom) {
                             if row.id != visible.last?.id {
                                 Divider().padding(.leading, typeSize.isAccessibilitySize ? 16 : 65)
@@ -282,6 +277,35 @@ struct RowPress: ButtonStyle {
             .background(.primary.opacity(configuration.isPressed ? 0.045 : 0), in: .rect(cornerRadius: 22))
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.982 : 1)
             .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: configuration.isPressed)
+    }
+}
+
+struct TimelineClipButton: View {
+    @EnvironmentObject private var book: JournalStore
+    let row: Clip
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            ClipRow(clip: row, working: book.activeID == row.id,
+                    progress: book.activeID == row.id ? book.transcriptProgress : nil,
+                    waitingForModel: book.waitingForModel && row.waitingLocally(uploading: book.uploading))
+        }
+        .buttonStyle(RowPress())
+        .contextMenu {
+            if !book.demo {
+                Button(row.favorite == true ? "取消收藏" : "收藏",
+                       systemImage: row.favorite == true ? "star.slash" : "star") {
+                    book.toggleFavorite(row.id)
+                }
+                Button(row.participates ? "不参与整理" : "参与整理",
+                       systemImage: row.participates ? "text.badge.minus" : "text.badge.plus") {
+                    do { try book.setParticipation(!row.participates, ids: [row.id], day: row.day) }
+                    catch { book.message = error.localizedDescription }
+                }
+                if row.ready { ShareLink("分享文字", item: row.text) }
+            }
+        }
     }
 }
 
