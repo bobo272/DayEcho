@@ -6,7 +6,8 @@ struct ClipEditor: View {
     let clip: Clip?
     var search = ""
     private struct Sections: Identifiable {
-        let id: String
+        let source: Clip
+        var id: String { source.id }
         let rows: [TranscriptPassage]
         let initial: String
     }
@@ -164,7 +165,13 @@ struct ClipEditor: View {
                 }
             }
             .sheet(item: $sections) { data in
-                PlaybackSections(rows: data.rows, position: position, query: data.initial) { passage in
+                PlaybackSections(rows: data.rows, position: position, query: data.initial,
+                                 editable: !book.demo && !transcribing && !changedText,
+                                 pause: suspendPlayback, save: { passage, value in
+                    guard data.id == current?.id, !changedText else { throw PassageCorrection.Issue.stale }
+                    try book.savePassage(.init(source: data.source, passage: passage), text: value)
+                    sections = nil
+                }) { passage in
                     sections = nil
                     guard let row = current, row.hasAudio, row.id == data.id, !changedText else { return }
                     seek(by: passage.start - position, in: row)
@@ -390,7 +397,7 @@ struct ClipEditor: View {
                         let term = search.split(whereSeparator: \.isWhitespace).map(String.init).first {
                             row.text.localizedStandardContains($0)
                         } ?? ""
-                        sections = Sections(id: row.id, rows: rows, initial: term)
+                        sections = Sections(source: row, rows: rows, initial: term)
                     } label: {
                         HStack {
                             Label(search.isEmpty ? "按段回听" : "定位搜索结果", systemImage: "text.magnifyingglass")
@@ -400,7 +407,7 @@ struct ClipEditor: View {
                         }.frame(minHeight: 44).contentShape(.rect)
                     }.buttonStyle(RowPress()).accessibilityIdentifier("playbackSections")
                 } else if initialized {
-                    Text("保存校对后，原文的分段定位将移除。仍可使用波形回听。")
+                    Text("直接保存全文会移除分段定位。要保留定位，可放弃这次修改，再到「按段回听」中点铅笔校对。")
                         .font(.footnote).foregroundStyle(Palette.detail)
                 }
             }

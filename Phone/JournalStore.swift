@@ -461,6 +461,13 @@ final class JournalStore: ObservableObject {
         draft = nil
     }
 
+    func savePassage(_ edit: PassageCorrection, text: String) throws {
+        guard !demo, activeID != edit.source.id else { throw PassageCorrection.Issue.stale }
+        var next = archive
+        try next.apply(edit, text: text)
+        try commit(next)
+    }
+
     func saveText(_ text: String, for clip: Clip?, date: Date, draftID: UUID? = nil, includeText: Bool = true) throws {
         let result = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !demo && !result.isEmpty else { throw Notice("请先退出示例并填写内容。") }
@@ -473,9 +480,7 @@ final class JournalStore: ObservableObject {
             next.clips[index].cues = nil
             next.clips[index].text = result
             next.clips[index].problem = nil
-            for day in next.entries.keys where next.entries[day]?.ids.contains(clip.id) == true {
-                next.entries[day]?.outdated = true
-            }
+            next.invalidateEntries(using: clip.id)
         } else {
             let id = (draftID ?? UUID()).uuidString
             guard !next.knows(id) else { throw Notice("这条手记已处理，请返回时间线查看。") }
