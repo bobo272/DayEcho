@@ -124,6 +124,25 @@ final class JournalFlow: XCTestCase {
         tap("localClose")
     }
 
+    func testNoteAtStop() {
+        launch()
+        defer { app.terminate() }
+        let issue = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "录音中断")).firstMatch
+        XCTAssertTrue(issue.waitForExistence(timeout: 10))
+        XCTAssertTrue(issue.label.contains("系统中断"))
+        issue.tap()
+        tap("noteAtStop")
+        let editor = app.textViews.firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 8))
+        let excluded = app.switches.matching(identifier: "clipParticipation")
+            .matching(NSPredicate(format: "value == %@", "0")).firstMatch
+        XCTAssertTrue(excluded.waitForExistence(timeout: 6))
+        editor.tap()
+        editor.typeText("Recall 8314")
+        tap("保存")
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
+    }
+
     func testChineseDateSearch() {
         launch()
         defer { app.terminate() }

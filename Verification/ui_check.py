@@ -60,6 +60,41 @@ def temporary_phone():
         print("Removed temporary simulator.", flush=True)
 
 
+def build_tests(folder, fixture, device):
+    options = ["xcodebuild", "-quiet", "-jobs", "2", "-project", fixture, "-scheme", "DayEcho",
+               "-configuration", "Debug", "-destination", "platform=iOS Simulator,id=" + device,
+               "-derivedDataPath", folder / "Build", "-collect-test-diagnostics", "never",
+               "-parallel-testing-enabled", "NO", "-maximum-concurrent-test-simulator-destinations", "1",
+               "DAYECHO_ID=" + APP]
+
+    def run(name):
+        bundle = folder / (name + ".xcresult")
+        run_test = subprocess.run(options + ["test-without-building", "-resultBundlePath", bundle,
+                                             "-only-testing:" + TESTS + "/JournalFlow/" + name],
+                                  cwd=folder, timeout=240)
+        if run_test.returncode and bundle.is_dir():
+            summary = json.loads(subprocess.check_output(
+                ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", bundle], timeout=30))
+            failures = [item.get("failureText") for item in summary.get("testFailures", [])]
+            if failures:
+                raise RuntimeError(f"{name} failed: {failures[0]}")
+        run_test.check_returncode()
+        # An empty test selection may exit successfully. Verify the individual XCTest result.
+        nodes = json.loads(subprocess.check_output(
+            ["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", bundle],
+            timeout=30))["testNodes"]
+        cases = []
+        while nodes:
+            node = nodes.pop()
+            if node.get("nodeType") == "Test Case":
+                cases.append((node["name"], node["result"]))
+            nodes.extend(node.get("children", []))
+        require(cases == [(name + "()", "Passed")], "Expected a passing test named " + name)
+
+    subprocess.run(options + ["build-for-testing"], cwd=folder, check=True, timeout=600)
+    return run
+
+
 def project(folder):
     """Replace the Watch target in the scratch project with an iOS-only XCTest bundle."""
     for part in ("Shared", "Phone", "Vendor"):
@@ -147,37 +182,7 @@ enum OnDeviceSummary {
     }
 }
 """, encoding="utf-8")
-    options = ["xcodebuild", "-quiet", "-jobs", "2", "-project", fixture, "-scheme", "DayEcho",
-               "-configuration", "Debug", "-destination", "platform=iOS Simulator,id=" + device,
-               "-derivedDataPath", folder / "Build", "-collect-test-diagnostics", "never",
-               "-parallel-testing-enabled", "NO", "-maximum-concurrent-test-simulator-destinations", "1",
-               "DAYECHO_ID=" + APP]
-
-    def run(name):
-        bundle = folder / (name + ".xcresult")
-        run_test = subprocess.run(options + ["test-without-building", "-resultBundlePath", bundle,
-                                             "-only-testing:" + TESTS + "/JournalFlow/" + name],
-                                  cwd=folder, timeout=240)
-        if run_test.returncode and bundle.is_dir():
-            summary = json.loads(subprocess.check_output(
-                ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", bundle], timeout=30))
-            failures = [item.get("failureText") for item in summary.get("testFailures", [])]
-            if failures:
-                raise RuntimeError(f"{name} failed: {failures[0]}")
-        run_test.check_returncode()
-        # An empty test selection may exit successfully. Verify the individual XCTest result.
-        nodes = json.loads(subprocess.check_output(
-            ["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", bundle],
-            timeout=30))["testNodes"]
-        cases = []
-        while nodes:
-            node = nodes.pop()
-            if node.get("nodeType") == "Test Case":
-                cases.append((node["name"], node["result"]))
-            nodes.extend(node.get("children", []))
-        require(cases == [(name + "()", "Passed")], "Expected a passing test named " + name)
-
-    subprocess.run(options + ["build-for-testing"], cwd=folder, check=True, timeout=600)
+    run = build_tests(folder, fixture, device)
     run("testPrivateDraft")
     root = journal(device)
     record = json.loads((root / "timeline.json").read_bytes())
@@ -207,6 +212,20 @@ enum OnDeviceSummary {
     root = journal(device)
     require((root / "timeline.json").read_bytes() == original, "Preview changed the archive.")
     print("PASS local preview, excluded text, source review and unchanged journal", flush=True)
+
+    # Use the moment the Watch detected the interruption, which can follow the last sample.
+    stop = int(datetime.now().timestamp()) - 978307200
+    report = dict(id=str(uuid.uuid4()).upper(), startedAt=stop - 255, elapsed=250, saved=90,
+                  continuous=False, reason="系统中断", interruptionDetectedAt=stop)
+    (root / "timeline.json").write_bytes(json.dumps(dict(record, sessions=[report])).encode())
+    run("testNoteAtStop")
+    root = journal(device)
+    saved = json.loads((root / "timeline.json").read_bytes())
+    notes = [clip for clip in saved["clips"] if clip["text"] == "Recall 8314"]
+    require(len(notes) == 1 and notes[0]["start"] == stop and not notes[0]["hasAudio"]
+            and notes[0]["excludedFromSummary"] and saved["sessions"] == [report],
+            "Interruption note time, privacy or Watch report changed.")
+    print("PASS local note at the detected interruption time", flush=True)
 
     search = {"clips": [], "entries": {}, "deleted": []}
     for month in (2, 12):

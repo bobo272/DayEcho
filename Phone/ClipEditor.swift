@@ -26,6 +26,7 @@ struct ClipEditor: View {
     private var text: String { correction.text }
     private var changedText: Bool { TextCorrection.differs(text, current?.text ?? "") }
     private var needsReview: Bool { current.map { correction.needsReview($0.text) } ?? false }
+    var noteAtStop: Date? = nil
     @State private var date = Date()
     @State private var draftID = UUID()
     @State private var includeText = true
@@ -192,7 +193,12 @@ struct ClipEditor: View {
                     position = Double(seconds)
                     resumed = true
                 }
-                date = Calendar.current.isDateInToday(book.day) ? .now : book.day
+                if clip == nil, let noteAtStop {
+                    date = noteAtStop
+                    includeText = false
+                } else {
+                    date = Calendar.current.isDateInToday(book.day) ? .now : book.day
+                }
             }
             initialized = true
         }

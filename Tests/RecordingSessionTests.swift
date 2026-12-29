@@ -8,6 +8,60 @@ final class RecordingSessionTests: XCTestCase {
                          continuous: false, startPercent: 90, endPercent: end, reason: "手动结束", batteryOnly: true)
     }
 
+    func testOnlyKnownStopsAreReportedAndOldReportsUseElapsedIncludingSilence() throws {
+        var row = sample()
+        row.saved = 0
+        for reason in ["手动结束", "到时停止", "不认识的原因"] {
+            row.finish(reason, at: today)
+            XCTAssertNil(row.interruptionDetectedAt)
+            XCTAssertTrue(RecordingInterruption.on(row.day, in: [row], now: today).isEmpty)
+        }
+        row.reason = "系统中断"
+        let data = try JSONEncoder().encode(row)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("interruptionDetectedAt"))
+        let decoded = try JSONDecoder().decode(RecordingSession.self, from: data)
+        let notice = try XCTUnwrap(RecordingInterruption.on(row.day, in: [decoded], now: today).first)
+        XCTAssertTrue(notice.estimated)
+        XCTAssertEqual(Clock.time(notice.time), "11:00")
+        XCTAssertNil(notice.nextStart)
+    }
+
+    func testReportsUseTheDetectionDayAndOnlyTheNextKnownStart() throws {
+        var interrupted = sample("2026-12-26 23:55", hours: 0.1)
+        let event = Clock.parse("2026-12-27 00:02")!
+        interrupted.finish("音频断流", at: event)
+        let following = sample("2026-12-27 00:04")
+        let records = [sample(), following, interrupted]
+        XCTAssertTrue(RecordingInterruption.on(interrupted.day, in: records, now: today).isEmpty)
+        let result = try XCTUnwrap(RecordingInterruption.on(following.day, in: records, now: today).first)
+        XCTAssertEqual(result.cause, .stream)
+        XCTAssertFalse(result.estimated)
+        XCTAssertEqual(result.time, event)
+        XCTAssertEqual(result.nextStart, following.startedAt)
+        let encoded = try JSONEncoder().encode(interrupted)
+        XCTAssertEqual(try JSONDecoder().decode(RecordingSession.self, from: encoded), interrupted)
+        interrupted.finish("录音异常", at: today)
+        XCTAssertEqual(interrupted.interruptionDetectedAt, event)
+    }
+
+    func testInvalidAndOverlappingReportsCannotInventAnInterruptionInterval() throws {
+        var stop = sample()
+        stop.finish("低电量保护", at: stop.startedAt.addingTimeInterval(stop.elapsed))
+        let overlap = sample("2026-12-27 10:59")
+        var later = sample("2026-12-27 15:00")
+        later.finish("录音异常", at: Clock.parse("2026-12-27 16:01")!)
+        let result = RecordingInterruption.on(stop.day, in: [later, stop, overlap], now: today)
+        XCTAssertEqual(result.map(\.cause), [.error, .battery])
+        XCTAssertTrue(result.allSatisfy { $0.nextStart == nil })
+        for time in [stop.startedAt.addingTimeInterval(-1), today.addingTimeInterval(1)] {
+            stop.finish("手动结束")
+            stop.finish("系统中断", at: time)
+            XCTAssertTrue(RecordingInterruption.on(stop.day, in: [stop], now: today).isEmpty)
+        }
+        later.saved = later.elapsed + 1
+        XCTAssertTrue(RecordingInterruption.on(later.day, in: [later], now: today).isEmpty)
+    }
+
     func testWeightedRateOnlyIncludesVerifiedBatterySessions() {
         let first = sample("2026-12-21 00:00", hours: 2, end: 84)
         let next = sample(hours: 1, end: 81)
