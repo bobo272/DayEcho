@@ -27,10 +27,47 @@ struct OwnerVoice: Codable, Sendable {
               }) else { return nil }
     }
 
-    /// Conservative initial cosine threshold, not a probability or identity check.
+    enum Match { case possibleOwner, different, uncertain }
+
+    private static func similarity(_ a: [Float], _ b: [Float]) -> Float? {
+        guard let x = normalized(a), let y = normalized(b) else { return nil }
+        return zip(x, y).reduce(Float.zero) { $0 + $1.0 * $1.1 }
+    }
+
+    /// Cosine similarity is not a probability. Ambiguous voices don't count as replies.
+    func compare(_ embedding: [Float]) -> Match {
+        guard let score = Self.similarity(vector, embedding) else { return .uncertain }
+        if score >= 0.60 { return .possibleOwner }
+        return score <= 0.40 ? .different : .uncertain
+    }
+
     func matches(_ embedding: [Float]) -> Bool {
-        guard let voice = Self.normalized(vector), let sample = Self.normalized(embedding) else { return false }
-        return zip(voice, sample).reduce(Float.zero) { $0 + $1.0 * $1.1 } >= 0.60
+        compare(embedding) == .possibleOwner
+    }
+
+    /// Keep the original segmentation unless the two halves also disagree with each other.
+    func separate(_ first: [Float], _ second: [Float]) -> Bool {
+        guard let a = Self.similarity(vector, first), let b = Self.similarity(vector, second),
+              max(a, b) >= 0.65, min(a, b) <= 0.40, let between = Self.similarity(first, second)
+        else { return false }
+        return between <= 0.60
+    }
+
+    /// Test at most one natural pause per window. Require usable speech on both sides.
+    static func splitIndex(_ spans: [ConversationFocus.Span]) -> Int? {
+        let total = spans.reduce(0.0) { $0 + ($1.end - $1.start) }
+        var elapsed = 0.0, best = 0.0
+        var split: Int?
+        for i in spans.indices.dropFirst() {
+            let previous = spans[i - 1]
+            elapsed += previous.end - previous.start
+            let gap = spans[i].start - previous.end
+            guard elapsed >= 1.5, total - elapsed >= 1.5, gap >= 0.10 else { continue }
+            // Prefer a longer pause, then more balanced samples.
+            let score = min(gap, 1.2) + 0.15 * min(elapsed, total - elapsed) / total
+            if score > best { best = score; split = i }
+        }
+        return split
     }
 }
 #endif

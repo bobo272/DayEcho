@@ -136,7 +136,8 @@ struct ConversationPage: View {
             Text("只分析这一天的手表录音。完成的结果暂存在内存中，离开此页或切到后台将停止处理。")
         }
         if clips.count > waiting.count {
-            let groups = ConversationFocus.project(rows: clips, hits: voices.hits)
+            let groups = ConversationFocus.project(rows: clips, hits: voices.hits.mapValues(\.owner),
+                                                   different: voices.hits.mapValues(\.different))
             let items = locations(clips, groups: groups)
             Section {
                 Picker("显示范围", selection: $mode) {

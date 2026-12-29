@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Serialize Core ML work away from SwiftUI. A scan keeps only times for the enrolled speaker.
+/// Serialize Core ML work away from SwiftUI. Only time ranges leave this worker.
 private actor VoiceReader {
     private var engine: OwnerRecognition?
     private func load() throws -> OwnerRecognition {
@@ -15,7 +15,7 @@ private actor VoiceReader {
     }
 
     func enroll(_ url: URL) throws -> OwnerVoice { try load().enroll(url) }
-    func matches(_ voice: OwnerVoice, _ url: URL) throws -> [ConversationFocus.Span] {
+    func matches(_ voice: OwnerVoice, _ url: URL) throws -> OwnerRecognition.Scan {
         try load().find(voice, in: url)
     }
 }
@@ -27,7 +27,7 @@ final class ConversationStore: ObservableObject {
     @Published private(set) var prepared = VoiceModelStore.available
     @Published private(set) var progress: String?
     @Published private(set) var issue: String?
-    @Published private(set) var hits = [String: [ConversationFocus.Span]]()
+    @Published private(set) var hits = [String: OwnerRecognition.Scan]()
     @Published private(set) var failures = Set<String>()
     private var task: Task<Void, Never>?
     private var revision = UUID()
@@ -97,7 +97,7 @@ final class ConversationStore: ObservableObject {
             for (i, clip) in pending.enumerated() {
                 try Task.checkCancellation()
                 progress = "正在本机识别 \(i + 1) / \(pending.count)"
-                let spans: [ConversationFocus.Span]?
+                let spans: OwnerRecognition.Scan?
                 do { spans = try await reader.matches(owner, Files.audio(clip.id)) }
                 catch OwnerRecognition.Failure.model { throw OwnerRecognition.Failure.model }
                 catch { spans = nil }

@@ -44,11 +44,20 @@ final class OwnerRecognition {
         return owner
     }
 
-    func find(_ owner: OwnerVoice, in url: URL) throws -> [Span] {
-        var hits = [Span]()
-        try windows(url) { voices in
-            for voice in voices where owner.matches(voice.embedding) {
-                hits.append(contentsOf: voice.spans)
+    struct Scan: Sendable {
+        var owner = [Span]()
+        var different = [Span]()
+    }
+
+    func find(_ owner: OwnerVoice, in url: URL) throws -> Scan {
+        var hits = Scan()
+        try windows(url, owner: owner) { voices in
+            for voice in voices {
+                switch owner.compare(voice.embedding) {
+                case .possibleOwner: hits.owner.append(contentsOf: voice.spans)
+                case .different: hits.different.append(contentsOf: voice.spans)
+                case .uncertain: break
+                }
             }
         }
         return hits
@@ -61,7 +70,8 @@ final class OwnerRecognition {
     }
 
     // Decode a bounded amount at a time, including the final short window.
-    private func windows(_ url: URL, maxSeconds: Int? = nil, visit: ([Voice]) throws -> Void) throws {
+    private func windows(_ url: URL, maxSeconds: Int? = nil, owner: OwnerVoice? = nil,
+                         visit: ([Voice]) throws -> Void) throws {
         let file = try AVAudioFile(forReading: url)
         let source = file.processingFormat
         guard source.channelCount == 1, file.length > 0,
@@ -91,7 +101,7 @@ final class OwnerRecognition {
             try autoreleasepool {
                 var window = [Float](repeating: 0, count: samples)
                 window.withUnsafeMutableBufferPointer { $0.baseAddress?.update(from: channel, count: count) }
-                try visit(analyze(window, start: Double(offset) / rate, duration: Double(count) / rate))
+                try visit(analyze(window, start: Double(offset) / rate, duration: Double(count) / rate, owner: owner))
             }
             offset += count
             if status == .endOfStream { break }
@@ -107,7 +117,7 @@ final class OwnerRecognition {
         return MLShapedArray<Float>(array).scalars
     }
 
-    private func analyze(_ audio: [Float], start: Double, duration: Double) throws -> [Voice] {
+    private func analyze(_ audio: [Float], start: Double, duration: Double, owner: OwnerVoice?) throws -> [Voice] {
         let input = MLShapedArray<Float>(scalars: audio, shape: [1, 1, samples])
         let scores = try predict(segmentation, ["audio": MLMultiArray(input)],
                                  output: "segments", shape: [1, frames, 7])
@@ -131,9 +141,27 @@ final class OwnerRecognition {
                 turns[slot].append(Span(start: start + time, end: end))
             }
         }
-        let slots = turns.indices.filter { turns[$0].reduce(0.0) { $0 + ($1.end - $1.start) } >= 1.5 }
+        var slots = turns.indices.filter { turns[$0].reduce(0.0) { $0 + ($1.end - $1.start) } >= 1.5 }
         guard !slots.isEmpty else { return [] }
         try Task.checkCancellation()
+        // The embedding model already runs three slots. During scans only, use
+        // two spare masks to test whether a single slot hid a speaker change.
+        var probing = false
+        if owner != nil, slots.count == 1, let solo = slots.first,
+           let cut = OwnerVoice.splitIndex(turns[solo]) {
+            let spare = turns.indices.filter { $0 != solo }
+            let time = turns[solo][cut].start
+            turns[spare[0]] = Array(turns[solo].prefix(cut))
+            turns[spare[1]] = Array(turns[solo].dropFirst(cut))
+            for i in 0..<frames {
+                let first = start + Double(i) * step < time
+                let value = mask[solo * frames + i]
+                mask[spare[0] * frames + i] = first ? value : 0
+                mask[spare[1] * frames + i] = first ? 0 : value
+            }
+            slots += spare
+            probing = true
+        }
         // The embedding frontend normalizes the whole window. Avoid biasing it with
         // several seconds of padding, without extending any turn or its evidence.
         var signal = audio
@@ -150,10 +178,18 @@ final class OwnerRecognition {
         let vectors = try predict(speaker, ["waveform": MLMultiArray(waves), "mask": MLMultiArray(weights)],
                                   output: "embedding", shape: [3, 256])
         // Speaker slots are local to each window. Only the enrolled vector can link two windows.
-        return try slots.map { index in
+        func voice(_ index: Int) -> Voice? {
             let values = Array(vectors[index * 256..<(index + 1) * 256])
-            guard let embedding = OwnerVoice.normalized(values) else { throw Failure.model }
+            guard let embedding = OwnerVoice.normalized(values) else { return nil }
             return Voice(embedding: embedding, spans: turns[index])
         }
+        if probing {
+            if let first = voice(slots[1]), let second = voice(slots[2]),
+               owner?.separate(first.embedding, second.embedding) == true { return [first, second] }
+            slots.removeLast(2)
+        }
+        let result = slots.compactMap(voice)
+        guard result.count == slots.count else { throw Failure.model }
+        return result
     }
 }
