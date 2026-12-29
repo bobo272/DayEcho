@@ -20,8 +20,15 @@ def check_results(client, host, pairing):
     def sample(material):
         return dayecho.compact(dayecho.engine.digest(json.loads(material), "mock", None))
 
+    def question(material, rules, schema):
+        if json.loads(material) != {"question": "报告什么时候交？", "sources": [
+                {"id": "S1", "recorded": "2026-12-31 10:01:05", "text": "周五晚八点交报告。"}]}:
+            raise AssertionError("超出用户选择的材料范围")
+        return dayecho.compact({"points": [{"sourceID": "S1", "quote": "周五晚八点", "answer": "周五晚上八点。"}]})
+
     with patch.dict(os.environ, DAYECHO_MODE="live", DAYECHO_SUMMARY="codex", DAYECHO_AUDIO="0",
-                    DAYECHO_DAILY_SUMMARIES="1"), \
+                    DAYECHO_DAILY_SUMMARIES="2"), \
+            patch.object(dayecho.engine, "_codex_json", side_effect=question) as qa, \
             patch.object(dayecho.engine, "codex_digest", side_effect=sample) as provider, \
             patch.object(dayecho.engine, "api", side_effect=AssertionError) as api, \
             dayecho.Server(host, 0, os.environ["DAYECHO_CERT"], os.environ["DAYECHO_KEY"]) as server:
@@ -32,7 +39,8 @@ def check_results(client, host, pairing):
             result = subprocess.run([client, "--results"], input=json.dumps(local).encode(),
                                     env={"PATH": os.environ["PATH"]}, timeout=45)
             if result.returncode:
-                raise SystemExit("按编号取回日志的接口检查失败。")
+                raise SystemExit("单次问答或按编号取回日志的接口检查失败。")
+            qa.assert_called_once()
             provider.assert_called_once()
             api.assert_not_called()
         finally:

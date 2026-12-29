@@ -17,14 +17,17 @@ struct PlanSource: Identifiable {
               clip.summaryReady, evidence.matches(clip.text) else { return nil }
         self.clip = clip
         quote = evidence.quote
-        guard let range = clip.text.range(of: evidence.quote, options: .literal),
-              range == clip.text.range(of: evidence.quote, options: [.literal, .backwards]),
-              !clip.passages().isEmpty else {
-            offset = nil
-            return
-        }
-        let start = clip.text.utf8.distance(from: clip.text.startIndex, to: range.lowerBound)
-        offset = clip.cues?.last(where: { $0.utf8Offset <= start })?.start
+        offset = clip.uniqueOffset(for: quote)
+    }
+}
+
+extension Clip {
+    func uniqueOffset(for quote: String) -> TimeInterval? {
+        guard !quote.isEmpty, let range = text.range(of: quote, options: .literal),
+              range == text.range(of: quote, options: [.literal, .backwards]),
+              !passages().isEmpty else { return nil }
+        let start = text.utf8.distance(from: text.startIndex, to: range.lowerBound)
+        return cues?.last(where: { $0.utf8Offset <= start })?.start
     }
 }
 #endif
