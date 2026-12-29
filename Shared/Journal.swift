@@ -120,10 +120,24 @@ struct Digest: Codable, Equatable {
     struct Plan: Codable, Equatable {
         struct Evidence: Codable, Equatable {
             var sourceID, quote: String
+            var location: String? = nil
+
+            /// A proposed venue must be a short, literal part of this particular quote.
+            var quotedLocation: String? {
+                guard let location, (2...60).contains(location.unicodeScalars.count),
+                      location == location.trimmingCharacters(in: .whitespacesAndNewlines),
+                      location.range(of: #"[\p{L}\p{Nd}]"#, options: .regularExpression) != nil,
+                      location.range(of: #"[^\p{L}\p{Nd} ·（）()-]"#, options: .regularExpression) == nil,
+                      let range = quote.range(of: location, options: .literal),
+                      String.Index(range.lowerBound, within: quote) != nil,
+                      String.Index(range.upperBound, within: quote) != nil else { return nil }
+                return location
+            }
 
             func matches(_ text: String) -> Bool {
                 (4...160).contains(quote.unicodeScalars.count) &&
                     quote == quote.trimmingCharacters(in: .whitespacesAndNewlines) &&
+                    (location == nil || quotedLocation != nil) &&
                     text.utf8.firstRange(of: quote.utf8) != nil
             }
         }
@@ -183,7 +197,9 @@ struct Digest: Codable, Equatable {
         let ordered = plan.sorted { $0.start < $1.start }
         // Keep cited events first. Fill only the remaining gaps with tomorrow's suggestions.
         var occupied = [DateInterval]()
-        for item in ordered {
+        for var item in ordered {
+            let location = item.evidence?.quotedLocation
+            item.evidence?.location = location
             guard let evidence = item.evidence, let text = texts[evidence.sourceID],
                   let range = item.timeRange(from: today), range.start >= (occupied.last?.end ?? today.start),
                   evidence.matches(text) else { continue }

@@ -265,6 +265,39 @@ class DayEchoTests(unittest.TestCase):
         self.assertEqual(engine.model_size(result, "summaries"),
                          len(engine.compact(result)) + 3 * (5 - len(self.uid)))
 
+    def test_only_a_short_literal_place_in_the_same_quote_is_offered(self):
+        venue = "图书馆（A 座 201-2）"
+        for place in [venue, None, 1, ["图书馆"], "东门", "图书馆西门", " 201", "http://example.org",
+                      "展厅\n二楼", "教室\u202e一", "··", "甲" * 61]:
+            quote = f"后天下午三点在{venue}讨论项目"
+            if place not in (venue, "东门", "图书馆西门") and isinstance(place, str):
+                quote += "，" + place
+            self.case["clips"][0]["text"] = "我在东门。" + quote
+            evidence = dict(sourceID=self.uid, quote=quote)
+            plan = dict(title="讨论", start="2027-01-02 15:00", minutes=30,
+                        evidence=dict(evidence, location=place))
+            raw = dict(journal="日程", notes=[], tasks=[], plan=[plan])
+            result = engine.digest(self.case, "api", lambda _, check: check(engine.compact(raw)))
+            expected = plan if place == venue else dict(plan, evidence=evidence)
+            self.assertEqual(result["plan"], [expected], place)
+
+    def test_merge_cannot_change_the_venue_to_another_word_in_the_quote(self):
+        quote = "一月三日上午九点改到东门开会，不去西门"
+        self.case["clips"][0]["text"] = "甲" * 60000 + quote
+        for proposed in ["东门", "西门", None]:
+            def generate(material, check):
+                short, restore = engine.model_material(material)
+                place = proposed if "summaries" in json.loads(short) else "东门"
+                event = dict(title="开会", start="2027-01-03 09:00", minutes=30,
+                             evidence=dict(sourceID="S1", quote=quote, location=place))
+                return check(restore(engine.compact(dict(journal="会议", notes=[], tasks=[], plan=[event]))))
+
+            result = engine.digest(self.case, "api", generate, item_size=lambda *_: 21000)
+            self.assertEqual(len(result["plan"]), 1)
+            evidence = result["plan"][0]["evidence"]
+            self.assertEqual(evidence["sourceID"], self.uid)
+            self.assertEqual(evidence.get("location"), "东门" if proposed == "东门" else None)
+
     def test_only_this_batch_can_supply_evidence_across_two_merge_levels(self):
         quote = "一月三日上午九点开会，带上作业"
         self.case["clips"][0]["text"] = "甲" * 60000 + quote

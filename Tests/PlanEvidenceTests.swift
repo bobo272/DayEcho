@@ -76,6 +76,45 @@ final class PlanEvidenceTests: XCTestCase {
         }
     }
 
+    func testLocationNeedsConsentAndTheExactCurrentQuote() throws {
+        let time = "2027-01-06 16:00"
+        var plan = event(time)
+        plan.evidence?.location = "东门"
+        // The place appears elsewhere in this recording, but not in the cited words.
+        XCTAssertEqual(vetted([plan]), [event(time)])
+        plan.evidence?.quote = quote + "，地点在东门"
+        XCTAssertEqual(vetted([plan]), [plan])
+        var archive = Archive(clips: [clip], entries: [day: JournalEntry(digest: digest([plan]), ids: [id])])
+        var request = Appointment(id: 0, day: day, plan: plan, start: try XCTUnwrap(Clock.parse(time)))
+        XCTAssertNil(request.calendarLocation)
+        request.includeLocation = true
+        XCTAssertEqual(request.calendarLocation, "东门")
+        XCTAssertTrue(request.canPresent(in: archive, at: request.start, now: clip.start))
+        archive.clips[0].text = quote
+        XCTAssertFalse(request.canPresent(in: archive, at: request.start, now: clip.start))
+        XCTAssertNil(PlanSource(plan, day: day, in: archive))
+        let fresh = Appointment(id: 0, day: day, plan: plan, start: request.start)
+        XCTAssertNil(fresh.calendarLocation)
+        XCTAssertEqual(try JSONDecoder().decode(Plan.self, from: JSONEncoder().encode(plan)), plan)
+        XCTAssertTrue(plan.sameEvent(as: event(time)))
+    }
+
+    func testInvalidLocationsNeverBecomeCalendarFields() {
+        func place(_ value: String, context: String? = nil) -> String? {
+            Plan.Evidence(sourceID: id, quote: "明天八点到" + (context ?? value) + "上课",
+                          location: value).quotedLocation
+        }
+        for venue in ["图书馆", "A 座 201-2", "活动中心（东门）", "第2教室"] {
+            XCTAssertEqual(place(venue), venue)
+        }
+        for invalid in ["", "A", " -- ", "··", " 图书馆", "http://example.org", "A\nB", "A\u{202e}B",
+                        String(repeating: "甲", count: 61)] {
+            XCTAssertNil(place(invalid))
+        }
+        XCTAssertNil(place("Café", context: "Cafe\u{301}"))
+        XCTAssertNil(place("Cafe", context: "Cafe\u{301}"))
+    }
+
     func testCalendarProgressIgnoresCitationChangesOnly() {
         let plan = event("2027-01-06 16:00")
         let saved = JournalEntry(digest: digest([plan]), ids: [id], scheduled: [0])

@@ -6,6 +6,7 @@ struct CalendarEditor: UIViewControllerRepresentable {
     let title: String
     let start: Date
     let minutes: Int
+    let location: String?
     let completion: (Bool) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(completion) }
@@ -14,6 +15,7 @@ struct CalendarEditor: UIViewControllerRepresentable {
         let store = EKEventStore()
         let event = EKEvent(eventStore: store)
         event.title = title
+        event.location = location
         event.startDate = start
         event.endDate = start.addingTimeInterval(TimeInterval(max(1, minutes)) * 60)
         // Let the system editor select the calendar and confirm the save.
@@ -47,16 +49,28 @@ struct CalendarAction: View {
     let identifier: String
     @Binding var selection: Appointment?
     @State private var changed = false
+    @State private var choosing: Appointment?
+
+    private func present(_ draft: Appointment, withLocation: Bool? = nil) {
+        let now = Date.now
+        let candidate = draft.start > now ? draft.start : Appointment.suggestion(after: now)
+        guard !book.demo, !book.busy, draft.day == item.day, draft.id == item.id, draft.plan == item.plan,
+              draft.canPresent(in: book.archive, at: candidate, now: now)
+        else { changed = true; return }
+        if draft.plan.evidence?.quotedLocation != nil && withLocation == nil {
+            choosing = draft
+        } else {
+            var request = draft
+            request.includeLocation = withLocation == true
+            selection = request
+        }
+    }
 
     var body: some View {
         if state == .expired || state == .upcoming {
             let expired = state == .expired
             Button {
-                let now = Date.now
-                let candidate = item.start > now ? item.start : Appointment.suggestion(after: now)
-                guard !book.demo, !book.busy, item.canPresent(in: book.archive, at: candidate, now: now)
-                else { changed = true; return }
-                selection = item
+                present(item)
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: expired ? "calendar.badge.clock" : "calendar.badge.plus")
@@ -71,6 +85,15 @@ struct CalendarAction: View {
             .buttonStyle(.plain)
             .disabled(book.demo || book.busy)
             .accessibilityValue(item.plan.title).accessibilityIdentifier(identifier)
+            .confirmationDialog("日历中要带上地点吗？", isPresented: Binding(
+                get: { choosing != nil }, set: { if !$0 { choosing = nil } }
+            ), titleVisibility: .visible, presenting: choosing) { draft in
+                Button("带上地点") { present(draft, withLocation: true) }
+                Button("仅标题和时间") { present(draft, withLocation: false) }
+                Button("取消", role: .cancel) {}
+            } message: { draft in
+                Text("请核对原话中的「\(draft.plan.evidence?.quotedLocation ?? "")」。这次选择只用于当前草案。")
+            }
             .alert("草案已变化，请重新核对日志。", isPresented: $changed) { Button("好") {} }
         }
     }
@@ -93,6 +116,9 @@ private struct PlanPresentation: View {
                 Form {
                     Section {
                         Text(item.plan.title).font(.headline)
+                        if let location = item.calendarLocation {
+                            Label(location, systemImage: "mappin")
+                        }
                         Text("原草案 \(item.plan.start) · \(item.plan.minutes) 分钟")
                             .foregroundStyle(.secondary).font(.subheadline)
                     }
@@ -129,7 +155,8 @@ private struct PlanPresentation: View {
     }
 
     private func editor(at start: Date) -> some View {
-        CalendarEditor(title: item.plan.title, start: start, minutes: item.plan.minutes) { saved in
+        CalendarEditor(title: item.plan.title, start: start, minutes: item.plan.minutes,
+                       location: item.calendarLocation) { saved in
             if saved { book.markScheduled(item.plan, at: item.day) }
             if reviewing { reviewing = false }
             if saved || item.start > opened { close() }

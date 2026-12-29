@@ -19,6 +19,10 @@ struct PlanSourceLink: View {
             if !book.demo, book.ready, request == loaded, let source = resolved {
                 Button { selection = source } label: {
                     VStack(alignment: .leading, spacing: 5) {
+                        if let place = plan.evidence?.quotedLocation {
+                            Label(place, systemImage: "mappin").font(.subheadline.weight(.medium))
+                                .foregroundStyle(.primary).multilineTextAlignment(.leading)
+                        }
                         Text("“\(source.quote)”").font(.subheadline).foregroundStyle(.primary)
                             .multilineTextAlignment(.leading).lineLimit(3)
                         Label(stamp(source), systemImage: source.offset == nil ? "text.quote" : "headphones")
