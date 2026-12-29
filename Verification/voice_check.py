@@ -77,8 +77,8 @@ def main():
         fixtures(folder)
         binary = folder / "VoiceCheck"
         subprocess.run(["/usr/bin/xcrun", "swiftc", "-swift-version", "5", "-parse-as-library",
-                        ROOT / "Shared/OwnerVoice.swift", ROOT / "Shared/ConversationFocus.swift",
-                        ROOT / "Phone/OwnerRecognition.swift", ROOT / "Verification/VoiceCheck.swift",
+                        *sorted((ROOT / "Shared").glob("*.swift")), ROOT / "Phone/OwnerRecognition.swift",
+                        ROOT / "Phone/ConversationPlayer.swift", ROOT / "Verification/VoiceCheck.swift",
                         "-o", binary], cwd=folder, check=True, timeout=180)
         subprocess.run([binary, models], cwd=folder, check=True, timeout=120)
 
