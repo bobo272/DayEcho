@@ -22,6 +22,10 @@ Tap the center **×** while the Watch shows **正在准备** (Preparing). Once y
 
 Once recording starts, tap the red square to stop. While the Watch shows **正在保存** (Saving), wait for the current clip to finish. Earlier recordings and pending transfers stay intact.
 
+To prevent accidental stops, turn on **录音设置 → 长按停止** before recording. Hold the red square with a lock for one second to stop, or release early to cancel. VoiceOver can activate **停止录音** directly. A tap still cancels preparation. Time limits and low battery protection work as usual.
+
+Developers can run `python3 -B Verification/stop_check.py` to exercise the SwiftUI control in a temporary iPhone simulator. Check fit, haptics and VoiceOver separately on a Watch.
+
 [Cancel during preparation](../Screenshots/WatchPreparing.png) · Layout preview rendered with sample data.
 
 ## Stop after one class

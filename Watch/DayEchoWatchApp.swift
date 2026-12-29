@@ -25,6 +25,8 @@ private struct WatchFace: View {
     @Environment(\.scenePhase) private var phase
     @AppStorage("batteryGuard") private var batteryGuard = true
     @AppStorage("continuousRecording") private var continuous = false
+    @AppStorage("holdToStop") private var holdToStop = false
+    @State private var pressingStop = false
     @State private var nextLimit: RecordingLimit = .manual
     @State private var confirm = false
     @State private var panel: Panel?
@@ -33,7 +35,8 @@ private struct WatchFace: View {
     private let red = Color(red: 1, green: 0.25, blue: 0.17)
     private var busy: Bool { recorder.starting || recorder.saving }
     private var header: String {
-        recorder.recording ? (recorder.markHint ?? recorder.status) : recorder.status
+        if recorder.recording && holdToStop && pressingStop { return "提前松手可取消" }
+        return recorder.recording ? (recorder.markHint ?? recorder.status) : recorder.status
     }
     private var quiet: Bool { dimmed || phase != .active || ProcessInfo.processInfo.isLowPowerModeEnabled }
     private var animate: Bool { !quiet && !reduceMotion }
@@ -70,7 +73,17 @@ private struct WatchFace: View {
 
                 HStack(spacing: 0) {
                     accessory(.settings, symbol: recorder.recording ? "bookmark.fill" : "slider.horizontal.3", size: buttonSize)
-                    recordButton(size: buttonSize)
+                    if recorder.recording && holdToStop {
+                        HoldToStop(size: buttonSize, red: red, animated: animate, pressing: $pressingStop) {
+                            guard phase == .active, panel == nil, recorder.recording else { return }
+                            recorder.stop()
+                            WKInterfaceDevice.current().play(.stop)
+                        }
+                        .disabled(phase != .active || panel != nil)
+                        .id(phase == .active && panel == nil)
+                    } else {
+                        recordButton(size: buttonSize)
+                    }
                     accessory(.sync, symbol: "arrow.triangle.2.circlepath", size: buttonSize)
                 }
                 .frame(height: buttonSize)
@@ -132,6 +145,11 @@ private struct WatchFace: View {
 
     private var footer: String {
         if recorder.starting { return "点按中间按钮取消" }
+        if recorder.recording && holdToStop {
+            let time = recorder.limit.remaining(at: recorder.elapsed).map { "剩余 " + RecordingDisplay.clock($0) }
+                ?? ("已存 " + RecordingDisplay.savedTime(recorder.saved))
+            return "长按停止 · " + time
+        }
         if recorder.recording, let left = recorder.limit.remaining(at: recorder.elapsed) {
             return "剩余  \(RecordingDisplay.clock(left))"
         }
@@ -254,6 +272,12 @@ private struct WatchFace: View {
             }.pickerStyle(.navigationLink)
         } footer: {
             Text("只用于下一次录音。安静时也计时，可随时提前停止。")
+        }
+        .disabled(recorder.recording || busy)
+        Section {
+            Toggle("长按停止", isOn: $holdToStop)
+        } footer: {
+            Text("按住红色方块 1 秒才停止，提前松手可取消。定时结束和低电量保护照常生效。")
         }
         .disabled(recorder.recording || busy)
         Section {

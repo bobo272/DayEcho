@@ -126,7 +126,7 @@ def journal(device):
     return home / "Library/Application Support/DayEcho"
 
 
-def check(folder, fixture, device):
+def use_preview_stub(folder):
     # Only replace the device adapter in the scratch copy. Exercise the actual selection,
     # prompt builder and preview sheet even on simulators without Apple Intelligence.
     adapter = folder / "Phone/OnDeviceSummary.swift"
@@ -147,6 +147,9 @@ enum OnDeviceSummary {
     }
 }
 """, encoding="utf-8")
+
+
+def build_tests(folder, fixture, device):
     options = ["xcodebuild", "-quiet", "-jobs", "2", "-project", fixture, "-scheme", "DayEcho",
                "-configuration", "Debug", "-destination", "platform=iOS Simulator,id=" + device,
                "-derivedDataPath", folder / "Build", "-collect-test-diagnostics", "never",
@@ -178,6 +181,12 @@ enum OnDeviceSummary {
         require(cases == [(name + "()", "Passed")], "Expected a passing test named " + name)
 
     subprocess.run(options + ["build-for-testing"], cwd=folder, check=True, timeout=600)
+    return run
+
+
+def check(folder, fixture, device):
+    use_preview_stub(folder)
+    run = build_tests(folder, fixture, device)
     run("testPrivateDraft")
     root = journal(device)
     record = json.loads((root / "timeline.json").read_bytes())
