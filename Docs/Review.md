@@ -16,6 +16,14 @@ DayEcho saves a single unfinished note on your iPhone. After **草稿已存到�
 
 In **日志**, tap **导出当天原文** to share the selected text for that day. This works offline, with or without an AI summary.
 
+## Find the words behind a question
+
+Open the magnifying glass and tap **问记录**. For example, ask “离散数学作业什么时候交” to look for a discrete math assignment deadline. Your iPhone searches original transcripts and notes selected for journal use. It shows up to eight sources with a contiguous excerpt of up to 180 characters each. Regular search still shows excluded records.
+
+- The date filter uses the recording or note date. A retrospective question starting with “昨天” can select yesterday automatically. Choose another range or the timeline date from the menu. A future meeting may have been discussed on an earlier day.
+- Open **部分匹配** to see partial matches and missing keywords. Check who spoke and whether a later decision changed the original plan.
+- Tap **定位回听** to open a timed passage. When timing is unavailable, open the recording or note directly. Typing a question and browsing these sources works offline without invoking a model or saving question history.
+
 ## Find a recording from a busy day
 
 When the timeline has more than one item, tap **全天** to choose a time of day or **类型** to filter by bookmarks, favorites, notes or transcription status. Tap **从早到晚** to put recent items first. DayEcho remembers this order.

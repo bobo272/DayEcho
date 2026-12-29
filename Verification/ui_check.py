@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import uuid
+import wave
 from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -217,6 +218,27 @@ enum OnDeviceSummary {
     require(len(saved["clips"]) == len(notes) and all(c["excludedFromSummary"] for c in saved["clips"]),
             "Browsing changed the selected text.")
     print("PASS new day starts at the top and large text can open the selection", flush=True)
+
+    # Same question in two lessons and a private draft. Only the current recording has cues.
+    intro = "上节课复习了组合数学。"
+    current = dict(row, id=str(uuid.uuid4()).upper(), start=noon.timestamp() - 978307200,
+                   origin="Apple Watch", hasAudio=True, duration=90, resumeSeconds=64,
+                   text=intro + "离散数学作业改到本周五晚八点前交，记得附上证明过程。", excludedFromSummary=False,
+                   cues=[dict(milliseconds=0, utf8Offset=0), dict(milliseconds=31000, utf8Offset=len(intro.encode()))])
+    earlier = dict(row, id=str(uuid.uuid4()).upper(), start=(noon - timedelta(days=14)).timestamp() - 978307200,
+                   text="离散数学作业原定周四晚上提交。", excludedFromSummary=False)
+    hidden = dict(row, text="私人草稿，离散数学作业明天提交。", excludedFromSummary=True)
+    with wave.open(str(folder / "recall.wav"), "wb") as out:
+        out.setparams((1, 2, 16000, 0, "NONE", ""))
+        out.writeframes(bytes(32000 * 90))
+    subprocess.run(["/usr/bin/afconvert", "-f", "m4af", "-d", "aac", "-b", "32000",
+                    folder / "recall.wav", root / (current["id"] + ".m4a")], check=True)
+    originals = json.dumps(dict(record, clips=[earlier, current, hidden])).encode()
+    (root / "timeline.json").write_bytes(originals)
+    run("testRecallSources")
+    root = journal(device)
+    require((root / "timeline.json").read_bytes() == originals, "Local recall changed selection or resume state.")
+    print("PASS local recall, date scope, exclusion and verified passage position", flush=True)
 
     selected = dict(row, id=str(uuid.uuid4()).upper(), text="Lunar observation 5713", excludedFromSummary=False)
     original = json.dumps(dict(record, clips=[row, selected])).encode()

@@ -92,6 +92,34 @@ final class JournalFlow: XCTestCase {
         XCTAssertTrue(app.buttons["finishSummaryScope"].firstMatch.waitForNonExistence(timeout: 5), "Scope sheet did not close")
     }
 
+    func testRecallSources() {
+        launch()
+        defer { app.terminate() }
+        tap("查找记录")
+        tap("askRecords")
+        let prompt = app.descendants(matching: .any)["recallQuestion"].firstMatch
+        XCTAssertTrue(prompt.waitForExistence(timeout: 6))
+        prompt.tap()
+        prompt.typeText("离散数学作业什么时候交")
+        let matches = app.buttons.matching(identifier: "recallSource")
+        XCTAssertTrue(matches.element(boundBy: 1).waitForExistence(timeout: 10))
+        tap("endRecallTyping")
+        XCTAssertEqual(matches.count, 2)
+        XCTAssertTrue(matches.firstMatch.label.contains("本周五"))
+        XCTAssertFalse(matches.allElementsBoundByIndex.contains { $0.label.contains("私人草稿") })
+        XCTAssertFalse(app.buttons["partialSource"].exists)
+        tap("recallScope")
+        tap("recallScope-时间线所选日")
+        XCTAssertTrue(matches.element(boundBy: 1).waitForNonExistence(timeout: 6))
+        tap("recallSource")
+        let slider = app.sliders["录音进度"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 6))
+        XCTAssertEqual(slider.value as? String, "31 秒")
+        tap("clipEditorClose")
+        XCTAssertTrue(matches.firstMatch.waitForExistence(timeout: 6))
+        XCTAssertEqual(matches.count, 1)
+    }
+
     func testLocalPreview() {
         launch(["-journal", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
         defer { app.terminate() }
