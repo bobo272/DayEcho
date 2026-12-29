@@ -358,8 +358,22 @@ private struct RecordSearch: View {
             .navigationTitle("查找记录")
             .navigationBarTitleDisplayMode(typeSize.isAccessibilitySize ? .inline : .automatic)
             .toolbar {
-                Button("完成", systemImage: "xmark") { dismiss() }
-                    .accessibilityIdentifier("recordSearchClose")
+                if !book.demo && book.ready {
+                    ToolbarItem(placement: .topBarLeading) {
+                        NavigationLink {
+                            RecallPage(question: search)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "text.bubble").accessibilityHidden(true)
+                                Text("问记录")
+                            }
+                        }.accessibilityIdentifier("askRecords")
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成", systemImage: "xmark") { dismiss() }
+                        .accessibilityIdentifier("recordSearchClose")
+                }
             }
             .sheet(item: $detail) { row in ClipEditor(clip: row, search: search) }
             .task(id: query) {
@@ -410,6 +424,10 @@ private struct RecordSearch: View {
                         Image(systemName: "star.fill").foregroundStyle(.orange).accessibilityLabel("已收藏")
                     }
                 }.font(.caption.monospacedDigit()).foregroundStyle(Palette.detail)
+                if !row.participates {
+                    Label("不参与整理", systemImage: "minus.circle")
+                        .font(.footnote).foregroundStyle(Palette.detail)
+                }
                 if let second = row.resumeAt {
                     Label("续听 " + AudioMarks.time(second), systemImage: "play.circle")
                         .font(.footnote.weight(.medium)).monospacedDigit().foregroundStyle(Palette.ink)
