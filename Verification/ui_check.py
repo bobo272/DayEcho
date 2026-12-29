@@ -236,22 +236,32 @@ enum OnDeviceSummary {
     print("PASS filtered preview keeps the full daily selection and respects exclusions", flush=True)
 
     if (folder / "Phone/VoiceModels.bundle").is_dir():
+        from wave import open as open_wave
         from voice_check import fixtures
         fixtures(folder)
         voice_id = "00000000-0000-4000-8000-000000000123"
-        clip = dict(row, id=voice_id, hasAudio=True, duration=40, origin="Apple Watch")
-        payload = json.dumps(dict(record, clips=[clip])).encode()
+        noon = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0).timestamp() - 978307200
+        with open_wave(str(folder / "Tingting-enroll.wav"), "rb") as enrollment:
+            duration = enrollment.getnframes() / enrollment.getframerate()
+        clip = dict(row, id=voice_id, start=noon, hasAudio=True, duration=duration, origin="Apple Watch",
+                    text="我们今天下午要准备一场校园摄影展。")
+        dialogue = dict(clip, id=str(uuid.uuid4()).upper(), start=noon + 45 * 60, duration=40,
+                        text="周末去山里徒步的时候，最好带上水和一件轻便的外套。")
+        payload = json.dumps(dict(record, clips=[clip, dialogue])).encode()
         (root / "timeline.json").write_bytes(payload)
         filename = voice_id + ".m4a"
         subprocess.run(["/usr/bin/afconvert", "-f", "m4af", "-d", "aac", "-b", "32000",
                         folder / "Tingting-enroll.wav", root / filename], check=True)
         original_audio = (root / filename).read_bytes()
+        turns = (folder / "turns-44100.m4a").read_bytes()
+        (root / (dialogue["id"] + ".m4a")).write_bytes(turns)
         run("testOwnerVoice")
         root = journal(device)
         require(not (root / "owner-voice-v1.json").exists(), "Voice template was not removed.")
         require((root / "timeline.json").read_bytes() == payload and
-                (root / filename).read_bytes() == original_audio, "Voice review changed the archive or audio.")
-        print("PASS enroll, relaunch, match, open, forget and unchanged archive and audio", flush=True)
+                (root / filename).read_bytes() == original_audio and
+                (root / (dialogue["id"] + ".m4a")).read_bytes() == turns, "Voice review changed the archive or audio.")
+        print("PASS enroll, distinguish exchanges from monologue, open, forget and unchanged archive and audio", flush=True)
 
     # A contradictory index must never allow startup cleanup to remove the original.
     ident = str(uuid.UUID(row["id"])).upper()

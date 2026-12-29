@@ -68,10 +68,31 @@ final class JournalFlow: XCTestCase {
         app.terminate()
         launch()
         tap("dayConversations")
+        tap("voiceTime")
+        tap("applyScopeTime")
+        let scan = app.buttons["scanVoices"].firstMatch
+        XCTAssertTrue(scan.waitForExistence(timeout: 6))
+        XCTAssertTrue(scan.label.contains("剩余 1 段"))
         tap("scanVoices")
-        XCTAssertTrue(app.buttons["voiceResult-0"].waitForExistence(timeout: 45))
+        let solo = app.buttons["voiceResult-0"].firstMatch
+        XCTAssertTrue(solo.waitForExistence(timeout: 45))
+        XCTAssertTrue(solo.label.contains("校园摄影展"))
+        XCTAssertFalse(app.buttons["voiceResult-1"].exists)
+        tap("voiceAll")
+        XCTAssertTrue(scan.waitForExistence(timeout: 6))
+        XCTAssertTrue(scan.label.contains("剩余 1 段"))
+        tap("scanVoices")
+        let exchanges = app.descendants(matching: .any).matching(identifier: "voiceExchanges").firstMatch
+        XCTAssertTrue(exchanges.waitForExistence(timeout: 45))
+        let first = app.buttons["voiceResult-0"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertTrue(first.label.contains("山里徒步"))
+        XCTAssertFalse(app.buttons["voiceResult-1"].exists)
         tap("voiceResult-0")
         tap("clipEditorClose")
+        tap("前后文")
+        XCTAssertTrue(app.buttons["voiceResult-1"].waitForExistence(timeout: 6))
+        XCTAssertTrue(first.label.contains("校园摄影展"))
         tap("forgetVoice")
         tap("确认删除声纹")
         XCTAssertTrue(app.buttons["voiceSample-00000000-0000-4000-8000-000000000123"]
