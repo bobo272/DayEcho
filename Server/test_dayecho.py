@@ -160,6 +160,17 @@ class DayEchoTests(unittest.TestCase):
             self.assertEqual(self.request("/v1/ask", data, summary="codex")[0], 429)
             self.assertEqual(cli.call_count, 1)
 
+    def test_question_never_waits_in_the_model_queue_or_reserves_a_late_call(self):
+        self.live()
+        service = dayecho.Service()
+        with patch("engine._codex_json", side_effect=AssertionError) as cli:
+            for lock in (service.digest_lock, service.ledger.lock):
+                with lock, self.assertRaises(dayecho.Problem) as failure:
+                    service.ask(self.question())
+                self.assertEqual(failure.exception.status, 409)
+            self.assertEqual(service.ledger.budget(service.calls)["used"], 0)
+            cli.assert_not_called()
+
     def test_question_requires_codex_even_before_accepting_body(self):
         self.live()
         self.start()

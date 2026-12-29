@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -40,6 +40,20 @@ class CacheMiss(Exception):
 
 class InitialBudgetRefusal(Problem):
     """The Mac rejected the first layer before this request could call a provider."""
+
+
+def busy():
+    return Problem(409, "Mac 正在处理其他请求。没有排队或调用新模型，请稍后再问。")
+
+
+@contextmanager
+def model_slot(lock, queue=True):
+    if not lock.acquire(blocking=queue):
+        raise busy()
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 class Ledger:
@@ -103,8 +117,8 @@ class Ledger:
                 raise refusal(429, f"接下来预计需调用模型 {estimate} 次，Mac 今日还可调用 {remaining} 次。"
                                    "请在「整理范围」减少记录，或明天再试。")
 
-    def run(self, kind, key, fingerprint, units, limit, produce, *, decode_cached=json.loads, cache=True):
-        with self.lock, closing(sqlite3.connect(self.db)) as db:
+    def run(self, kind, key, fingerprint, units, limit, produce, *, decode_cached=json.loads, cache=True, queue=True):
+        with model_slot(self.lock, queue), closing(sqlite3.connect(self.db)) as db:
             today = dt.date.today().isoformat()
             existing = self.cached(db, key) if cache else None
             if existing:
@@ -204,15 +218,24 @@ class Service:
             raise Problem(409, "问答仅支持 Mac 上已登录的 Codex 订阅。")
         material = engine.question_material(data)
         key = sha(material.encode())
-        with self.digest_lock:
+        # Don't leave a question behind a long journal job. An overlapping request
+        # can briefly wait for a completed answer, but cannot start another call.
+        fresh = self.digest_lock.acquire(blocking=False)
+        if not fresh and not self.digest_lock.acquire(timeout=1):
+            raise busy()
+        try:
             found = self.answers.read(key)
             if found:
                 return found[1]
+            if not fresh:
+                raise busy()
             # One shared daily call, with no question, quote or response in the disk cache.
             answer = self.ledger.run("digest", "ask:" + key, key, 1, self.calls,
-                                     lambda: engine.codex_answer(material), cache=False)
+                                     lambda: engine.codex_answer(material), cache=False, queue=False)
             self.answers.remember(key, key, answer)
             return answer
+        finally:
+            self.digest_lock.release()
 
     def digest(self, data, result_id=None, fingerprint=None):
         if self.mode == "mock":
