@@ -28,6 +28,11 @@ struct PlaybackSeries {
     var duration: TimeInterval { rows.reduce(0) { $0 + $1.duration } }
     var markCount: Int { rows.reduce(0) { $0 + $1.markedSeconds.count } }
 
+    /// A priority request only covers pending files visible at the time of the tap.
+    func pending(excluding activeID: String?) -> Set<String> {
+        Set(rows.lazy.filter { $0.id != activeID && $0.awaitingTranscript }.map(\.id))
+    }
+
     struct Mark: Identifiable, Equatable, Sendable {
         let clip: String
         let part: Int
