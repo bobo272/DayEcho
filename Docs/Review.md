@@ -20,6 +20,10 @@ In **日志**, tap **导出当天原文** to share the selected text for that da
 
 Open the magnifying glass and tap **问记录**. For example, ask “离散数学作业什么时候交” to look for a discrete math assignment deadline. Your iPhone searches original transcripts and notes selected for journal use. It shows up to eight sources with a contiguous excerpt of up to 180 characters each. Regular search still shows excluded records.
 
+To check one class, open **全文** for a continuous recording and tap **问本次**. The page counts searchable, pending and excluded parts. Only the original linked parts participate, even when a question mentions yesterday. Other recordings and notes stay out of scope. Reopen the transcript if links have changed or to include parts that arrived later.
+
+The example questions start a local search. An empty result leaves the scope unchanged. Opening a timestamp alone keeps your listening position. If you play the passage, the original editor follows your new position. With a paired Mac, you can separately select and review excerpts to send to Codex.
+
 - The date filter uses the recording or note date. A retrospective question starting with “昨天” can select yesterday automatically. Choose another range or the timeline date from the menu. A future meeting may have been discussed on an earlier day.
 - Open **部分匹配** to see partial matches and missing keywords. Check who spoke and whether a later decision changed the original plan.
 - Tap **定位回听** to open a timed passage. When timing is unavailable, open the recording or note directly. Typing a question and browsing these sources works offline without invoking a model or saving question history.

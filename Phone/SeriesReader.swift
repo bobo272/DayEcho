@@ -83,6 +83,20 @@ struct SeriesReader: View {
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "查找原文或录制时间")
         .navigationTitle("连续原文")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !book.demo {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        RecallPage(question: "", recordingIDs: original)
+                    } label: {
+                        Text("问本次")
+                    }
+                    .disabled(transcript == nil)
+                    .accessibilityLabel("只问这次录音")
+                    .accessibilityIdentifier("askRecording")
+                }
+            }
+        }
     }
 
     private func passage(_ line: SeriesTranscript.Line, term: String) -> some View {

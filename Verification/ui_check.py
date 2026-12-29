@@ -240,6 +240,23 @@ enum OnDeviceSummary {
     require((root / "timeline.json").read_bytes() == originals, "Local recall changed selection or resume state.")
     print("PASS local recall, date scope, exclusion and verified passage position", flush=True)
 
+    # A second lesson on the same day and a linked, excluded part must not answer for this lesson.
+    private = dict(current, id=str(uuid.uuid4()).upper(), start=current["start"] + 90,
+                   previousClipID=current["id"], excludedFromSummary=True, text=hidden["text"])
+    for key in ("cues", "resumeSeconds"):
+        private.pop(key)
+    shutil.copyfile(root / (current["id"] + ".m4a"), root / (private["id"] + ".m4a"))
+    other = dict(earlier, start=current["start"] + 7200)
+    (root / "timeline.json").write_bytes(json.dumps(dict(record, clips=[current, private, other])).encode())
+    run("testAskThisRecording")
+    root = journal(device)
+    saved = json.loads((root / "timeline.json").read_bytes())
+    position = saved["clips"][0].get("resumeSeconds")
+    require(position is not None and 41 <= position < 64 and
+            saved["clips"] == [dict(current, resumeSeconds=position), private, other],
+            "Nested playback restored an old position or changed an unrelated recording.")
+    print("PASS recording-only question, exclusion and latest playback position", flush=True)
+
     selected = dict(row, id=str(uuid.uuid4()).upper(), text="Lunar observation 5713", excludedFromSummary=False)
     original = json.dumps(dict(record, clips=[row, selected])).encode()
     (root / "timeline.json").write_bytes(original)
