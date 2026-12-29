@@ -5,7 +5,7 @@ struct PlanSourceLink: View {
     let day: String
     @Binding var selection: PlanSource?
     @EnvironmentObject private var book: JournalStore
-    @State private var resolved: PlanSource?
+    @State private var resolved: (source: PlanSource, warning: String?)?
     @State private var loaded: Request?
     private struct Request: Equatable {
         let day: String
@@ -16,7 +16,7 @@ struct PlanSourceLink: View {
     var body: some View {
         let request = Request(day: day, plan: plan, revision: book.archiveRevision)
         VStack(alignment: .leading, spacing: 0) {
-            if !book.demo, book.ready, request == loaded, let source = resolved {
+            if !book.demo, book.ready, request == loaded, let (source, warning) = resolved {
                 Button { selection = source } label: {
                     VStack(alignment: .leading, spacing: 5) {
                         if let place = plan.evidence?.quotedLocation {
@@ -37,13 +37,28 @@ struct PlanSourceLink: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("planSource")
+                if let warning {
+                    Label {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("时间待核对").fontWeight(.medium)
+                            Text(warning).foregroundStyle(Palette.detail)
+                        }
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    }
+                    .font(.footnote).fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+                    .accessibilityIdentifier("planTimeWarning")
+                }
             }
         }
         .task(id: request) {
             guard !book.demo, book.ready, plan.evidence != nil else { return }
             let archive = book.archive
             let result = await Task.detached(priority: .userInitiated) {
-                PlanSource(request.plan, day: request.day, in: archive)
+                PlanSource(request.plan, day: request.day, in: archive).map { source in
+                    (source: source, warning: PlanTimeReview.warning(for: request.plan, recordedOn: request.day))
+                }
             }.value
             guard !Task.isCancelled, request.revision == book.archiveRevision else { return }
             resolved = result

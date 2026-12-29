@@ -60,6 +60,12 @@ struct CalendarAction: View {
     private struct Choice {
         let draft: Appointment
         let overlap: Appointment.Overlap?
+        let warning: String?
+
+        var heading: String {
+            if warning != nil { return "请核对原话和草案时间" }
+            return overlap?.heading ?? "日历中要带上地点吗？"
+        }
     }
     @State private var choosing: Choice?
 
@@ -70,11 +76,12 @@ struct CalendarAction: View {
               draft.canPresent(in: book.archive, at: candidate, now: now)
         else { changed = true; return }
         let overlap = draft.start > now ? draft.overlap(in: book.archive, at: draft.start) : nil
-        if review == nil && (draft.plan.evidence?.quotedLocation != nil || overlap != nil) {
-            choosing = Choice(draft: draft, overlap: overlap)
+        let warning = draft.start > now ? PlanTimeReview.warning(for: draft.plan, recordedOn: draft.day) : nil
+        if review == nil && (draft.plan.evidence?.quotedLocation != nil || overlap != nil || warning != nil) {
+            choosing = Choice(draft: draft, overlap: overlap, warning: warning)
             return
         }
-        guard review?.overlap == overlap else { changed = true; return }
+        guard review?.overlap == overlap, review?.warning == warning else { changed = true; return }
         var request = draft
         request.includeLocation = withLocation
         selection = request
@@ -99,7 +106,7 @@ struct CalendarAction: View {
             .buttonStyle(.plain)
             .disabled(book.demo || book.busy)
             .accessibilityValue(item.plan.title).accessibilityIdentifier(identifier)
-            .confirmationDialog(choosing?.overlap?.heading ?? "日历中要带上地点吗？", isPresented: Binding(
+            .confirmationDialog(choosing?.heading ?? "", isPresented: Binding(
                 get: { choosing != nil }, set: { if !$0 { choosing = nil } }
             ), titleVisibility: .visible, presenting: choosing) { choice in
                 if choice.draft.plan.evidence?.quotedLocation != nil {
@@ -111,7 +118,9 @@ struct CalendarAction: View {
                 Button("取消", role: .cancel) {}
             } message: { choice in
                 let venue = choice.draft.plan.evidence?.quotedLocation.map { "请核对原话中的「\($0)」。这次选择只用于当前草案。" }
-                Text([choice.overlap?.detail, venue].compactMap { $0 }.joined(separator: "\n\n"))
+                let timing = choice.warning.map { "\($0) 继续后可在日历中调整。" }
+                let conflict = choice.overlap.map { (timing == nil ? "" : $0.heading + "。") + $0.detail }
+                Text([timing, conflict, venue].compactMap { $0 }.joined(separator: "\n\n"))
             }
             .alert("草案已变化，请重新核对日志。", isPresented: $changed) { Button("好") {} }
         }

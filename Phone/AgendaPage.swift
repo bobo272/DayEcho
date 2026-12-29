@@ -80,6 +80,7 @@ struct UpcomingAgenda: View {
 struct AgendaPage: View {
     @EnvironmentObject private var book: JournalStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var appointment: Appointment?
     @State private var planSource: PlanSource?
     @State private var showCompleted = false
@@ -159,8 +160,9 @@ struct AgendaPage: View {
                     Image(systemName: "calendar").font(.title3).foregroundStyle(Palette.ink)
                         .frame(width: 44, height: 44).accessibilityHidden(true)
                     let state = CalendarDraft(plan, start: start, saved: item.done, outdated: item.outdated, now: now)
+                    let separator = typeSize.isAccessibilitySize ? "\n" : " · "
                     VStack(alignment: .leading, spacing: 6) {
-                        link(item, title: plan.title, caption: "\(stamp(start, group)) · \(plan.minutes) 分钟 · \(state.label(for: plan))")
+                        link(item, title: plan.title, caption: "\(stamp(start, group)) · \(plan.minutes) 分钟\(separator)\(state.label(for: plan))")
                         if !item.outdated, plan.evidence != nil {
                             PlanSourceLink(plan: plan, day: item.day, selection: $planSource)
                         }
@@ -184,6 +186,9 @@ struct AgendaPage: View {
                 Text(stampDay(item.origin) + "的日志" + (item.outdated ? " · 待更新" : ""))
                     .font(.caption).foregroundStyle(Palette.detail)
             }
+            .multilineTextAlignment(.leading)
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
         }.buttonStyle(.plain).accessibilityHint("查看当天日志").accessibilityIdentifier("agendaSource")
     }
