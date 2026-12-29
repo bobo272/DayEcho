@@ -28,6 +28,7 @@ private struct WatchFace: View {
     @AppStorage("holdToStop") private var holdToStop = false
     @State private var pressingStop = false
     @State private var nextLimit: RecordingLimit = .manual
+    @State private var keepMarkedAudio = false
     @State private var confirm = false
     @State private var panel: Panel?
 
@@ -120,13 +121,15 @@ private struct WatchFace: View {
         .alert("确认开始录音？", isPresented: $confirm) {
             Button("已获许可，开始") {
                 guard !busy, !recorder.recording, recorder.errorMessage == nil else { return }
-                recorder.start(continuous: continuous, protect: batteryGuard, limit: nextLimit)
+                recorder.start(continuous: continuous, protect: batteryGuard, limit: nextLimit,
+                               keepMarkedAudio: !continuous && keepMarkedAudio)
             }
             Button("取消", role: .cancel) {}
         } message: {
             let mode = continuous ? "完整录音会保留静音。" : "检测人声时麦克风会持续开启。"
             let end = nextLimit == .manual ? "" : "本次录制 \(nextLimit.label) 后停止。"
-            Text(mode + end + "请先告知参与者并获得许可。")
+            let marks = !continuous && keepMarkedAudio ? "本次点书签会保留前后几秒，包括静音。" : ""
+            Text(mode + marks + end + "请先告知参与者并获得许可。")
         }
         .alert("拾声", isPresented: errorShown(in: nil)) {
             Button("知道了", role: .cancel) {}
@@ -138,6 +141,7 @@ private struct WatchFace: View {
         .onChange(of: recorder.recording) { _, running in
             if running {
                 nextLimit = .manual
+                keepMarkedAudio = false
                 WKInterfaceDevice.current().play(.start)
             }
         }
@@ -243,7 +247,7 @@ private struct WatchFace: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(marking ? "标记重点" : page.rawValue)
+        .accessibilityLabel(marking ? (recorder.keepsMarkedAudio ? "标记重点并保留原声" : "标记重点") : page.rawValue)
         .accessibilityValue(marking ? "\(recorder.markCount) 处重点" : page == .sync ? syncValue : continuous ? "完整录音" : "人声检测")
     }
 
@@ -260,10 +264,20 @@ private struct WatchFace: View {
         Section {
             Toggle("完整录音", isOn: $continuous)
         } footer: {
-            Text(continuous ? "保留静音时段，适合课堂。" : "只保存人声片段。安静时麦克风仍在使用。")
+            Text(continuous ? "保留静音时段，适合课堂。" : "默认只保存人声片段。安静时麦克风仍在使用。")
             Text("下次沿用此模式，仍需手动开始录音。")
         }
         .disabled(recorder.recording || busy)
+        .onChange(of: continuous) { _, _ in keepMarkedAudio = false }
+        if !continuous {
+            Section {
+                Toggle("标记时保留原声", isOn: $keepMarkedAudio)
+                    .accessibilityIdentifier("keepMarkedAudio")
+            } footer: {
+                Text("仅本次录音。未检测到人声时，书签也会保留前约 4 秒和后约 5 秒。转写和上传沿用手机设置。")
+            }
+            .disabled(recorder.recording || busy)
+        }
         Section {
             Picker("本次时长", selection: $nextLimit) {
                 ForEach(RecordingLimit.allCases, id: \.self) { limit in

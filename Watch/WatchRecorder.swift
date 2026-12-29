@@ -7,6 +7,7 @@ import WatchKit
 final class WatchRecorder: NSObject, ObservableObject {
     @Published private(set) var recording = false
     private(set) var limit: RecordingLimit = .manual
+    private(set) var keepsMarkedAudio = false
     private var meterMode: RecordingMeter.Mode = .background
     @Published private(set) var elapsed: TimeInterval = 0
     @Published private(set) var saved: TimeInterval = 0
@@ -126,7 +127,8 @@ final class WatchRecorder: NSObject, ObservableObject {
         }
     }
 
-    func start(continuous: Bool = false, protect: Bool = true, limit: RecordingLimit = .manual) {
+    func start(continuous: Bool = false, protect: Bool = true, limit: RecordingLimit = .manual,
+               keepMarkedAudio: Bool = false) {
         guard !starting, pipeline == nil else { return }
         if directoryUnavailable {
             loadOutbox()
@@ -165,7 +167,8 @@ final class WatchRecorder: NSObject, ObservableObject {
                 try audio.setActive(true)
                 let source = AVAudioEngine()
                 let input = source.inputNode
-                let capture = try AudioPipeline(input: input.outputFormat(forBus: 0), continuous: continuous, limit: limit) { [weak self] event in
+                let capture = try AudioPipeline(input: input.outputFormat(forBus: 0), continuous: continuous,
+                                                limit: limit, keepMarkedAudio: keepMarkedAudio) { [weak self] event in
                     DispatchQueue.main.async { [weak self] in self?.handle(event) }
                 }
                 capture.setMeterMode(meterMode)
@@ -182,6 +185,7 @@ final class WatchRecorder: NSObject, ObservableObject {
                 currentSession = RecordingSession(startedAt: .now, elapsed: 0, saved: 0, continuous: continuous,
                                                   startPercent: lastPercent, reason: "手动结束",
                                                   batteryOnly: WKInterfaceDevice.current().batteryState == .unplugged)
+                keepsMarkedAudio = !continuous && keepMarkedAudio
                 recording = true
                 scheduleRetry()
                 UserDefaults.standard.set(true, forKey: activeKey)
@@ -321,7 +325,7 @@ final class WatchRecorder: NSObject, ObservableObject {
         case let .mark(issue):
             guard recording else { return }
             if issue == nil { markCount += 1 }
-            markHint = issue ?? "已标记 \(markCount) 处重点"
+            markHint = issue ?? (keepsMarkedAudio ? "已留原声 · \(markCount) 处" : "已标记 \(markCount) 处重点")
             markHintUntil = elapsed + 2.5
             WKInterfaceDevice.current().play(issue == nil ? .click : .retry)
         case let .closed(clip):

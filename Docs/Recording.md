@@ -33,6 +33,7 @@ Developers can run `python3 -B Verification/stop_check.py` to exercise the Swift
 On the Watch, open **录音设置 → 本次时长** (Recording settings → Duration). Choose 30, 45, 60, 90 or 120 minutes. Start the recording yourself after getting everyone's permission. The next recording returns to manual stop after this one starts.
 
 - The countdown measures captured microphone audio, including silence in both modes. It starts when capture begins. The app stops accepting new samples at the limit and finishes the current file. You can still stop early.
+- Continuous audio splits every five minutes by sample count. A full 90-minute recording on the same day gives 18 parts. Local midnight starts a separate file for the new day.
 - An interruption or battery protection can end a session sooner. This is not a wall-clock alarm. Starting a new session always needs confirmation.
 
 [Time left](../Screenshots/WatchTimed.png) · [Last second](../Screenshots/WatchEnding.png) · Layout previews rendered with sample data.
@@ -42,7 +43,9 @@ On the Watch, open **录音设置 → 本次时长** (Recording settings → Dur
 Tap the orange bookmark on the Watch as soon as you hear something important. When **正在确认重点** appears, the Watch is still determining whether it will keep that part of the recording.
 
 - If the audio at the instant you tapped is saved, the mark belongs to that position. The bookmark count increases on confirmation.
-- If the sound is discarded, the pending mark expires with it. Tapping the bookmark never extends the recording or forces silence to be saved.
+- By default, a pending mark expires with discarded audio. A bookmark does not extend the recording or force silence to be saved.
+- If you expect a quiet question, turn off **完整录音** and enable **标记时保留原声** in Watch recording settings before recording. The start confirmation will mention this choice. It resets after starting and is off by default for the next session.
+- With this option, a tap keeps up to about four seconds of audio already in the buffer plus about five seconds afterward, even without detected speech. Less may be available near the start or end. Untapped intervals still use speech detection. Get permission to retain these sounds, including background activity. The usual transcription and upload settings apply, including automatic audio upload for eligible clips if already authorized.
 
 
 - On the iPhone waveform, orange lines show the marked points. Tap the bookmark during playback to add another one.

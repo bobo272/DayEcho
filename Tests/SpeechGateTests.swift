@@ -6,10 +6,34 @@ final class SpeechGateTests: XCTestCase {
         actions.map {
             switch $0 {
             case let .write(sample, at: start): return "\(sample)@\(Int(start))"
-            case .split: return "split"
             case .close: return "close"
             }
         }
+    }
+
+    func testExplicitBookmarkUsesOnlyTheExistingReserveThenReturnsToSpeechFiltering() {
+        var gate = SpeechGate<Int>(continuous: false, analysisWindow: 1)
+        XCTAssertTrue(gate.retainBookmark().isEmpty)
+        for i in 0..<10 { XCTAssertTrue(gate.push(i, duration: 1).isEmpty) }
+        XCTAssertEqual(encoded(gate.retainBookmark()), ["6@6", "7@7", "8@8", "9@9"])
+        XCTAssertTrue(gate.detect(end: 8, confidence: 1).isEmpty)
+        for i in 10..<15 { XCTAssertEqual(encoded(gate.push(i, duration: 1)), ["\(i)@\(i)"]) }
+        XCTAssertEqual(encoded(gate.push(15, duration: 1)), ["close"])
+        XCTAssertEqual(gate.saved, 9)
+        XCTAssertTrue(gate.finish().isEmpty)
+        XCTAssertTrue(gate.retainBookmark().isEmpty)
+    }
+
+    func testBookmarkDuringSpeechExtendsTheTailWithoutDuplicatingSamplesOrOverrunningStop() {
+        var gate = SpeechGate<Int>(continuous: false, analysisWindow: 1)
+        for i in 0..<3 { _ = gate.push(i, duration: 1) }
+        XCTAssertEqual(encoded(gate.detect(end: 3, confidence: 1)), ["1@1", "2@2"])
+        for i in 3..<7 { _ = gate.push(i, duration: 1) }
+        XCTAssertTrue(gate.retainBookmark().isEmpty)
+        for i in 7..<10 { XCTAssertEqual(encoded(gate.push(i, duration: 1)), ["\(i)@\(i)"]) }
+        XCTAssertEqual(encoded(gate.finish()), ["close"])
+        XCTAssertEqual(gate.saved, 9)
+        XCTAssertEqual(gate.elapsed, 10)
     }
 
     func testQuietBuffersNeverReachFileOnStop() {
@@ -110,22 +134,22 @@ final class SpeechGateTests: XCTestCase {
         XCTAssertTrue(gate.finish().isEmpty)
     }
 
-    func testContinuousRolloverKeepsEverySampleAndStartOffset() {
-        var gate = SpeechGate<Int>(continuous: true, clipLimit: 2)
-        XCTAssertEqual(encoded(gate.push(0, duration: 1)), ["0@0"])
-        XCTAssertEqual(encoded(gate.push(1, duration: 1)), ["1@1"])
-        XCTAssertEqual(encoded(gate.push(2, duration: 1)), ["split", "2@2"])
+    func testGateLeavesPacketsIntactForTheEncoderAtTheFileBoundary() {
+        var gate = SpeechGate<Int>(continuous: true)
+        XCTAssertEqual(encoded(gate.push(0, duration: 299)), ["0@0"])
+        XCTAssertEqual(encoded(gate.push(1, duration: 2)), ["1@299"])
+        XCTAssertEqual(encoded(gate.push(2, duration: 1)), ["2@301"])
         XCTAssertEqual(encoded(gate.finish()), ["close"])
         XCTAssertEqual(gate.saved, gate.elapsed)
-        XCTAssertEqual(gate.saved, 3)
+        XCTAssertEqual(gate.saved, 302)
     }
 
-    func testSpeechRolloverDoesNotJoinSeparateUtterances() {
-        var gate = SpeechGate<Int>(continuous: false, preRoll: 1, tail: 2, clipLimit: 2)
+    func testSpeechGateDoesNotJoinSeparateUtterances() {
+        var gate = SpeechGate<Int>(continuous: false, preRoll: 1, tail: 2)
         _ = gate.push(0, duration: 1)
         XCTAssertEqual(encoded(gate.detect(end: 1, confidence: 1)), ["0@0"])
         XCTAssertEqual(encoded(gate.push(1, duration: 1)), ["1@1"])
-        XCTAssertEqual(encoded(gate.push(2, duration: 1)), ["split", "2@2"])
+        XCTAssertEqual(encoded(gate.push(2, duration: 1)), ["2@2"])
         XCTAssertEqual(encoded(gate.push(3, duration: 1)), ["close"])
         _ = gate.push(4, duration: 1)
         XCTAssertEqual(encoded(gate.detect(end: 5, confidence: 1)), ["4@4"])
@@ -160,6 +184,8 @@ final class SpeechGateTests: XCTestCase {
         for rate in [16000.0, 24000.0, 44100.0, 48000.0] {
             let first = try XCTUnwrap(RecordingDay(start: midnight.addingTimeInterval(-0.45), rate: rate))
             XCTAssertEqual(first.frames, Int64((0.45 * rate).rounded()))
+            XCTAssertEqual(first.fileFrames, first.frames)
+            XCTAssertEqual(first.packetCount(after: first.frames - 22, available: 4096), 22)
             let next = try XCTUnwrap(RecordingDay(start: midnight.addingTimeInterval(-0.1 / rate), rate: rate))
             XCTAssertEqual(next.start, midnight)
             XCTAssertGreaterThan(next.frames, Int64(rate * 3600))
@@ -173,10 +199,42 @@ final class SpeechGateTests: XCTestCase {
         calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
         let day = try XCTUnwrap(RecordingDay(start: Date(timeIntervalSince1970: 0), rate: 48000, calendar: calendar))
         XCTAssertEqual(day.frames, 4_147_200_000)
+        XCTAssertEqual(day.fileFrames, 14_400_000)
         XCTAssertEqual(day.packetCount(after: 0, available: 4096), 4096)
-        XCTAssertEqual(day.packetCount(after: day.frames - 22, available: 4096), 22)
-        XCTAssertEqual(day.packetCount(after: day.frames, available: 4096), 0)
+        XCTAssertEqual(day.packetCount(after: day.fileFrames - 22, available: 4096), 22)
+        XCTAssertEqual(day.packetCount(after: day.fileFrames, available: 4096), 0)
+        XCTAssertEqual(day.packetCount(after: -1, available: 4096), 0)
         XCTAssertNil(RecordingDay(start: Date(), rate: .greatestFiniteMagnitude))
+    }
+
+    func testTimedClassesHaveNoExtraTailFileForUnalignedPackets() throws {
+        let start = Calendar(identifier: .gregorian).startOfDay(for: Date()).addingTimeInterval(3600)
+        for rate in [16_000, 44_100, 48_000] {
+            let day = try XCTUnwrap(RecordingDay(start: start, rate: Double(rate)))
+            for packet in [1024, 4096, 8192] {
+                for minutes in [45, 90, 120] {
+                    var written: Int64 = 0
+                    var files = 0
+                    var remaining = rate * minutes * 60
+                    while remaining > 0 {
+                        var available = min(packet, remaining)
+                        remaining -= available
+                        while available > 0 {
+                            let count = day.packetCount(after: written, available: available)
+                            guard count > 0, count <= available else { return XCTFail("Invalid packet split") }
+                            available -= count
+                            written += Int64(count)
+                            if written == Int64(rate * 300) {
+                                files += 1
+                                written = 0
+                            }
+                        }
+                    }
+                    XCTAssertEqual(files, minutes / 5)
+                    XCTAssertEqual(written, 0)
+                }
+            }
+        }
     }
 
     func testCalendarDayUsesActualLengthAcrossClockChanges() throws {
