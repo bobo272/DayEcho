@@ -69,9 +69,13 @@ enum AudioCopies {
     }
 
     /// Read-only, off the UI thread. Only the journal may publish or remove a copy.
+    // With Swift 6.4 -O, keep the decoded row alive while returning its ID
+    // from an incomplete transfer, including when inspecting batches.
+    @inline(never)
     static func inspect(_ index: URL, root: URL, archive: Archive, positions: [String: Int]? = nil) throws -> Inspection? {
         let record = try JSONDecoder().decode(StagedRecording.self, from: Data(contentsOf: index))
         let row = record.row
+        defer { withExtendedLifetime(record) {} }
         guard JournalIndex.validID(row.id) else { return nil }
         let position: Int?
         if let positions { position = positions[row.id] }
