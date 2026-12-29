@@ -104,4 +104,19 @@ final class RecordingQuestionTests: XCTestCase {
             XCTAssertEqual(try JSONDecoder().decode(ServiceHealth.self, from: data).questions, expected)
         }
     }
+
+    @MainActor
+    func testConfirmationCannotBeReusedAfterFirstAttemptOrRouteChange() throws {
+        let request = try XCTUnwrap(RecordingQuestion("报告", selected: [hit()]))
+        let route = UUID(), consent = UUID(), clips = [hit().clip]
+        let status = ServiceHealth(mode: "live", summary: "codex", audioEnabled: false, questions: true)
+        for (pair, grant, expected) in [(route, consent, true), (UUID(), consent, false), (route, UUID(), false)] {
+            let once = OneTimeQuestion(request, route: route, consent: consent)
+            XCTAssertEqual(once.claim(route: pair, consent: grant, clips: clips, status: status), expected)
+            XCTAssertFalse(once.claim(route: route, consent: consent, clips: clips, status: status))
+        }
+        let once = OneTimeQuestion(request, route: route, consent: consent)
+        let api = ServiceHealth(mode: "live", summary: "api", audioEnabled: false, questions: true)
+        XCTAssertFalse(once.claim(route: route, consent: consent, clips: clips, status: api))
+    }
 }

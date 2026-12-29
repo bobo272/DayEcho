@@ -9,6 +9,7 @@ struct RecallPage: View {
     @State private var hits = [Recall.Hit]()
     @State private var words = [String]()
     @State private var opened: Recall.Hit?
+    @State private var selection: QuestionReview.Selection?
     @State private var showPartial = false
     @FocusState private var typing: Bool
 
@@ -46,6 +47,7 @@ struct RecallPage: View {
             }.padding(18).frame(maxWidth: 680)
         }
         .background(Palette.paper)
+        .accessibilityHidden(selection != nil)
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle("问记录")
         .navigationBarTitleDisplayMode(.inline)
@@ -59,6 +61,9 @@ struct RecallPage: View {
         }
         .sheet(item: $opened) { hit in
             ClipEditor(clip: hit.clip, search: hit.highlights(words).joined(separator: " "), focusTime: hit.offset)
+        }
+        .sheet(item: $selection) { selection in
+            QuestionReview(selection: selection)
         }
         .task(id: request) {
             showPartial = false
@@ -143,6 +148,16 @@ struct RecallPage: View {
         let direct = hits.filter { !$0.partial }
         let partial = hits.filter(\.partial)
         return VStack(alignment: .leading, spacing: 12) {
+            if book.connected, let displayed {
+                Button {
+                    guard displayed.revision == book.archiveRevision else { return }
+                    typing = false
+                    selection = .init(question: displayed.text, hits: direct + partial, revision: displayed.revision,
+                                      route: book.routeRevision)
+                } label: {
+                    Label("选原文问 Codex…", systemImage: "text.bubble").frame(maxWidth: .infinity, minHeight: 34)
+                }.buttonStyle(.glass).accessibilityIdentifier("chooseForQuestion")
+            }
             Text(direct.isEmpty ? "没有匹配全部关键词的原文" : "相关原文 · \(direct.count) 条")
                 .font(.headline)
             ForEach(direct) { source($0) }

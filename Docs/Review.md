@@ -24,6 +24,14 @@ Open the magnifying glass and tap **问记录**. For example, ask “离散数�
 - Open **部分匹配** to see partial matches and missing keywords. Check who spoke and whether a later decision changed the original plan.
 - Tap **定位回听** to open a timed passage. When timing is unavailable, open the recording or note directly. Typing a question and browsing these sources works offline without invoking a model or saving question history.
 
+### Ask Codex about selected excerpts
+
+1. [Pair your Mac](Mac.md), then tap **选原文问 Codex** in the local results. Select up to five excerpts. Nothing is preselected. Include later changes if an arrangement has moved. The review button checks the Mac service without sending your question.
+2. Read the question, times and exact excerpts. Return to adjust them or tap **仅本次发送** to send this selection to OpenAI via your Mac. The app leaves audio, journals, automatic summaries and ongoing permissions unchanged. It never switches to a paid API for questions.
+3. Tap each quote to read its context. DayEcho verifies the wording against the selected text. The interpretation can still be wrong. An ambiguous quote or missing timing opens the original without seeking. Insufficient evidence may produce no answer.
+
+Use the updated Mac service with a signed-in Codex subscription. A new question shares the daily limit with journal generation. Closing the view stops waiting. A submitted request can still consume quota. DayEcho keeps no question history. The Mac can reuse an identical answer in memory for up to ten minutes. A restart, eviction or failure can mean another call on resubmission.
+
 ## Find a recording from a busy day
 
 When the timeline has more than one item, tap **全天** to choose a time of day or **类型** to filter by bookmarks, favorites, notes or transcription status. Tap **从早到晚** to put recent items first. DayEcho remembers this order.

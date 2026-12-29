@@ -787,6 +787,34 @@ final class JournalStore: ObservableObject {
         }
     }
 
+    func reviewQuestion(_ input: RecordingQuestion, route: UUID) async throws -> OneTimeQuestion {
+        let choice = OneTimeQuestion(input, route: route, consent: textRevision)
+        guard currentQuestion(choice) else { throw Notice("连接或原文已改变，请重新选择。") }
+        let (_, status) = try await verifiedMac()
+        try Task.checkCancellation()
+        guard status.questions else { throw Notice("请更新 Mac 上的拾声服务，使用 Codex 订阅模式。") }
+        guard currentQuestion(choice) else { throw Notice("连接或原文已改变，请重新选择。") }
+        return choice
+    }
+
+    func currentQuestion(_ choice: OneTimeQuestion) -> Bool {
+        ready && connected && !demo && choice.current(route: routeRevision, consent: textRevision, clips: archive.clips)
+    }
+
+    func askOnce(_ choice: OneTimeQuestion) async throws -> [RecordingQuestion.Citation] {
+        guard currentQuestion(choice) else { throw Notice("连接或原文已改变，请重新选择。") }
+        let (endpoint, status) = try await verifiedMac()
+        try Task.checkCancellation()
+        guard ready, !demo, connected, choice.claim(route: routeRevision, consent: textRevision,
+                                                   clips: archive.clips, status: status) else {
+            throw Notice("服务、授权或原文已改变，未提交问题。")
+        }
+        let points = try await Gateway(pairing: endpoint, verified: status).ask(choice.input)
+        try Task.checkCancellation()
+        guard currentQuestion(choice) else { throw Notice("来源或授权已改变，已隐藏回答。") }
+        return points
+    }
+
     func reviewOnce(_ input: DigestRequest) -> OneTimeSummary? {
         guard ready, !demo, connected, !cloudText, !autoJournal, writingDay == nil,
               key == input.date, input.matches(rows), archive.queuedSummaries?[input.date] == nil else { return nil }

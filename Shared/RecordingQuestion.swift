@@ -72,4 +72,28 @@ struct RecordingQuestion: Encodable, Sendable {
         return result
     }
 }
+
+/// The confirmation belongs to this pairing and these excerpts. It cannot be queued or retried.
+@MainActor
+final class OneTimeQuestion {
+    let input: RecordingQuestion
+    private let route, consent: UUID
+    private var used = false
+
+    init(_ input: RecordingQuestion, route: UUID, consent: UUID) {
+        self.input = input
+        self.route = route
+        self.consent = consent
+    }
+
+    func current(route: UUID, consent: UUID, clips: [Clip]) -> Bool {
+        self.route == route && self.consent == consent && input.stillCurrent(in: clips)
+    }
+
+    func claim(route: UUID, consent: UUID, clips: [Clip], status: ServiceHealth) -> Bool {
+        defer { used = true }
+        return !used && status.questions && status.textProvider == "codex" &&
+            current(route: route, consent: consent, clips: clips)
+    }
+}
 #endif

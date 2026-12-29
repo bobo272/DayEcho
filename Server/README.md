@@ -17,6 +17,13 @@
 - 查询使用配对验证和随机编号。查询请求没有正文，不触发模型或占用调用预算。
 - 编号索引只在当前进程中，最多保存 24 份完整结果，总计 8 MB。有效期随 `DAYECHO_CACHE_HOURS` 设置，设为 0 时只在内存中保留，最长 24 小时。服务重启后编号失效，普通的结果去重缓存仍按原设置处理。
 
+### 选原文问 Codex
+
+在更新代码并结束正在运行的整理后，方案 A 用户可重新运行 [PlanA.command](PlanA.command) 更新后台副本。手机端在「问记录」选择原文并[单独确认发送](../Docs/Review.zh-CN.md)。旧服务、演示模式和按量付费 API 均不接收这些问题。
+
+- 每个新请求最多调用一次 Codex，与日志共用每日预算。Mac 忙时不排队。关闭页面不能撤回已发出的请求。
+- 问答不写入拾声的磁盘结果缓存，磁盘用量表只累计调用次数。当前进程最多保留 24 个回答，在 10 分钟内复用相同问题和摘录，过期后不可再用。服务重启或较早被淘汰时需重新调用。此限制只适用于拾声，提交给 OpenAI 的材料按其服务设置处理。
+
 ### 配对安全与备用方式
 
 二维码由 macOS 自带的 Core Image 在内存生成，需要 Xcode 或命令行工具提供的 Swift。没有二维码图片文件，也不经过第三方生成网站或剪贴板。窗口显示 60 秒后自动关闭，Mac 休眠时也会关闭。**关闭窗口不会撤销口令。** 二维码包含服务地址、证书指纹与个人服务口令，不含 OpenAI API Key。切勿截图、分享或在屏幕共享期间展示。
@@ -72,7 +79,7 @@ Mac 在登录桌面后通过 launchd 自动运行，休眠时不会阻止系统�
 | 环境变量 | 默认值 | 含义 |
 |---|---|---|
 | `DAYECHO_DAILY_MINUTES` | 360 | 本机每日转写上限，按每段时长向上取整到秒。设为 0 可暂停新转写 |
-| `DAYECHO_DAILY_SUMMARIES` | 24 | 每日摘要模型调用上限。长日志分组和最终汇总按多次统计 |
+| `DAYECHO_DAILY_SUMMARIES` | 24 | 日志整理和问答共用的每日模型调用上限。长日志分组和最终汇总按多次统计 |
 | `DAYECHO_CACHE_HOURS` | 24 | 0 仅在内存中去重，1 至 24 表示本地缓存时长 |
 | `DAYECHO_PORT` | 8787 | 监听的 TCP 端口 |
 | `DAYECHO_STATE` | `~/Library/Application Support/DayEcho` | 仅本人可访问的状态目录，权限 0700 |
@@ -103,12 +110,15 @@ DAYECHO_CACHE_HOURS=0 DAYECHO_DAILY_MINUTES=180 python3 -B launcher.py
 
 需要自行配置 HTTPS 时运行 `python3 -B dayecho.py`。显式设置 `DAYECHO_HOST`、`DAYECHO_CERT`、`DAYECHO_KEY` 和随机 `DAYECHO_TOKEN`，建议用 `secrets.token_urlsafe(32)` 生成。默认为 127.0.0.1、mock。只有回环地址可省略 TLS。模式 2 和 3 需设置 `DAYECHO_MODE=live`、`DAYECHO_SUMMARY=codex` 或 `api`、`OPENAI_API_KEY`。模式 4 设置 `DAYECHO_MODE=live`、`DAYECHO_SUMMARY=codex` 和 `DAYECHO_AUDIO=0` 即可。手动配置不会自动生成配对文件。
 
-所有请求均需 Bearer 令牌。新客户端可在 `GET /health` 中加入 `X-DayEcho-Budget: 1`，真实服务可返回 `digestBudget`（day、used、limit）。同时发送 `X-DayEcho-Expect: 100-continue` 可查询是否支持先校验请求头。仅当服务返回 `acceptsContinue: true` 且正文至少 64 KiB 时，客户端才使用 `Expect: 100-continue`。旧版仍可使用普通请求。
+所有请求均需 Bearer 令牌。新客户端可在 `GET /health` 中加入 `X-DayEcho-Budget: 1`，真实服务可返回 `digestBudget`（day、used、limit）。同时发送 `X-DayEcho-Expect: 100-continue` 可查询是否支持先校验请求头。服务返回 `acceptsContinue: true` 时，问答和至少 64 KiB 的请求使用 `Expect: 100-continue`。旧版仍可使用普通请求。
+
+在健康检查中带上 `X-DayEcho-Questions: 1`，只有真实 Codex 服务可返回 `questions: true`。问答请求必须声明 `X-DayEcho-Summary: codex`。每条摘录仅包含从 S1 起的连续编号 id、当地时间 recorded（yyyy-MM-dd HH:mm:ss）和原文 text。
 
 | 方法和路径 | 请求 | 结果 |
 |---|---|---|
 | GET /health | 无正文 | mode、summary、audioEnabled（仅 2 和 3 为 true） |
 | POST /v1/transcribe | `audio/mp4`，`X-Clip-ID` 为 UUID。单轨 AAC 的 M4A 最大 24 MB，最长 15 分钟。演示仅接收字节串 `DAYECHO_DEMO_V1` | text |
 | POST /v1/digest | JSON，date 为 yyyy-MM-dd，clips 数组含 id、time（HH:mm）、text，总计最多 3 MB、5000 段 | journal、notes、tasks、plan |
+| POST /v1/ask | JSON，question 和 1 至 5 条 sources，总计最多 64 KiB | points 数组含 0 至 3 组 answer、sourceID、quote |
 
 摘要提取的来源 ID 必须能追溯到请求片段。任务日期不确定时允许为空，计划限制为指定日期的次日。请人工核对后再写入日历。
