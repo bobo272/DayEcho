@@ -7,6 +7,43 @@ final class ConversationFocusTests: XCTestCase {
         .init(start: start, end: end)
     }
 
+    func testBackAndForthKeepsExistingOwnerAndContext() {
+        let mine = [span(7, 10), span(2, 4)]
+        let other = [span(12, 14), span(5, 6)]
+        let result = ConversationFocus.group(mine, duration: 90, different: other)
+        let original = ConversationFocus.group(mine, duration: 90)
+        XCTAssertEqual(result.owner, original.owner)
+        XCTAssertEqual(result.conversations, original.conversations)
+        XCTAssertEqual(result.exchanges, [span(2, 14)])
+        XCTAssertEqual(ConversationFocus.group(other, duration: 90, different: mine).exchanges, result.exchanges)
+    }
+
+    func testDoesNotUpgradeAMonologueOverlapSingleReplyOrLongPause() {
+        let mine = [span(0, 2), span(6, 8)]
+        for other in [[], [span(3, 3.18)], [span(3, 3.12), span(3.62, 3.74)], [span(3, 3.4), span(3, 3.4)],
+                      [span(1, 7)], [span(0, 9)], [span(9, 10)],
+                      [span(-1, 0)], [span(40, 42)], [span(.nan, 2)], [span(3, .infinity)]] {
+            XCTAssertTrue(ConversationFocus.group(mine, duration: 40, different: other).exchanges.isEmpty)
+        }
+        let late = ConversationFocus.group([span(0, 2), span(10, 12)], duration: 40, different: [span(3, 5)])
+        XCTAssertTrue(late.exchanges.isEmpty)
+    }
+
+    func testLectureHasShortAnchorAndNoFalseExchangesSeveralMinutesApart() {
+        let solo = [span(0, 120), span(124, 240)]
+        let answer = [span(121, 123)]
+        XCTAssertEqual(ConversationFocus.group(solo, duration: 240, different: answer).exchanges, [span(112, 132)])
+        let far = ConversationFocus.group([span(0, 1), span(50, 55)], duration: 60, different: [span(2, 49)])
+        XCTAssertTrue(far.exchanges.isEmpty)
+    }
+
+    func testDistinctExchangesDoNotCollapseIntoPaddedContext() {
+        let result = ConversationFocus.group([span(1, 3), span(5, 8), span(50, 52), span(58, 62)],
+                                             duration: 80, different: [span(3.5, 4.5), span(54, 57)])
+        XCTAssertEqual(result.conversations, [span(0, 80)])
+        XCTAssertEqual(result.exchanges, [span(1, 8), span(50, 62)])
+    }
+
     func testUnorderedWindowsAndOneSecondGapMergeWithoutShorteningOwnerSpeech() {
         let matches = [span(53, 56), span(40, 50), span(42, 44), span(49, 52), span(40, 50), span(57.1, 58)]
         let result = ConversationFocus.group(matches, duration: 180)
@@ -64,6 +101,29 @@ final class ConversationFocusTests: XCTestCase {
         XCTAssertEqual(result[ids[0]], ConversationFocus.Result(owner: [], conversations: [span(4, 30)]))
         XCTAssertEqual(result[ids[1]], ConversationFocus.Result(owner: [span(4, 6)], conversations: [span(0, 30)]))
         XCTAssertEqual(result[ids[2]], ConversationFocus.Result(owner: [], conversations: [span(0, 30)]))
+    }
+
+    func testExchangeCrossingFileBoundaryAppearsOnceAtItsActualStart() {
+        var rows = linkedFiles()
+        let ids = rows.map(\.id)
+        let hits = [ids[0]: [span(26, 28)], ids[1]: [span(2, 4)]]
+        let others = [ids[0]: [span(29, 30)], ids[1]: [span(0, 1)]]
+        let result = ConversationFocus.project(rows: rows, hits: hits, different: others)
+        XCTAssertEqual(result[ids[0]]?.exchanges, [span(26, 34)])
+        XCTAssertEqual(result[ids[1]]?.exchanges, [])
+        rows[1].previousClipID = nil
+        let cut = ConversationFocus.project(rows: rows, hits: hits, different: others)
+        XCTAssertEqual(cut[ids[0]]?.exchanges, [])
+        XCTAssertEqual(cut[ids[1]]?.exchanges, [])
+    }
+
+    func testNeverUsesVoicesFromFailedOrUnscannedFiles() {
+        let rows = linkedFiles(), ids = rows.map(\.id)
+        let result = ConversationFocus.project(rows: rows, hits: [ids[0]: [span(25, 28)], ids[2]: [span(0, 3)]],
+                                               different: [ids[1]: [span(0, 30)]])
+        XCTAssertNil(result[ids[1]])
+        XCTAssertEqual(result[ids[0]]?.exchanges, [])
+        XCTAssertEqual(result[ids[2]]?.exchanges, [])
     }
 
     func testProjectionCannotBridgeAnUnscannedOrFailedFile() {
