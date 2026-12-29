@@ -1,5 +1,7 @@
 """Opt-in, one-file transcription with the installed open-source Whisper CLI on macOS."""
 
+from array import array
+from collections import Counter
 import hashlib
 import json
 import math
@@ -33,6 +35,33 @@ def checked_model():
     return path
 
 
+def has_signal(path):
+    # Only called on our afconvert output (mono LEI16 at 16 kHz). macOS Python
+    # 3.9's wave reader rejects WAVE_FORMAT_EXTENSIBLE, so skip RIFF metadata.
+    with path.open("rb") as audio:
+        header = audio.read(12)
+        if header[:4] != b"RIFF" or header[8:] != b"WAVE":
+            raise ValueError("unexpected PCM container")
+        while True:
+            chunk = audio.read(8)
+            if len(chunk) != 8:
+                raise ValueError("missing PCM data")
+            size = int.from_bytes(chunk[4:], "little")
+            if chunk[:4] == b"data":
+                break
+            audio.seek(size + size % 2, 1)
+        # A single 100 ms block above about -66 dBFS suffices.
+        while size:
+            block = audio.read(min(size, 3200))
+            if not block:
+                raise ValueError("incomplete PCM data")
+            size -= len(block)
+            samples = array("h", block)
+            if sum(value * value for value in samples) >= len(samples) * 16 ** 2:
+                return True
+    return False
+
+
 def segments(result, seconds):
     rows = result.get("segments") if isinstance(result, dict) else None
     if not isinstance(rows, list) or len(rows) > 5000:
@@ -58,6 +87,8 @@ def segments(result, seconds):
             output.append({"milliseconds": stamp, "text": text})
     if not output:
         raise Problem(422, "Whisper 未识别到文字。可回听后在手机补写。")
+    if len(output) >= 12 and max(Counter(row["text"] for row in output).values()) >= 0.8 * len(output):
+        raise Problem(422, "Whisper 结果中同一句话大量重复，未采用。请回听后核对。")
     return output
 
 
@@ -77,8 +108,6 @@ class LocalWhisper:
             raise Problem(409, "Mac 正在转写另一段录音，请稍后再试。")
         try:
             seconds = audio_seconds(data)
-            if checked_model() != self.model:
-                raise ValueError("changed model")
             with tempfile.TemporaryDirectory(prefix="DayEchoWhisper-") as folder:
                 root = Path(folder)
                 # Decode as a single local PCM track before invoking Whisper. No
@@ -91,6 +120,10 @@ class LocalWhisper:
                 (root / "input.m4a").write_bytes(data)
                 run(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1",
                      "input.m4a", "speech.wav"], 30)
+                if not has_signal(root / "speech.wav"):
+                    raise Problem(422, "录音接近静音，未运行 Whisper。可回听后在手机补写。")
+                if checked_model() != self.model:
+                    raise ValueError("changed model")
                 run([self.cli, "speech.wav", "--model", str(self.model), "--language", "zh",
                      "--task", "transcribe", "--device", "cpu", "--threads", "3", "--fp16", "False",
                      "--temperature", "0", "--temperature_increment_on_fallback", "None", "--beam_size", "3",

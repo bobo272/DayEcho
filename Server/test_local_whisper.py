@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+import wave
 from unittest.mock import patch
 
 from engine import Problem
@@ -13,6 +14,33 @@ import local_whisper as local
 
 
 class WhisperTests(unittest.TestCase):
+    def test_near_silence_and_soft_speech_boundary(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "speech.wav"
+            for sample in (0, 15, 16, -17):
+                with wave.open(str(path), "wb") as audio:
+                    audio.setparams((1, 2, 16000, 0, "NONE", ""))
+                    audio.writeframes(b"\0\0" * 16000 + sample.to_bytes(2, "little", signed=True) * 1600)
+                self.assertEqual(local.has_signal(path), abs(sample) >= 16)
+            # Extensible PCM with odd-sized metadata, as distinct from a fixed 44-byte header.
+            raw = path.read_bytes()
+            fmt = b"\xfe\xff" + raw[22:36] + b"\x16\0\x10\0\x04\0\0\0" + bytes.fromhex(
+                "0100000000001000800000aa00389b71")
+            body = b"WAVEfmt " + len(fmt).to_bytes(4, "little") + fmt + b"JUNK\x01\0\0\0a\0" + raw[36:]
+            path.write_bytes(b"RIFF" + len(body).to_bytes(4, "little") + body)
+            self.assertTrue(local.has_signal(path))
+            path.write_bytes(path.read_bytes()[:70])
+            with self.assertRaises(ValueError):
+                local.has_signal(path)
+
+    def test_repetition_must_dominate_a_long_result(self):
+        rows = [{"start": i, "text": "重复"} for i in range(16)]
+        self.assertEqual(len(local.segments({"segments": rows[:11]}, 30)), 11)
+        with self.assertRaisesRegex(Problem, "大量重复"):
+            local.segments({"segments": rows}, 30)
+        rows.extend({"start": i, "text": str(i)} for i in range(16, 21))
+        self.assertEqual(len(local.segments({"segments": rows}, 30)), 21)
+
     def test_only_verified_local_models(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"XDG_CACHE_HOME": folder}):
             path = Path(folder) / "whisper/small.pt"
@@ -66,12 +94,17 @@ class WhisperTests(unittest.TestCase):
         with patch.dict(os.environ, {"OPENAI_API_KEY": "not-real", "DAYECHO_TOKEN": "not-real"}), \
                 patch("shutil.which", side_effect=lambda tool: "/mock/" + tool), \
                 patch.object(local, "checked_model", return_value=Path("/mock/small.pt")), \
-                patch.object(local, "audio_seconds", return_value=10), patch("subprocess.run", side_effect=run):
+                patch.object(local, "audio_seconds", return_value=10), patch("subprocess.run", side_effect=run), \
+                patch.object(local, "has_signal", return_value=False) as signal:
             model = local.LocalWhisper()
             with model.lock, self.assertRaises(Problem) as error:
                 model.transcribe(b"fake")
             self.assertEqual(error.exception.status, 409)
             self.assertFalse(calls)
+            with self.assertRaisesRegex(Problem, "接近静音"):
+                model.transcribe(b"fake")
+            self.assertEqual(len(calls), 1)
+            signal.return_value = True
             for failure in [OSError("private"), subprocess.TimeoutExpired("private", 10), None]:
                 if failure:
                     with self.assertRaises(Problem) as error:
